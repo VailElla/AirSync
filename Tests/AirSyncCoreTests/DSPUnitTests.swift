@@ -1103,4 +1103,45 @@ final class DSPUnitTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(r.fillFrames, 0.0)
         XCTAssertEqual(r.underrunCount, 1)
     }
+
+    func testPlaybackBypassPreservesRingBudgetAndRestoresAlignment() {
+        let rate = 48_000.0
+        var config = DualOutputConfig(mode: .p1DecoupledRing, homepodUID: "hp-test", localUID: "mac-test",
+                                      initialDelayMs: 325, manualTrimMs: 5, zeroDelayLocalPassthrough: true)
+        let bypass = DualOutputEngine.playbackDelayTargets(config: config, sampleRate: rate, probeOffsetMs: 80)
+        XCTAssertEqual(bypass.localMs, 25, accuracy: 0.001)
+        XCTAssertEqual(bypass.homepodMs, 0)
+        XCTAssertEqual(config.initialDelayMs, 325)
+        XCTAssertEqual(config.manualTrimMs, 5)
+
+        config.zeroDelayLocalPassthrough = nil
+        XCTAssertEqual(DualOutputEngine.playbackDelayTargets(config: config, sampleRate: rate).localMs, 330)
+
+        config.mode = .p2MutedFanOut
+        config.initialDelayMs = -25
+        XCTAssertEqual(DualOutputEngine.playbackDelayTargets(config: config, sampleRate: rate).homepodMs, 20)
+        config.zeroDelayLocalPassthrough = true
+        let fanOutBypass = DualOutputEngine.playbackDelayTargets(config: config, sampleRate: rate)
+        XCTAssertEqual(fanOutBypass.localMs, 0)
+        XCTAssertEqual(fanOutBypass.homepodMs, 0)
+    }
+
+    func testLegacyConfigDecodesWithoutListeningModeField() throws {
+        let config = DualOutputConfig(mode: .p1DecoupledRing, homepodUID: "hp-test", localUID: "mac-test",
+                                      initialDelayMs: 325, manualTrimMs: 5)
+        let data = try JSONEncoder().encode(config)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertNil(object["zeroDelayLocalPassthrough"])
+        XCTAssertEqual(try JSONDecoder().decode(DualOutputConfig.self, from: data), config)
+    }
+
+    func testIdleEngineDoesNotAcknowledgeLiveAutoHALReset() {
+        let engine = DualOutputEngine()
+        let received = expectation(description: "rejected idle reset")
+        engine.applyAutoHALDelay { applied in
+            XCTAssertNil(applied)
+            received.fulfill()
+        }
+        wait(for: [received], timeout: 2)
+    }
 }

@@ -75,6 +75,8 @@ public struct VolumeSnapshot: Equatable, Sendable {
     /// True when a primary mute event should also mute the DSP local path (`localGainSmoother`),
     /// and false when the user explicitly muted HomePod alone while keeping Mac playing.
     public let shouldMirrorMuteToLocal: Bool
+    /// True while HomePod is intentionally kept mounted & muted for instant zero-disconnect Mac-only passthrough.
+    public let primarySilencedForLocalOnly: Bool
 
     public init(
         primaryAvailable: Bool,
@@ -86,7 +88,8 @@ public struct VolumeSnapshot: Equatable, Sendable {
         masterVolume: Float32,
         syncEnabled: Bool,
         balanceOffset: Float32,
-        shouldMirrorMuteToLocal: Bool
+        shouldMirrorMuteToLocal: Bool,
+        primarySilencedForLocalOnly: Bool = false
     ) {
         self.primaryAvailable = primaryAvailable
         self.primaryVolume = primaryVolume
@@ -98,6 +101,7 @@ public struct VolumeSnapshot: Equatable, Sendable {
         self.syncEnabled = syncEnabled
         self.balanceOffset = balanceOffset
         self.shouldMirrorMuteToLocal = shouldMirrorMuteToLocal
+        self.primarySilencedForLocalOnly = primarySilencedForLocalOnly
     }
 }
 
@@ -150,6 +154,25 @@ struct VolumeMirrorDecision: Equatable {
     }
 }
 
+/// Uses the raw hardware mute, which is independent of a volume of zero.
+struct PrimaryMuteOverride {
+    private(set) var previousMute: Bool?
+    var isActive: Bool { previousMute != nil }
+
+    mutating func silence(read: () -> Bool?, write: (Bool) -> Bool) -> Bool {
+        guard let muted = read() else { return false }
+        if previousMute == nil { previousMute = muted }
+        return muted || write(true)
+    }
+
+    mutating func restore(read: () -> Bool?, write: (Bool) -> Bool) -> Bool {
+        guard let previousMute else { return true }
+        guard read() == previousMute || write(previousMute) else { return false }
+        self.previousMute = nil
+        return true
+    }
+}
+
 /// Tracks primary (HomePod/AirPlay) and local (Mac) hardware volume & mute, supporting both
 /// synchronized master/keyboard control (with optional balance offset) and independent per-speaker control.
 ///
@@ -165,11 +188,13 @@ public final class VolumeFollower: @unchecked Sendable {
     private let ioLock = NSLock()
     private let primaryDeviceID: AudioDeviceID
     private let localDeviceID: AudioDeviceID
+    private let isPrimaryRouteCurrent: @Sendable () -> Bool
 
     private var mirrorHardwareVolumeToLocal: Bool
     private var balanceOffset: Float32
     private var primaryMutedIndependently: Bool = false
     private var lastMirroredMuteToLocal: Bool = false
+    private var primaryMuteOverride = PrimaryMuteOverride()
 
     private var savedLocalVolume: Float32?
     private var savedLocalMuted: Bool?
@@ -200,17 +225,21 @@ public final class VolumeFollower: @unchecked Sendable {
     public var onVolumeStateChanged: (@Sendable (Float32, Bool) -> Void)?
     /// Detailed bidirectional callback fired on every hardware or user-initiated volume/mute update.
     public var onDetailedVolumeChanged: (@Sendable (VolumeSnapshot) -> Void)?
+    var onLocalOnlyMuteLost: (@Sendable () -> Void)?
+    var onPrimaryMuteRestoreSkipped: (@Sendable () -> Void)?
 
     public init(
         primaryDeviceID: AudioDeviceID,
         localDeviceID: AudioDeviceID,
         mirrorHardwareVolumeToLocal: Bool = true,
-        initialBalanceOffset: Float32 = 0.0
+        initialBalanceOffset: Float32 = 0.0,
+        isPrimaryRouteCurrent: @escaping @Sendable () -> Bool = { true }
     ) {
         self.primaryDeviceID = primaryDeviceID
         self.localDeviceID = localDeviceID
         self.mirrorHardwareVolumeToLocal = mirrorHardwareVolumeToLocal
         self.balanceOffset = VolumeSyncMath.clampOffset(initialBalanceOffset)
+        self.isPrimaryRouteCurrent = isPrimaryRouteCurrent
     }
 
     deinit {
@@ -297,6 +326,7 @@ public final class VolumeFollower: @unchecked Sendable {
         let sync = mirrorHardwareVolumeToLocal
         let off = balanceOffset
         let mirrorMute = lastMirroredMuteToLocal
+        let localOnlySilence = primaryMuteOverride.isActive
         lock.unlock()
 
         let hasP = hasPrimaryVolume.load(ordering: .acquiring)
@@ -316,7 +346,8 @@ public final class VolumeFollower: @unchecked Sendable {
             masterVolume: VolumeSyncMath.masterVolume(primary: hasP ? pVol : nil, local: hasL ? lVol : nil),
             syncEnabled: sync,
             balanceOffset: off,
-            shouldMirrorMuteToLocal: mirrorMute
+            shouldMirrorMuteToLocal: mirrorMute,
+            primarySilencedForLocalOnly: localOnlySilence
         )
     }
 
@@ -339,13 +370,15 @@ public final class VolumeFollower: @unchecked Sendable {
     }
 
     @discardableResult
-    public func start() -> Bool {
+    public func start() -> Bool { (try? start(silencingPrimary: false).get()) != nil }
+
+    func start(silencingPrimary: Bool) -> Result<Void, DualOutputError> {
         ioLock.lock()
         lock.lock()
         guard !active else {
             lock.unlock()
             ioLock.unlock()
-            return true
+            return .success(())
         }
         let previous = registeredListeners
         lock.unlock()
@@ -354,7 +387,7 @@ public final class VolumeFollower: @unchecked Sendable {
             listenerFailure = listenerRegistry.removalError(for: previous)
             lock.unlock()
             ioLock.unlock()
-            return false
+            return .failure(.monitoringFailed)
         }
         lock.lock()
         registeredListeners.removeAll()
@@ -408,12 +441,17 @@ public final class VolumeFollower: @unchecked Sendable {
             registeredListeners = tokens.filter { listenerRegistry.contains($0) }
             lock.unlock()
             ioLock.unlock()
-            return false
+            return .failure(.monitoringFailed)
+        }
+        if silencingPrimary && !updatePrimaryMuteOverride(true) {
+            lock.withLock { active = false }
+            ioLock.unlock()
+            return .failure(.homePodMuteUnavailable)
         }
         ioLock.unlock()
         // Initial read & sync belongs to this lifecycle, even if stop/start raced the unlock.
-        syncFromPrimary(initialSync: true, generation: generation)
-        return true
+        syncFromPrimary(initialSync: !silencingPrimary, generation: generation)
+        return .success(())
     }
 
     @discardableResult
@@ -425,7 +463,7 @@ public final class VolumeFollower: @unchecked Sendable {
     public func stop(restoreLocalHardware: Bool) -> Bool {
         ioLock.lock()
         lock.lock()
-        guard active || !registeredListeners.isEmpty else {
+        guard active || !registeredListeners.isEmpty || primaryMuteOverride.isActive else {
             lock.unlock()
             ioLock.unlock()
             return true
@@ -441,6 +479,21 @@ public final class VolumeFollower: @unchecked Sendable {
         hasLocalVolume.store(false, ordering: .releasing)
         lock.unlock()
 
+        var restoredPrimary = true
+        if lock.withLock({ primaryMuteOverride.isActive }) {
+            if canWritePrimaryMuteOverride() {
+                restoredPrimary = updatePrimaryMuteOverride(false)
+            } else {
+                // A generic AirPlay UID can now point to a different receiver. Leave that route alone.
+                let skipped = lock.withLock {
+                    let skipped = primaryMuteOverride.previousMute == false
+                    primaryMuteOverride = PrimaryMuteOverride()
+                    return skipped
+                }
+                if skipped { onPrimaryMuteRestoreSkipped?() }
+            }
+        }
+
         let removed = listenerRegistry.remove(listeners)
         lock.lock()
         registeredListeners = listeners.filter { listenerRegistry.contains($0) }
@@ -452,7 +505,7 @@ public final class VolumeFollower: @unchecked Sendable {
             Self.restoreHardwareState(localDeviceID, volume: restoreVol, muted: restoreMute)
         }
         ioLock.unlock()
-        return removed
+        return removed && restoredPrimary
     }
 
     // MARK: - Interactive Volume Controls (Live Synced + Independent)
@@ -489,7 +542,7 @@ public final class VolumeFollower: @unchecked Sendable {
     public func setSyncedMasterVolume(_ master: Float32) {
         ioLock.lock()
         lock.lock()
-        guard active else {
+        guard active, !primaryMuteOverride.isActive else {
             lock.unlock()
             ioLock.unlock()
             return
@@ -532,7 +585,7 @@ public final class VolumeFollower: @unchecked Sendable {
     public func setSyncedMasterMute(_ muted: Bool) {
         ioLock.lock()
         lock.lock()
-        guard active else {
+        guard active, !primaryMuteOverride.isActive else {
             lock.unlock()
             ioLock.unlock()
             return
@@ -561,7 +614,7 @@ public final class VolumeFollower: @unchecked Sendable {
         let clamped = VolumeSyncMath.clampUnit(value)
         ioLock.lock()
         lock.lock()
-        guard active else {
+        guard active, !primaryMuteOverride.isActive else {
             lock.unlock()
             ioLock.unlock()
             return
@@ -596,7 +649,7 @@ public final class VolumeFollower: @unchecked Sendable {
     public func setPrimaryMuteIndependent(_ muted: Bool) {
         ioLock.lock()
         lock.lock()
-        guard active else {
+        guard active, !primaryMuteOverride.isActive else {
             lock.unlock()
             ioLock.unlock()
             return
@@ -678,11 +731,66 @@ public final class VolumeFollower: @unchecked Sendable {
         detailCb?(currentSnapshot())
     }
 
+    /// A mode change takes effect only after a readback from the current default output.
+    func setPrimarySilencedForLocalOnly(_ enabled: Bool) -> Bool {
+        let (applied, cleanupFailed, generation) = ioLock.withLock {
+            let (active, generation) = lock.withLock { (self.active, listenerGeneration) }
+            guard active else { return (false, false, generation) }
+            let wasEnabled = lock.withLock { primaryMuteOverride.isActive }
+            if enabled == wasEnabled { return (true, false, generation) }
+            let applied = updatePrimaryMuteOverride(enabled)
+            let cleanupFailed = !applied && enabled && !updatePrimaryMuteOverride(false)
+            return (applied, cleanupFailed, generation)
+        }
+        if applied { syncFromPrimary(initialSync: false, generation: generation) }
+        if cleanupFailed { onLocalOnlyMuteLost?() }
+        return applied
+    }
+
+    /// Called with ioLock held. The original mute is retained if the write or its readback fails.
+    private func updatePrimaryMuteOverride(_ enabled: Bool) -> Bool {
+        var change = lock.withLock { primaryMuteOverride }
+        let originalMute = change.previousMute
+        let applied = enabled
+            ? change.silence(read: readPrimaryMainMute, write: writeConfirmedPrimaryMainMute)
+            : change.restore(read: readPrimaryMainMute, write: writeConfirmedPrimaryMainMute)
+        lock.withLock {
+            primaryMuteOverride = change
+            if applied {
+                let muted = enabled || originalMute == true
+                primaryMutedIndependently = muted
+                lastMirroredMuteToLocal = false
+                lastPrimaryHardwareMute = muted
+                primaryEcho.recordMuteWrite(muted, now: ProcessInfo.processInfo.systemUptime)
+                primaryMutedAtomic.store(muted, ordering: .releasing)
+            }
+        }
+        return applied
+    }
+
+    private func canWritePrimaryMuteOverride() -> Bool {
+        isPrimaryRouteCurrent()
+            && HALProber.getDeviceID(forSystemSelector: kAudioHardwarePropertyDefaultOutputDevice) == primaryDeviceID
+            && boundPrimaryUID != nil
+            && HALProber.getString(primaryDeviceID, selector: kAudioDevicePropertyDeviceUID).0 == boundPrimaryUID
+    }
+
+    private func readPrimaryMainMute() -> Bool? {
+        guard canWritePrimaryMuteOverride() else { return nil }
+        return HALProber.getUInt32(primaryDeviceID, selector: kAudioDevicePropertyMute,
+                                   scope: kAudioDevicePropertyScopeOutput).0.map { $0 != 0 }
+    }
+
+    private func writeConfirmedPrimaryMainMute(_ muted: Bool) -> Bool {
+        guard canWritePrimaryMuteOverride(), Self.writeMainMute(primaryDeviceID, muted: muted) else { return false }
+        return readPrimaryMainMute() == muted
+    }
+
     /// Resets balance offset to 0 and aligns Mac hardware volume equal to HomePod volume.
     public func alignEqualToPrimary() {
         ioLock.lock()
         lock.lock()
-        guard active else {
+        guard active, !primaryMuteOverride.isActive else {
             lock.unlock()
             ioLock.unlock()
             return
@@ -798,6 +906,7 @@ public final class VolumeFollower: @unchecked Sendable {
         let off = balanceOffset
         let echoGuard = primaryEcho
         let independentMute = primaryMutedIndependently
+        let localOnly = primaryMuteOverride.isActive
         let previousVolume = lastPrimaryHardwareVolume
         let previousMute = lastPrimaryHardwareMute
         let now = ProcessInfo.processInfo.systemUptime
@@ -812,7 +921,7 @@ public final class VolumeFollower: @unchecked Sendable {
             return
         }
         let readVol = Self.readVolumeStatic(primaryDeviceID)
-        let readMuted = Self.readMuteStatic(primaryDeviceID)
+        let readMuted = localOnly ? readPrimaryMainMute() : Self.readMuteStatic(primaryDeviceID)
         hasPrimaryVolume.store(readVol != nil, ordering: .releasing)
         let decision = VolumeMirrorDecision(
             previousVolume: previousVolume, previousMute: previousMute, volume: readVol, mute: readMuted,
@@ -825,6 +934,26 @@ public final class VolumeFollower: @unchecked Sendable {
         if let readVol { lastPrimaryHardwareVolume = readVol }
         if let readMuted { lastPrimaryHardwareMute = readMuted }
         lock.unlock()
+
+        if localOnly {
+            let stillSelected = canWritePrimaryMuteOverride()
+            let muted = stillSelected && (readMuted == true || writeConfirmedPrimaryMainMute(true))
+            primaryMutedAtomic.store(muted, ordering: .releasing)
+            if muted, let vol = readVol {
+                primaryVolumeBits.store(vol.bitPattern, ordering: .releasing)
+                if previousVolume != nil && decision.volume {
+                    let localTarget = VolumeSyncMath.mirroredLocalVolume(fromPrimary: vol, balanceOffset: off)
+                    lock.withLock { localEcho.recordVolumeWrite(localTarget, now: now) }
+                    writeLocalVolume(localTarget)
+                }
+            }
+            ioLock.unlock()
+            let snap = currentSnapshot()
+            legacyCb?(snap.primaryVolume, false)
+            detailCb?(snap)
+            if stillSelected && !muted { onLocalOnlyMuteLost?() }
+            return
+        }
 
         // CRITICAL SAFETY GUARD: if primary device disconnected or transiently failed to report volume,
         // NEVER default to 1.0 (full blast)! Retain previous known volume and avoid overwriting local volume.
@@ -855,6 +984,7 @@ public final class VolumeFollower: @unchecked Sendable {
 
         primaryVolumeBits.store(vol.bitPattern, ordering: .releasing)
         hasPrimaryVolume.store(true, ordering: .releasing)
+
         primaryMutedAtomic.store(effectiveMuted, ordering: .releasing)
 
         // Mirror external changes (e.g. macOS keyboard volume/mute keys, HomePod touch, Control Center)
@@ -1039,8 +1169,7 @@ public final class VolumeFollower: @unchecked Sendable {
         return wroteAny
     }
 
-    @discardableResult
-    private static func writeMuteStatic(_ deviceID: AudioDeviceID, muted: Bool) -> Bool {
+    private static func writeMainMute(_ deviceID: AudioDeviceID, muted: Bool) -> Bool {
         var m: UInt32 = muted ? 1 : 0
         var mainAddr = HALProber.address(
             kAudioDevicePropertyMute,
@@ -1048,13 +1177,16 @@ public final class VolumeFollower: @unchecked Sendable {
             element: kAudioObjectPropertyElementMain
         )
         var settable: DarwinBoolean = false
-        if AudioObjectHasProperty(deviceID, &mainAddr),
-           AudioObjectIsPropertySettable(deviceID, &mainAddr, &settable) == noErr,
-           settable.boolValue {
-            if AudioObjectSetPropertyData(deviceID, &mainAddr, 0, nil, UInt32(MemoryLayout<UInt32>.size), &m) == noErr {
-                return true
-            }
-        }
+        return AudioObjectHasProperty(deviceID, &mainAddr)
+            && AudioObjectIsPropertySettable(deviceID, &mainAddr, &settable) == noErr
+            && settable.boolValue
+            && AudioObjectSetPropertyData(deviceID, &mainAddr, 0, nil, UInt32(MemoryLayout<UInt32>.size), &m) == noErr
+    }
+
+    @discardableResult
+    private static func writeMuteStatic(_ deviceID: AudioDeviceID, muted: Bool) -> Bool {
+        if writeMainMute(deviceID, muted: muted) { return true }
+        var m: UInt32 = muted ? 1 : 0
         var wroteAny = false
         for ch: AudioObjectPropertyElement in [1, 2] {
             var chAddr = HALProber.address(

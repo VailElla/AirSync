@@ -25,12 +25,13 @@
   - Live **Master (Synced)**, **HomePod**, and **Mac** hardware volume sliders and independent mute controls (works both while syncing and while idle).
   - Switch live between **Synced** (volume keys & Master move both speakers while preserving individual balance offset) and **Separate** (control Mac and HomePod completely independently — because Process Tap is pre-mute, muting HomePod alone lets Mac continue playing cleanly).
   - One-click **Match** button aligns Mac and HomePod volumes instantly.
-- **Proactive HomePod / Mac Speaker Switching**
-  - Automatically discovers nearby HomePods on your LAN via Bonjour (`_airplay._tcp`, `NWBrowser`).
-  - Binds the selected HomePod to its Bonjour device ID and confirms the exact selected row in the native output picker. A generic AirPlay HAL UID alone does not identify a receiver. Ambiguous same-name targets are rejected; Accessibility permission is required for automatic physical-target confirmation.
-  - Clicking **Switch to HomePod & Start** routes output to HomePod first and automatically starts dual-output sync once connected.
+- **Three listening modes on one AirPlay connection**
+  - After connecting a HomePod, choose **Mac Only**, **Dual Sync**, or **HomePod**. Mac Only confirms hardware mute on HomePod and bypasses the alignment delay. P1-B retains its approximately 25 ms ring buffer plus normal device latency. HomePod mode stops the local bridge and restores the previous mute while the same route is still active.
+  - **Connect** opens Sound Settings. Select the named HomePod there. With Accessibility access, AirSync can confirm the selected row and continue automatically. You can also use **I selected …** to confirm your manual selection on a stable AirPlay output. AirSync binds the session to the target's Bonjour device ID and rejects ambiguous names.
+  - **Auto-Switch (Accessibility)** explicitly selects the named receiver in the native output picker. **Disconnect HomePod** returns the system output to the selected local speakers.
 - **Optional One-Click Acoustic Mic Calibration**
   - An on-demand two-offset chirp correlator measures speaker-to-mic arrival offset and closes the microphone during cleanup. Calibration and manual trim are scoped to the physical HomePod, both device UIDs, mode and audio format, expire after 30 days, and are invalidated on disconnect, sleep or format change. Unknown legacy global values are not reused.
+  - **Auto HAL** probes the current outputs and resets the saved acoustic offset and manual trim when the resulting alignment is supported.
 - **Automatic System Language Detection (i18n)**
   - Automatically detects your macOS system language across **English**, **简体中文**, **繁體中文**, **日本語**, and **한국어** (including localized macOS system TCC permission dialogs via `.lproj/InfoPlist.strings`), with an in-app language switcher (`Follow System` default).
 
@@ -67,8 +68,8 @@ Fallback route **P2** (`--mode p2`, muted tap + non-stacked `BuiltIn + AirPlay` 
 - **HomePod / HomePod mini** on the same Wi-Fi network
 - **macOS Permissions** (requested transparently via standard macOS prompts — AirSync never bypasses TCC):
   - **System Audio Recording** *(required for dual-output sync)*: captures local system audio for the Mac bridge.
-  - **Local Network** *(recommended)*: discovers nearby HomePod names via Bonjour `_airplay._tcp`.
-  - **Accessibility** *(required for automatic target confirmation)*: reads and operates the native output picker to verify the chosen physical HomePod, including already mounted generic AirPlay routes.
+  - **Local Network**: discovers HomePod identities via Bonjour `_airplay._tcp`.
+  - **Accessibility** *(optional for the menu bar app, required by live CLI)*: reads the native picker for automatic confirmation and enables one-click switching.
   - **Microphone** *(optional)*: used strictly during explicit **Mic Calibrate** or acoustic test commands and never during normal playback. Permission prompts can extend calibration time.
 
 ---
@@ -158,7 +159,7 @@ The soak tool now requires fresh continuous telemetry, advancing input/output ca
 
 - **AirPlay baseline latency is inherent to AirPlay:** AirSync aligns Mac speakers to match HomePod's native buffered latency (`~325–370 ms` on macOS 27.2 + HomePod 2). Great for music and latency-compensated video, not intended for twitch gaming or live instrument monitoring.
 - **FairPlay DRM streams:** Protected DRM playback (e.g., Apple TV+) may yield silence to Core Audio Process Taps by macOS design.
-- **Dormant HomePod switching:** macOS restricts system-wide `AVOutputContext` AirPlay routing to private Apple entitlements; waking a dormant HomePod not yet present in CoreAudio HAL therefore relies on standard user-authorized Accessibility (`AXUIElement`) automation of Control Center / Sound Settings.
+- **Dormant HomePod switching:** Select the receiver in the native output picker. AirSync can automate that step with user-authorized Accessibility (`AXUIElement`).
 
 ---
 

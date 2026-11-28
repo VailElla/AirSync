@@ -172,7 +172,7 @@ public struct AirPlayRouteTarget: Sendable {
         BonjourAirPlayDevice.mergingInterfaces(liveDevices?() ?? discoveredDevices)
     }
 
-    var validationError: String? {
+    public var validationError: String? {
         guard device.isHomePod else { return "The selected receiver is not identified as a HomePod." }
         guard device.deviceID != nil else { return "The selected HomePod did not advertise a stable device ID. Automatic switching cannot verify its identity." }
         guard liveDevices != nil || ProcessInfo.processInfo.systemUptime - snapshotTime < 30 else {
