@@ -1499,8 +1499,10 @@ struct AirSyncMenuView: View {
         VStack(alignment: .leading, spacing: 10) {
             // Header
             HStack(spacing: 6) {
-                Image(systemName: vm.isRunning ? "hifispeaker.2.fill" : "hifispeaker.2")
+                Image(nsImage: DevicePairIcon.image(isRunning: vm.isRunning))
+                    .renderingMode(.template)
                     .foregroundStyle(vm.isRunning ? statusColor : .secondary)
+                    .accessibilityHidden(true)
                 Text(vm.tr(.appTitle))
                     .font(.headline)
                     .lineLimit(1)
@@ -1973,8 +1975,12 @@ struct AirSyncMenuBarApp: App {
     @StateObject private var viewModel = AirSyncViewModel()
 
     var body: some Scene {
-        MenuBarExtra("AirSync", systemImage: viewModel.isRunning ? "hifispeaker.2.fill" : "hifispeaker.2") {
+        MenuBarExtra {
             AirSyncMenuView(vm: viewModel)
+        } label: {
+            Image(nsImage: DevicePairIcon.image(isRunning: viewModel.isRunning))
+                .renderingMode(.template)
+                .accessibilityLabel("AirSync")
         }
         .menuBarExtraStyle(.window)
     }

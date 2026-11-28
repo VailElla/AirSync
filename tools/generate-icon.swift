@@ -1,9 +1,10 @@
 #!/usr/bin/env swift
-import AppKit
 import CoreGraphics
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
-guard CommandLine.arguments.count >= 2 else {
+guard CommandLine.arguments.count == 2 else {
     fputs("Usage: generate-icon.swift <output-iconset-dir>\n", stderr)
     exit(1)
 }
@@ -11,118 +12,134 @@ guard CommandLine.arguments.count >= 2 else {
 let iconsetURL = URL(fileURLWithPath: CommandLine.arguments[1])
 try FileManager.default.createDirectory(at: iconsetURL, withIntermediateDirectories: true)
 
-func renderIcon(size px: Int) -> NSImage {
-    let image = NSImage(size: NSSize(width: px, height: px))
-    image.lockFocus()
-    guard let ctx = NSGraphicsContext.current?.cgContext else {
-        image.unlockFocus()
-        return image
+let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+
+func color(_ hex: UInt32, alpha: CGFloat = 1) -> CGColor {
+    CGColor(
+        red: CGFloat((hex >> 16) & 0xff) / 255,
+        green: CGFloat((hex >> 8) & 0xff) / 255,
+        blue: CGFloat(hex & 0xff) / 255,
+        alpha: alpha
+    )
+}
+
+func rounded(_ rect: CGRect, radius: CGFloat) -> CGPath {
+    CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+}
+
+func fill(_ context: CGContext, path: CGPath, color: CGColor) {
+    context.setFillColor(color)
+    context.addPath(path)
+    context.fillPath()
+}
+
+func shade(_ context: CGContext, path: CGPath, colors: [CGColor], from start: CGPoint, to end: CGPoint) {
+    guard let gradient = CGGradient(colorsSpace: colorSpace, colors: colors as CFArray, locations: nil) else { return }
+    context.saveGState()
+    context.addPath(path)
+    context.clip()
+    context.drawLinearGradient(gradient, start: start, end: end, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+    context.restoreGState()
+}
+
+// All artwork uses a 100 × 100 canvas. The same outlines render at every icon size.
+func drawMacBook(_ context: CGContext) {
+    let lid = rounded(CGRect(x: 16.5, y: 34, width: 42.8, height: 30.5), radius: 3.6)
+    shade(context, path: lid, colors: [color(0xf4faff), color(0x859ab0)],
+          from: CGPoint(x: 18, y: 64), to: CGPoint(x: 58, y: 34))
+
+    let bezel = rounded(CGRect(x: 18.25, y: 35.3, width: 39.3, height: 27.45), radius: 2.25)
+    fill(context, path: bezel, color: color(0x091322))
+
+    let display = rounded(CGRect(x: 19.4, y: 36.6, width: 37, height: 24.9), radius: 1.25)
+    shade(context, path: display, colors: [color(0x355897), color(0x173055), color(0x101d3d)],
+          from: CGPoint(x: 24, y: 62), to: CGPoint(x: 54, y: 36))
+
+    let reflection = CGMutablePath()
+    reflection.move(to: CGPoint(x: 19, y: 43))
+    reflection.addCurve(to: CGPoint(x: 57, y: 54), control1: CGPoint(x: 31, y: 40), control2: CGPoint(x: 43, y: 53))
+    reflection.addLine(to: CGPoint(x: 57, y: 36))
+    reflection.addLine(to: CGPoint(x: 19, y: 36))
+    reflection.closeSubpath()
+    context.saveGState()
+    context.addPath(display)
+    context.clip()
+    fill(context, path: reflection, color: color(0x53cfe7, alpha: 0.23))
+    context.restoreGState()
+
+    let cameraNotch = rounded(CGRect(x: 34.55, y: 59.15, width: 6.7, height: 3.2), radius: 1.0)
+    fill(context, path: cameraNotch, color: color(0x091322))
+
+    let base = CGMutablePath()
+    base.move(to: CGPoint(x: 12.7, y: 34.5))
+    base.addLine(to: CGPoint(x: 63.1, y: 34.5))
+    base.addQuadCurve(to: CGPoint(x: 57.5, y: 29.3), control: CGPoint(x: 62.8, y: 29.3))
+    base.addLine(to: CGPoint(x: 18.3, y: 29.3))
+    base.addQuadCurve(to: CGPoint(x: 12.7, y: 34.5), control: CGPoint(x: 13, y: 29.3))
+    base.closeSubpath()
+    shade(context, path: base, colors: [color(0xeaf9ff), color(0x8da5bc)],
+          from: CGPoint(x: 37.9, y: 34.5), to: CGPoint(x: 37.9, y: 29.3))
+    fill(context, path: rounded(CGRect(x: 33.8, y: 32.9, width: 8.2, height: 1.6), radius: 0.8),
+         color: color(0x627c95, alpha: 0.72))
+}
+
+func drawHomePod(_ context: CGContext, showMesh: Bool) {
+    let body = rounded(CGRect(x: 67.1, y: 28.8, width: 20.1, height: 35.1), radius: 8)
+    shade(context, path: body, colors: [color(0xf5fcff), color(0xcbdce8), color(0x859db4)],
+          from: CGPoint(x: 67.1, y: 57), to: CGPoint(x: 89, y: 34))
+
+    if showMesh {
+        context.saveGState()
+        context.addPath(body)
+        context.clip()
+        context.setFillColor(color(0x284463, alpha: 0.16))
+        for row in 0..<19 {
+            let y = 31 + CGFloat(row) * 1.35
+            let offset: CGFloat = row.isMultiple(of: 2) ? 0 : 0.72
+            for column in 0..<15 {
+                let x = 66.8 + offset + CGFloat(column) * 1.44
+                context.fillEllipse(in: CGRect(x: x, y: y, width: 0.57, height: 0.42))
+            }
+        }
+        context.restoreGState()
     }
 
-    let s = CGFloat(px)
-    let inset = s * 0.08
-    let rect = CGRect(x: inset, y: inset, width: s - inset * 2, height: s - inset * 2)
-    let radius = rect.width * 0.225
+    let top = CGPath(ellipseIn: CGRect(x: 68.5, y: 54.5, width: 17.3, height: 9.0), transform: nil)
+    shade(context, path: top, colors: [color(0xffffff), color(0xbdcfe0)],
+          from: CGPoint(x: 74, y: 64), to: CGPoint(x: 84, y: 54))
+    let touchSurface = CGPath(ellipseIn: CGRect(x: 69.7, y: 55.55, width: 14.9, height: 6.8), transform: nil)
+    shade(context, path: touchSurface, colors: [color(0x26334f), color(0x0e182b)],
+          from: CGPoint(x: 74, y: 62), to: CGPoint(x: 80, y: 55))
+    let indicator = CGPath(ellipseIn: CGRect(x: 74.15, y: 57.85, width: 5.9, height: 2.3), transform: nil)
+    shade(context, path: indicator, colors: [color(0x8c79ff), color(0x5ce9f1)],
+          from: CGPoint(x: 74.2, y: 59), to: CGPoint(x: 80, y: 59))
+}
 
-    // macOS squircle-like rounded background with subtle depth
-    let bgPath = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
-    ctx.saveGState()
-    ctx.addPath(bgPath)
-    ctx.clip()
+func renderIcon(size: Int) -> CGImage? {
+    guard let context = CGContext(
+        data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4,
+        space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ) else { return nil }
 
-    let colorSpace = CGColorSpaceCreateDeviceRGB()
-    let colors = [
-        CGColor(red: 0.08, green: 0.13, blue: 0.24, alpha: 1.0),
-        CGColor(red: 0.05, green: 0.30, blue: 0.45, alpha: 1.0),
-        CGColor(red: 0.09, green: 0.56, blue: 0.62, alpha: 1.0),
-    ] as CFArray
-    if let grad = CGGradient(colorsSpace: colorSpace, colors: colors, locations: [0.0, 0.55, 1.0]) {
-        ctx.drawLinearGradient(
-            grad,
-            start: CGPoint(x: rect.minX, y: rect.maxY),
-            end: CGPoint(x: rect.maxX, y: rect.minY),
-            options: []
-        )
-    }
+    let scale = CGFloat(size) / 100
+    context.scaleBy(x: scale, y: scale)
+    context.setShouldAntialias(true)
 
-    // Soft radial acoustic glow in center
-    let glowColors = [
-        CGColor(red: 0.35, green: 0.95, blue: 0.90, alpha: 0.32),
-        CGColor(red: 0.35, green: 0.95, blue: 0.90, alpha: 0.0),
-    ] as CFArray
-    if let glow = CGGradient(colorsSpace: colorSpace, colors: glowColors, locations: [0.0, 1.0]) {
-        let center = CGPoint(x: s * 0.5, y: s * 0.52)
-        ctx.drawRadialGradient(glow, startCenter: center, startRadius: 0, endCenter: center, endRadius: s * 0.44, options: [])
-    }
-    ctx.restoreGState()
+    let background = rounded(CGRect(x: 8, y: 8, width: 84, height: 84), radius: 19)
+    shade(context, path: background, colors: [color(0x131b35), color(0x183c5e), color(0x17666e)],
+          from: CGPoint(x: 12, y: 89), to: CGPoint(x: 89, y: 12))
 
-    // Subtle crisp glass rim
-    ctx.saveGState()
-    ctx.addPath(bgPath)
-    ctx.setStrokeColor(CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.22))
-    ctx.setLineWidth(max(1.0, s * 0.012))
-    ctx.strokePath()
-    ctx.restoreGState()
+    let rim = rounded(CGRect(x: 8.45, y: 8.45, width: 83.1, height: 83.1), radius: 18.55)
+    context.addPath(rim)
+    context.setStrokeColor(color(0xdbf9ff, alpha: 0.24))
+    context.setLineWidth(0.9)
+    context.strokePath()
 
-    // Synchronized concentric arcs behind speakers
-    ctx.saveGState()
-    let arcCenter = CGPoint(x: s * 0.5, y: s * 0.50)
-    for (idx, frac) in [0.16, 0.25, 0.34].enumerated() {
-        let r = s * CGFloat(frac)
-        let alpha = 0.72 - CGFloat(idx) * 0.18
-        ctx.setStrokeColor(CGColor(red: 0.68, green: 0.98, blue: 0.95, alpha: alpha))
-        ctx.setLineWidth(max(1.0, s * 0.022))
-        ctx.setLineCap(.round)
-        // Top arc
-        ctx.addArc(center: arcCenter, radius: r, startAngle: .pi * 0.26, endAngle: .pi * 0.74, clockwise: false)
-        ctx.strokePath()
-        // Bottom arc
-        ctx.addArc(center: arcCenter, radius: r, startAngle: -.pi * 0.74, endAngle: -.pi * 0.26, clockwise: false)
-        ctx.strokePath()
-    }
-    ctx.restoreGState()
-
-    // Left speaker (Mac) & Right speaker (HomePod silhouette)
-    let leftRect = CGRect(x: s * 0.21, y: s * 0.32, width: s * 0.21, height: s * 0.36)
-    let rightRect = CGRect(x: s * 0.58, y: s * 0.30, width: s * 0.22, height: s * 0.40)
-
-    // Left Mac speaker card
-    ctx.saveGState()
-    let leftPath = CGPath(roundedRect: leftRect, cornerWidth: s * 0.055, cornerHeight: s * 0.055, transform: nil)
-    ctx.setFillColor(CGColor(red: 0.96, green: 0.99, blue: 1.0, alpha: 0.95))
-    ctx.addPath(leftPath)
-    ctx.fillPath()
-    // Tweeter & woofer
-    ctx.setFillColor(CGColor(red: 0.07, green: 0.22, blue: 0.34, alpha: 1.0))
-    ctx.fillEllipse(in: CGRect(x: leftRect.midX - s * 0.028, y: leftRect.maxY - s * 0.115, width: s * 0.056, height: s * 0.056))
-    ctx.fillEllipse(in: CGRect(x: leftRect.midX - s * 0.055, y: leftRect.minY + s * 0.055, width: s * 0.11, height: s * 0.11))
-    ctx.setFillColor(CGColor(red: 0.14, green: 0.72, blue: 0.76, alpha: 1.0))
-    ctx.fillEllipse(in: CGRect(x: leftRect.midX - s * 0.022, y: leftRect.minY + s * 0.088, width: s * 0.044, height: s * 0.044))
-    ctx.restoreGState()
-
-    // Right HomePod pill silhouette
-    ctx.saveGState()
-    let rightPath = CGPath(roundedRect: rightRect, cornerWidth: s * 0.10, cornerHeight: s * 0.10, transform: nil)
-    ctx.setFillColor(CGColor(red: 0.96, green: 0.99, blue: 1.0, alpha: 0.95))
-    ctx.addPath(rightPath)
-    ctx.fillPath()
-    // HomePod top illuminated ring
-    ctx.setStrokeColor(CGColor(red: 0.14, green: 0.76, blue: 0.80, alpha: 1.0))
-    ctx.setLineWidth(max(1.0, s * 0.024))
-    ctx.strokeEllipse(in: CGRect(x: rightRect.midX - s * 0.046, y: rightRect.maxY - s * 0.125, width: s * 0.092, height: s * 0.064))
-    // Subtle mesh ribs
-    ctx.setStrokeColor(CGColor(red: 0.08, green: 0.25, blue: 0.37, alpha: 0.22))
-    ctx.setLineWidth(max(1.0, s * 0.012))
-    for i in 0..<4 {
-        let y = rightRect.minY + s * (0.07 + CGFloat(i) * 0.045)
-        ctx.move(to: CGPoint(x: rightRect.minX + s * 0.035, y: y))
-        ctx.addLine(to: CGPoint(x: rightRect.maxX - s * 0.035, y: y))
-        ctx.strokePath()
-    }
-    ctx.restoreGState()
-
-    image.unlockFocus()
-    return image
+    context.setFillColor(color(0x071827, alpha: 0.22))
+    context.fillEllipse(in: CGRect(x: 13, y: 25.9, width: 74.5, height: 7.8))
+    drawMacBook(context)
+    drawHomePod(context, showMesh: size >= 128)
+    return context.makeImage()
 }
 
 let specs: [(Int, String)] = [
@@ -138,13 +155,16 @@ let specs: [(Int, String)] = [
     (1024, "icon_512x512@2x.png"),
 ]
 
-for (px, filename) in specs {
-    let img = renderIcon(size: px)
-    guard let tiff = img.tiffRepresentation,
-          let rep = NSBitmapImageRep(data: tiff),
-          let png = rep.representation(using: .png, properties: [:]) else {
+for (size, filename) in specs {
+    let outputURL = iconsetURL.appendingPathComponent(filename)
+    guard let icon = renderIcon(size: size),
+          let output = CGImageDestinationCreateWithURL(outputURL as CFURL, UTType.png.identifier as CFString, 1, nil) else {
         fputs("Failed to render \(filename)\n", stderr)
         exit(1)
     }
-    try png.write(to: iconsetURL.appendingPathComponent(filename))
+    CGImageDestinationAddImage(output, icon, nil)
+    guard CGImageDestinationFinalize(output) else {
+        fputs("Failed to write \(filename)\n", stderr)
+        exit(1)
+    }
 }
