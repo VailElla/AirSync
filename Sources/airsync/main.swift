@@ -12,7 +12,10 @@ func printUsage() {
 
     Options:
       --mode <p1-single|p1-ring|p2>   Routing architecture (default: p1-single)
-      --homepod-uid <UID>             Require this current default AirPlay UID (default: current route)
+      --homepod-device-id <ID>        Required Bonjour HomePod device ID (use --list-homepods)
+      --homepod-uid <UID>             Optional additional HAL UID constraint after native confirmation
+      --list-homepods                 Discover HomePods for 4 seconds and print IDs; no route/audio changes
+      --verify-homepod                Confirm the selected receiver in the native picker, then exit
       --local-uid <UID>               Override local speaker UID (default: BuiltInSpeakerDevice)
       --delay-ms <auto|NUMBER>        Local delay in ms (default: auto from HAL non-overlapping estimate)
       --trim-ms <NUMBER>              Manual fine trim in ms (default: 0.0)
@@ -21,7 +24,9 @@ func printUsage() {
       --duration <SECONDS>            Auto-stop after N seconds (default: run until Ctrl-C)
       --status-interval <SECONDS>     Telemetry log interval (default: 1.0)
       --telemetry-jsonl <PATH>        Write structured JSONL telemetry ticks to file
-      --calibrate                     Run one-shot optional mic acoustic calibration after start
+      --calibrate                     Run one-shot mic calibration; failure returns nonzero
+      --probe-offsets-ms <80,120,160>  SIGUSR1 cycles probe trims; SIGUSR2 restores base (default: 80)
+      --simulation-jitter <MODE>      bipolar (default) or legacy for historical benchmark replay
       --simulate-60m [--json-out P]   Run accelerated 60-min independent-clock + jitter + reconnect simulation
       --help                          Show this help
     """)
@@ -38,12 +43,18 @@ func argVal(_ flag: String) -> String? {
     return args[idx + 1]
 }
 
-let valueOptions: Set<String> = ["--mode", "--homepod-uid", "--local-uid", "--delay-ms", "--trim-ms",
-                               "--gain", "--duration", "--status-interval", "--telemetry-jsonl", "--json-out"]
-let switches: Set<String> = ["--no-follow-volume", "--calibrate", "--simulate-60m"]
+let valueOptions: Set<String> = ["--mode", "--homepod-device-id", "--homepod-uid", "--local-uid", "--delay-ms", "--trim-ms",
+                               "--gain", "--duration", "--status-interval", "--telemetry-jsonl", "--json-out",
+                               "--probe-offsets-ms", "--simulation-jitter"]
+let switches: Set<String> = ["--no-follow-volume", "--calibrate", "--simulate-60m", "--list-homepods", "--verify-homepod"]
+var seenOptions: Set<String> = []
 var optionIndex = 0
 while optionIndex < args.count {
     let option = args[optionIndex]
+    guard seenOptions.insert(option).inserted else {
+        fputs("ERROR: Repeated option '\(option)'.\n", stderr)
+        exit(2)
+    }
     if valueOptions.contains(option) {
         guard optionIndex + 1 < args.count, !args[optionIndex + 1].hasPrefix("--"),
               !args[optionIndex + 1].isEmpty else {
@@ -58,7 +69,7 @@ while optionIndex < args.count {
         exit(2)
     }
 }
-for (flag, range) in [("--trim-ms", -3000.0...3000.0), ("--delay-ms", -3000.0...3000.0),
+for (flag, range) in [("--trim-ms", -500.0...500.0), ("--delay-ms", -3000.0...3000.0),
                       ("--gain", 0.0...1.5), ("--duration", 0.001...604800.0),
                       ("--status-interval", 0.05...3600.0)] {
     guard let raw = argVal(flag) else { continue }
@@ -69,6 +80,19 @@ for (flag, range) in [("--trim-ms", -3000.0...3000.0), ("--delay-ms", -3000.0...
     }
 }
 
+let jitterMode = (argVal("--simulation-jitter") ?? "bipolar").lowercased()
+guard ["legacy", "bipolar"].contains(jitterMode) else {
+    fputs("ERROR: --simulation-jitter must be legacy or bipolar.\n", stderr)
+    exit(2)
+}
+let rawProbeOffsets = (argVal("--probe-offsets-ms") ?? "80").split(separator: ",", omittingEmptySubsequences: false)
+let probeOffsets = rawProbeOffsets.compactMap { Double($0) }
+guard probeOffsets.count == rawProbeOffsets.count, (1...8).contains(probeOffsets.count),
+      probeOffsets.allSatisfy({ $0.isFinite && $0 > 0 && $0 <= 500 }) else {
+    fputs("ERROR: --probe-offsets-ms requires 1 to 8 positive finite offsets no greater than 500 ms.\n", stderr)
+    exit(2)
+}
+
 // MARK: - Accelerated 60-minute DSP & State-Machine Simulation Mode
 if args.contains("--simulate-60m") {
     struct Sim60MinReport: Codable {
@@ -77,6 +101,11 @@ if args.contains("--simulate-60m") {
         let sampleRate: Double
         let clockDriftPPM: Double
         let jitterPeakMs: Double
+        let jitterMode: String
+        let consumerJitterMinMs: Double
+        let consumerJitterMaxMs: Double
+        let producerJitterMinMs: Double
+        let producerJitterMaxMs: Double
         let targetDelayMs: Double
         let fillErrorP50Ms: Double
         let fillErrorP95Ms: Double
@@ -117,21 +146,29 @@ if args.contains("--simulate-60m") {
     errorsMs.reserveCapacity(totalSteps / 10 + 1)
     var maxPPM = 0.0
     var lastPPM = 0.0
+    var consumerJitterMin = Double.infinity
+    var consumerJitterMax = -Double.infinity
+    var producerJitterMin = Double.infinity
+    var producerJitterMax = -Double.infinity
 
     // Deterministic LCG for reproducible callback jitter simulation (±0.15 ms > measured ±0.083 ms)
     var rng: UInt64 = 0x5EED_2026_1128
     func nextUnit() -> Double {
         rng = rng &* 6364136223846793005 &+ 1442695040888963407
-        return Double((rng >> 33)) / Double(UInt32.max)
+        return Double(rng >> (jitterMode == "legacy" ? 33 : 32)) / Double(UInt32.max)
     }
 
     for step in 1...totalSteps {
         let nowNominal = Double(step) * dtNominal
         let consJitterSec = (nextUnit() - 0.5) * 2.0 * 0.00015 // ±0.15 ms
+        consumerJitterMin = min(consumerJitterMin, consJitterSec * 1000)
+        consumerJitterMax = max(consumerJitterMax, consJitterSec * 1000)
         let nowActual = max(0.0001, nowNominal + consJitterSec)
 
         while nextProdTime <= nowActual {
             let prodJitterSec = (nextUnit() - 0.5) * 2.0 * 0.00005 // ±0.05 ms (real AirPlay measured ±0.045 ms)
+            producerJitterMin = min(producerJitterMin, prodJitterSec * 1000)
+            producerJitterMax = max(producerJitterMax, prodJitterSec * 1000)
             let writeTime = max(0.00001, nextProdTime + prodJitterSec)
             inBuf.withUnsafeBufferPointer { ptr in
                 ring.writeInterleaved(from: ptr.baseAddress!, frameCount: prodBlock, channels: 2, hostTimeSeconds: writeTime)
@@ -202,6 +239,11 @@ if args.contains("--simulate-60m") {
         sampleRate: sr,
         clockDriftPPM: driftPPM,
         jitterPeakMs: 0.15,
+        jitterMode: jitterMode,
+        consumerJitterMinMs: consumerJitterMin,
+        consumerJitterMaxMs: consumerJitterMax,
+        producerJitterMinMs: producerJitterMin,
+        producerJitterMaxMs: producerJitterMax,
         targetDelayMs: targetRingFrames / sr * 1000.0,
         fillErrorP50Ms: pct(0.50),
         fillErrorP95Ms: pct(0.95),
@@ -214,7 +256,7 @@ if args.contains("--simulate-60m") {
         disconnectReconnectCyclesPassed: passedCycles
     )
 
-    print("=== Accelerated 60-Minute Simulation Report [SIMULATED] ===")
+    print("=== Accelerated 60-Minute Simulation Report [SIMULATED, jitter=\(jitterMode)] ===")
     print(String(format: "Duration: %.0fs @ %.0fHz  Drift: %+.1f ppm  Jitter: ±%.2fms", simSeconds, sr, driftPPM, 0.15))
     print(String(format: "Steady-state fill error: P50=%.4fms  P95=%.4fms  Max=%.4fms", report.fillErrorP50Ms, report.fillErrorP95Ms, report.fillErrorMaxMs))
     print(String(format: "ASRC rate shift: steady=%+.2f ppm  max=%.2f ppm  HAL-bypass=%@", report.steadyStatePitchShiftPPM, report.maxAppliedPitchShiftPPM, bypassOK ? "PASS" : "FAIL"))
@@ -248,15 +290,92 @@ default:
     exit(1)
 }
 
-let snap = HALProber.snapshot(outputsOnly: true)
-let homepodDev: HALDeviceInfo?
-if let explicitHP = argVal("--homepod-uid") {
-    homepodDev = snap.devices.first(where: {
-        $0.uid == explicitHP && $0.transportRaw == kAudioDeviceTransportTypeAirPlay && $0.isDefaultOutput && $0.isAlive
-    })
-} else {
-    homepodDev = snap.devices.first(where: { $0.transportRaw == kAudioDeviceTransportTypeAirPlay && $0.isDefaultOutput && $0.isAlive })
+let trimMs = Double(argVal("--trim-ms") ?? "0") ?? 0.0
+let engine = DualOutputEngine()
+engine.onLog = makeLogCallback()
+let stopFlag = AtomicStopFlag()
+let stopSema = DispatchSemaphore(value: 0)
+let routeCancellation = RouteSwitchCancellation()
+let sigQueue = DispatchQueue(label: "com.airsync.signals")
+let activeSignalSources = installSignalSources(
+    engine: engine, baseTrimMs: trimMs, probeOffsets: probeOffsets,
+    stopFlag: stopFlag, stopSema: stopSema, queue: sigQueue, routeCancellation: routeCancellation
+)
+let receiverBrowser = AirPlayBonjourBrowser()
+let listingReceivers = args.contains("--list-homepods")
+let requestedReceiverID = argVal("--homepod-device-id").map(normalizeReceiverID)
+if !listingReceivers && (requestedReceiverID?.isEmpty ?? true) {
+    fputs("ERROR: Live operation requires --homepod-device-id. Use --list-homepods to discover stable receiver IDs. A generic HAL AirPlay UID cannot identify a HomePod.\n", stderr)
+    activeSignalSources.forEach { $0.cancel() }
+    exit(2)
 }
+print("[airsync] Discovering Bonjour HomePod identities (4-second bounded read)...")
+let discoveredReceivers = await discoverReceivers(browser: receiverBrowser, cancellation: routeCancellation)
+if routeCancellation.isCancelled || stopFlag.isStopped {
+    receiverBrowser.stop()
+    activeSignalSources.forEach { $0.cancel() }
+    exit(130)
+}
+if listingReceivers {
+    let homepods = discoveredReceivers.filter(\.isHomePod)
+    for device in homepods {
+        print("\(device.deviceID ?? "unavailable")\t\(device.name)\t\(device.model ?? "unknown")")
+    }
+    if homepods.isEmpty { print("No HomePod Bonjour identities were discovered in 4 seconds.") }
+    receiverBrowser.stop()
+    activeSignalSources.forEach { $0.cancel() }
+    exit(0)
+}
+let matchingReceivers = discoveredReceivers.filter { $0.deviceID == requestedReceiverID && $0.isHomePod }
+guard matchingReceivers.count == 1, let receiver = matchingReceivers.first else {
+    fputs("ERROR: The requested HomePod device ID is not uniquely present in current Bonjour discovery. Refresh with --list-homepods.\n", stderr)
+    receiverBrowser.stop()
+    activeSignalSources.forEach { $0.cancel() }
+    exit(1)
+}
+let routeProofFence = ReceiverProofFence()
+let routeProofMonitor = makeRouteProofMonitor(fence: routeProofFence, engine: engine,
+    cancellation: routeCancellation, stopFlag: stopFlag, stopSema: stopSema)
+guard routeProofMonitor.startWatchingSystem() else {
+    fputs("ERROR: Cannot monitor native route identity changes; receiver verification aborted.\n", stderr)
+    receiverBrowser.stop()
+    activeSignalSources.forEach { $0.cancel() }
+    exit(1)
+}
+let target = AirPlayRouteTarget(device: receiver, preferredHALUID: argVal("--homepod-uid"),
+                               discoveredDevices: discoveredReceivers,
+                               liveDevices: { receiverBrowser.currentDevices })
+print("[airsync] Confirming HomePod \(receiver.name) (deviceID=\(receiver.deviceID ?? "")) in the native output picker...")
+let routeResult = await AirPlayRouteSwitcher.switchToHomePod(target: target, cancellation: routeCancellation,
+                                                            onLog: makeLogCallback())
+guard let confirmedUID = routeResult.activeDeviceUID,
+      argVal("--homepod-uid").map({ $0 == confirmedUID }) ?? true,
+      !stopFlag.isStopped, !routeCancellation.isCancelled,
+      receiverProofIsValid(receiver, devices: receiverBrowser.currentDevices) else {
+    fputs("ERROR: Selected HomePod was not verified with Bonjour identity, native picker selection and live HAL output: \(routeResult).\n", stderr)
+    routeCancellation.cancel()
+    receiverBrowser.stop()
+    activeSignalSources.forEach { $0.cancel() }
+    exit(stopFlag.isStopped ? 130 : 1)
+}
+routeProofFence.arm()
+print("[airsync] Verified receiver: deviceID=\(receiver.deviceID ?? "") name=\(receiver.name) HALUID=\(confirmedUID)")
+if args.contains("--verify-homepod") {
+    routeProofMonitor.stop()
+    receiverBrowser.stop()
+    activeSignalSources.forEach { $0.cancel() }
+    exit(0)
+}
+receiverBrowser.onDevicesChanged = makeReceiverProofCallback(receiver: receiver, engine: engine,
+    cancellation: routeCancellation, stopFlag: stopFlag, stopSema: stopSema)
+// Re-read after attaching the observer so a discovery update cannot fall into a registration gap.
+receiverBrowser.onDevicesChanged?(receiverBrowser.currentDevices)
+let snap = HALProber.snapshot(outputsOnly: true)
+let homepodCandidates = snap.devices.filter {
+    $0.uid == confirmedUID && $0.transportRaw == kAudioDeviceTransportTypeAirPlay
+        && $0.isDefaultOutput && $0.isAlive && $0.outputChannels > 0
+}
+let homepodDev = homepodCandidates.count == 1 ? homepodCandidates.first : nil
 
 let localDev: HALDeviceInfo?
 if let explicitLoc = argVal("--local-uid") {
@@ -275,7 +394,17 @@ guard let loc = localDev else {
     exit(1)
 }
 
-let trimMs = Double(argVal("--trim-ms") ?? "0") ?? 0.0
+guard hp.nominalSampleRate.isFinite, loc.nominalSampleRate.isFinite,
+      hp.nominalSampleRate > 0, loc.nominalSampleRate > 0,
+      hp.nominalSampleRate <= 768_000, loc.nominalSampleRate <= 768_000,
+      loc.isAlive, loc.outputChannels > 0 else {
+    fputs("ERROR: Output devices do not have valid live formats.\n", stderr)
+    exit(1)
+}
+if argVal("--probe-offsets-ms") != nil && !probeOffsets.allSatisfy({ (-500.0...500.0).contains(trimMs + $0) }) {
+    fputs("ERROR: Base trim plus every probe offset must fit in [-500, 500] ms.\n", stderr)
+    exit(2)
+}
 let (plan, autoBaseDelayMs) = DualOutputEngine.computeAutoAlignment(
     mode: mode,
     homepod: hp,
@@ -313,8 +442,93 @@ fflush(stdout)
 
 final class AtomicStopFlag: @unchecked Sendable {
     private let stopped = Atomic<Bool>(false)
+    private let failed = Atomic<Bool>(false)
+    var hasFailed: Bool { failed.load(ordering: .acquiring) }
+    func markFailed() { failed.store(true, ordering: .releasing) }
     var isStopped: Bool { stopped.load(ordering: .acquiring) }
     func trigger() -> Bool { !stopped.exchange(true, ordering: .acquiringAndReleasing) }
+}
+
+final class ProbeOffsetSequence: @unchecked Sendable {
+    private let lock = NSLock()
+    private let offsets: [Double]
+    private var index = 0
+    init(_ offsets: [Double]) { self.offsets = offsets }
+    func next() -> Double {
+        lock.lock(); defer { lock.unlock() }
+        let value = offsets[index]
+        index = (index + 1) % offsets.count
+        return value
+    }
+}
+
+final class ReceiverProofFence: Sendable {
+    private let armed = Atomic<Bool>(false)
+    func arm() { armed.store(true, ordering: .releasing) }
+    var isArmed: Bool { armed.load(ordering: .acquiring) }
+}
+
+nonisolated func makeRouteProofMonitor(fence: ReceiverProofFence, engine: DualOutputEngine,
+                                       cancellation: RouteSwitchCancellation, stopFlag: AtomicStopFlag,
+                                       stopSema: DispatchSemaphore) -> HALMonitor {
+    HALMonitor { [weak engine] event in
+        guard fence.isArmed, !stopFlag.isStopped,
+              event.source == "Monitor:RegistrationFailed"
+                || event.selectors.contains(kAudioHardwarePropertyDefaultOutputDevice) else { return }
+        cancellation.cancel()
+        stopFlag.markFailed()
+        fputs("ERROR: Native output changed after receiver confirmation; fresh verification is required.\n", stderr)
+        if stopFlag.trigger() { engine?.stopAsync(); stopSema.signal() }
+    }
+}
+
+nonisolated func normalizeReceiverID(_ raw: String) -> String {
+    var value = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if value.hasPrefix("device:") { value.removeFirst("device:".count) }
+    return value.replacingOccurrences(of: ":", with: "").replacingOccurrences(of: "-", with: "")
+}
+
+nonisolated func discoverReceivers(browser: AirPlayBonjourBrowser,
+                                  cancellation: RouteSwitchCancellation) async -> [BonjourAirPlayDevice] {
+    browser.start()
+    let deadline = ProcessInfo.processInfo.systemUptime + 4
+    while !cancellation.isCancelled, ProcessInfo.processInfo.systemUptime < deadline {
+        do { try await Task.sleep(for: .milliseconds(100)) }
+        catch { cancellation.cancel(); break }
+    }
+    return browser.currentDevices
+}
+
+nonisolated func receiverProofIsValid(_ receiver: BonjourAirPlayDevice, devices: [BonjourAirPlayDevice]) -> Bool {
+    guard receiver.deviceID != nil,
+          devices.contains(where: { $0.id == receiver.id && $0.name == receiver.name && $0.isHomePod }) else { return false }
+    return devices.filter {
+        AirPlayRouteSwitcher.matchesTargetName($0.name, targetName: receiver.name)
+            || AirPlayRouteSwitcher.matchesTargetName(receiver.name, targetName: $0.name)
+    }.count == 1
+}
+
+nonisolated func makeReceiverProofCallback(receiver: BonjourAirPlayDevice, engine: DualOutputEngine,
+                                           cancellation: RouteSwitchCancellation, stopFlag: AtomicStopFlag,
+                                           stopSema: DispatchSemaphore) -> @Sendable ([BonjourAirPlayDevice]) -> Void {
+    { [weak engine] devices in
+        guard !stopFlag.isStopped, !receiverProofIsValid(receiver, devices: devices) else { return }
+        cancellation.cancel()
+        stopFlag.markFailed()
+        fputs("ERROR: Confirmed receiver identity disappeared or became ambiguous; stopped the bridge.\n", stderr)
+        if stopFlag.trigger() { engine?.stopAsync(); stopSema.signal() }
+    }
+}
+
+nonisolated func startEngine(_ engine: DualOutputEngine, config: DualOutputConfig,
+                             stopFlag: AtomicStopFlag) async throws {
+    guard !stopFlag.isStopped else { throw DualOutputError.cancelled }
+    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+        engine.startAsync(config: config) { result in continuation.resume(with: result) }
+        // A signal arriving immediately before startAsync must also cancel its new generation.
+        if stopFlag.isStopped { engine.stopAsync() }
+    }
+    guard !stopFlag.isStopped else { throw DualOutputError.cancelled }
 }
 
 nonisolated func makeLogCallback() -> @Sendable (String) -> Void {
@@ -327,9 +541,11 @@ nonisolated func makeLogCallback() -> @Sendable (String) -> Void {
 nonisolated func installSignalSources(
     engine: DualOutputEngine,
     baseTrimMs: Double,
+    probeOffsets: [Double],
     stopFlag: AtomicStopFlag,
     stopSema: DispatchSemaphore,
-    queue: DispatchQueue
+    queue: DispatchQueue,
+    routeCancellation: RouteSwitchCancellation
 ) -> [DispatchSourceSignal] {
     signal(SIGINT, SIG_IGN)
     signal(SIGTERM, SIG_IGN)
@@ -341,7 +557,9 @@ nonisolated func installSignalSources(
     let sigUsr1 = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: queue)
     let sigUsr2 = DispatchSource.makeSignalSource(signal: SIGUSR2, queue: queue)
 
+    let probeSequence = ProbeOffsetSequence(probeOffsets)
     let shutdown: @Sendable () -> Void = {
+        routeCancellation.cancel()
         if stopFlag.trigger() {
             engine.cancelAcousticCalibration()
             engine.stopAsync()
@@ -351,13 +569,34 @@ nonisolated func installSignalSources(
     sigInt.setEventHandler(handler: shutdown)
     sigTerm.setEventHandler(handler: shutdown)
     sigUsr1.setEventHandler {
-        engine.setManualTrimMs(baseTrimMs + 80.0)
-        print("[airsync] SIGUSR1: applied temporary +80.0ms probe trim (effective trim=\(String(format: "%+.2f", baseTrimMs + 80.0))ms)")
+        guard !stopFlag.isStopped else { return }
+        let offset = probeSequence.next()
+        let trim = baseTrimMs + offset
+        guard (-500.0...500.0).contains(trim) else {
+            stopFlag.markFailed()
+            fputs("ERROR: Probe trim exceeds the supported [-500, 500] ms range; no trim applied.\n", stderr)
+            return
+        }
+        engine.setManualTrimMs(trim) { actual in
+            guard let actual, abs(actual - trim) < 0.001 else {
+                stopFlag.markFailed()
+                fputs("ERROR: Requested probe trim was not applied; this measurement is invalid.\n", stderr)
+                return
+            }
+        }
+        print("[airsync] SIGUSR1: requested probe offset=\(String(format: "%+.2f", offset))ms trim=\(String(format: "%+.2f", trim))ms; confirm using telemetry")
         fflush(stdout)
     }
     sigUsr2.setEventHandler {
-        engine.setManualTrimMs(baseTrimMs)
-        print("[airsync] SIGUSR2: restored normal trim (\(String(format: "%+.2f", baseTrimMs))ms)")
+        guard !stopFlag.isStopped else { return }
+        engine.setManualTrimMs(baseTrimMs) { actual in
+            guard let actual, abs(actual - baseTrimMs) < 0.001 else {
+                stopFlag.markFailed()
+                fputs("ERROR: Normal trim was not restored; this measurement is invalid.\n", stderr)
+                return
+            }
+        }
+        print("[airsync] SIGUSR2: requested normal trim (\(String(format: "%+.2f", baseTrimMs))ms)")
         fflush(stdout)
     }
     sigInt.resume()
@@ -367,7 +606,7 @@ nonisolated func installSignalSources(
     return [sigInt, sigTerm, sigUsr1, sigUsr2]
 }
 
-nonisolated func makeCalibrationCallback(sema: DispatchSemaphore) -> @Sendable (Result<AcousticCalibrationResult, Error>) -> Void {
+nonisolated func makeCalibrationCallback(sema: DispatchSemaphore, stopFlag: AtomicStopFlag) -> @Sendable (Result<AcousticCalibrationResult, Error>) -> Void {
     { res in
         switch res {
         case .success(let r):
@@ -376,15 +615,47 @@ nonisolated func makeCalibrationCallback(sema: DispatchSemaphore) -> @Sendable (
                 r.residualErrorMs, r.newBaseDelayMs, r.previousBaseDelayMs, r.consistencyErrorMs, r.validBurstsOffset1, r.validBurstsOffset2
             ))
         case .failure(let err):
-            fputs("[airsync] WARNING: Acoustic calibration failed: \(err)\n", stderr)
+            if !(stopFlag.isStopped && (err as? AcousticCalibrationError).map({
+                if case .cancelled = $0 { return true }; return false
+            }) == true) { stopFlag.markFailed() }
+            fputs("[airsync] ERROR: Acoustic calibration failed: \(err)\n", stderr)
         }
         fflush(stdout)
         sema.signal()
     }
 }
 
-let engine = DualOutputEngine()
-engine.onLog = makeLogCallback()
+var jsonlHandle: FileHandle?
+if let path = telemetryJSONLPath {
+    guard FileManager.default.createFile(atPath: path, contents: nil) else {
+        fputs("ERROR: Cannot create telemetry evidence at \(path).\n", stderr)
+        exit(1)
+    }
+    do { jsonlHandle = try FileHandle(forWritingTo: URL(fileURLWithPath: path)) }
+    catch {
+        fputs("ERROR: Cannot open telemetry evidence: \(error)\n", stderr)
+        exit(1)
+    }
+}
+
+nonisolated func makeRouteFailureCallback(engine: DualOutputEngine, stopFlag: AtomicStopFlag,
+                                          stopSema: DispatchSemaphore) -> @Sendable (RouteRevalidationReason) -> Void {
+    { [weak engine] reason in
+        fputs("ERROR: Native receiver verification is required (\(reason)); reselect the intended HomePod and restart the CLI.\n", stderr)
+        stopFlag.markFailed()
+        if stopFlag.trigger() { engine?.stopAsync(); stopSema.signal() }
+    }
+}
+
+nonisolated func makeStateFailureCallback(engine: DualOutputEngine, stopFlag: AtomicStopFlag,
+                                          stopSema: DispatchSemaphore) -> @Sendable (SyncState) -> Void {
+    { [weak engine] state in
+        guard case .error(let message) = state else { return }
+        fputs("ERROR: Audio pipeline failed: \(message)\n", stderr)
+        stopFlag.markFailed()
+        if stopFlag.trigger() { engine?.stopAsync(); stopSema.signal() }
+    }
+}
 
 let cfg = DualOutputConfig(
     mode: mode,
@@ -397,23 +668,13 @@ let cfg = DualOutputConfig(
     followSystemVolume: followVol
 )
 
-// Install clean SIGINT / SIGTERM / SIGUSR1 / SIGUSR2 handlers off-@MainActor (prevents Swift 6 queue isolation trap!)
-let stopFlag = AtomicStopFlag()
-let stopSema = DispatchSemaphore(value: 0)
-let sigQueue = DispatchQueue(label: "com.airsync.signals")
-let activeSignalSources = installSignalSources(
-    engine: engine,
-    baseTrimMs: trimMs,
-    stopFlag: stopFlag,
-    stopSema: stopSema,
-    queue: sigQueue
-)
-_ = activeSignalSources
+engine.onRouteRevalidationRequired = makeRouteFailureCallback(engine: engine, stopFlag: stopFlag, stopSema: stopSema)
+engine.onStateChanged = makeStateFailureCallback(engine: engine, stopFlag: stopFlag, stopSema: stopSema)
 
 do {
     print("[airsync] Starting CoreAudio pipeline (macOS may prompt for System Audio Recording permission)...")
     fflush(stdout)
-    try engine.startSync(config: cfg)
+    try await startEngine(engine, config: cfg, stopFlag: stopFlag)
 } catch {
     fputs("ERROR: Failed to start DualOutputEngine: \(error)\n", stderr)
     engine.stopSync()
@@ -424,24 +685,28 @@ if runCalibrateOnStart && !stopFlag.isStopped {
     print("[airsync] Running optional live two-offset acoustic calibration (opens Built-in Mic briefly)...")
     fflush(stdout)
     let calSema = DispatchSemaphore(value: 0)
-    engine.runInteractiveAcousticCalibration(amplitude: 0.30, completion: makeCalibrationCallback(sema: calSema))
+    engine.runInteractiveAcousticCalibration(amplitude: 0.30, completion: makeCalibrationCallback(sema: calSema, stopFlag: stopFlag))
     if calSema.wait(timeout: .now() + 30.0) == .timedOut {
         engine.cancelAcousticCalibration()
-        fputs("WARNING: Calibration exceeded 30 seconds; cancellation requested.\n", stderr)
+        stopFlag.markFailed()
+        fputs("ERROR: Calibration exceeded 30 seconds; cancellation requested.\n", stderr)
+    }
+    if stopFlag.hasFailed {
+        activeSignalSources.forEach { $0.cancel() }
+        engine.stopSync()
+        exit(1)
     }
 }
 
 struct TelemetryTick: Codable {
     let timestampISO8601: String
     let elapsedSec: Double
+    let receiverDeviceID: String
+    let receiverName: String
+    let routeConfirmation: String
     let telemetry: DualOutputTelemetry
 }
 
-var jsonlHandle: FileHandle?
-if let path = telemetryJSONLPath {
-    FileManager.default.createFile(atPath: path, contents: nil)
-    jsonlHandle = FileHandle(forWritingAtPath: path)
-}
 let tickDateFmt = ISO8601DateFormatter()
 tickDateFmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
 let tickEncoder = JSONEncoder()
@@ -471,17 +736,37 @@ while !stopFlag.isStopped {
     ))
     fflush(stdout)
     if let fh = jsonlHandle {
-        let tick = TelemetryTick(timestampISO8601: tickDateFmt.string(from: Date()), elapsedSec: elapsed, telemetry: t)
-        if var line = try? tickEncoder.encode(tick) {
+        let tick = TelemetryTick(timestampISO8601: tickDateFmt.string(from: Date()), elapsedSec: elapsed,
+                                 receiverDeviceID: receiver.deviceID ?? "", receiverName: receiver.name,
+                                 routeConfirmation: "bonjourAndNativePicker", telemetry: t)
+        do {
+            var line = try tickEncoder.encode(tick)
             line.append(0x0A)
-            try? fh.write(contentsOf: line)
+            try fh.write(contentsOf: line)
+        } catch {
+            stopFlag.markFailed()
+            fputs("ERROR: Telemetry evidence write failed: \(error)\n", stderr)
+            break
         }
     }
 }
-try? jsonlHandle?.close()
+do { try jsonlHandle?.close() }
+catch {
+    stopFlag.markFailed()
+    fputs("ERROR: Telemetry evidence close failed: \(error)\n", stderr)
+}
 
 print("[airsync] Shutting down safely (fading out and restoring local device volume)...")
 fflush(stdout)
 activeSignalSources.forEach { $0.cancel() }
+receiverBrowser.onDevicesChanged = nil
+receiverBrowser.stop()
+routeProofMonitor.stop()
 engine.stopSync()
-print("[airsync] Clean exit.")
+if engine.didCleanlyStop {
+    print("[airsync] Clean exit.")
+} else {
+    stopFlag.markFailed()
+    fputs("ERROR: Audio teardown failed; this run is not a passing validation.\n", stderr)
+}
+exit(stopFlag.hasFailed ? 1 : 0)

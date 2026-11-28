@@ -75,8 +75,12 @@ public final class HALMonitor: @unchecked Sendable {
         }
     }
 
-    public func startWatchingSystem() {
-        serialized { startInternal(deviceIDs: [], allDevices: false, includeVolume: false) }
+    @discardableResult
+    public func startWatchingSystem() -> Bool {
+        serialized {
+            startInternal(deviceIDs: [], allDevices: false, includeVolume: false)
+            return registrationFailures.isEmpty
+        }
     }
 
     private func startInternal(deviceIDs: [AudioDeviceID], allDevices: Bool, includeVolume: Bool) {

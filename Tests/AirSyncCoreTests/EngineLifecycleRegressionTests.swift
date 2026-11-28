@@ -119,4 +119,81 @@ final class EngineLifecycleRegressionTests: XCTestCase {
         XCTAssertFalse(DualOutputEngine.supportsFloatIO(format(flags: kAudioFormatFlagIsSignedInteger, bits: 16)))
         XCTAssertFalse(DualOutputEngine.supportsFloatIO(format(flags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsBigEndian, bits: 32)))
     }
+    func testLateConsumerCallbackAfterTeardownEmitsSilence() {
+        let context = RTContext(sampleRate: 48_000, initialLocalDelayFrames: 14_400,
+            initialHomePodDelayFrames: 0, localGain: 1, localMuted: false,
+            useDecoupledRing: true, useP2: false)
+        context.active.store(false, ordering: .releasing)
+        var output = [Float](repeating: 0.75, count: 64)
+        output.withUnsafeMutableBytes { bytes in
+            var outputList = AudioBufferList(mNumberBuffers: 1,
+                mBuffers: AudioBuffer(mNumberChannels: 2, mDataByteSize: UInt32(bytes.count), mData: bytes.baseAddress))
+            var inputList = AudioBufferList(mNumberBuffers: 0, mBuffers: AudioBuffer())
+            var timestamp = AudioTimeStamp()
+            withUnsafePointer(to: &timestamp) { stamp in
+                XCTAssertEqual(p1RingConsumerIOProc(0, stamp, &inputList, stamp, &outputList, stamp,
+                    Unmanaged.passUnretained(context).toOpaque()), noErr)
+            }
+        }
+        XCTAssertTrue(output.allSatisfy { $0 == 0 })
+        XCTAssertEqual(context.outputCallbacks.load(ordering: .relaxed), 0)
+    }
+
+    func testFallbackRecognizesDeadOwnedDefaultButPreservesExternalSelectionAndReusedIDs() {
+        XCTAssertTrue(DualOutputEngine.mayUseLocalFallback(currentID: 42, currentUID: nil,
+            localID: 7, selectedHomePodID: 42, selectedHomePodUID: "selected"))
+        XCTAssertTrue(DualOutputEngine.mayUseLocalFallback(currentID: 42, currentUID: "selected",
+            localID: 7, selectedHomePodID: 42, selectedHomePodUID: "selected"))
+        XCTAssertFalse(DualOutputEngine.mayUseLocalFallback(currentID: 99, currentUID: "Bluetooth",
+            localID: 7, selectedHomePodID: 42, selectedHomePodUID: "selected"))
+        XCTAssertFalse(DualOutputEngine.mayUseLocalFallback(currentID: 42, currentUID: "other receiver",
+            localID: 7, selectedHomePodID: 42, selectedHomePodUID: "selected"))
+    }
+
+    func testEffectiveDelayMustBePhysicallyRealizableWithoutSilentClamp() {
+        XCTAssertFalse(DualOutputEngine.isDelayRealizable(mode: .p1DecoupledRing, sampleRate: 48_000, signedDelayMs: 24))
+        XCTAssertTrue(DualOutputEngine.isDelayRealizable(mode: .p1DecoupledRing, sampleRate: 48_000, signedDelayMs: 25))
+        XCTAssertFalse(DualOutputEngine.isDelayRealizable(mode: .p1SingleAggregate, sampleRate: 48_000, signedDelayMs: -1))
+        XCTAssertTrue(DualOutputEngine.isDelayRealizable(mode: .p2MutedFanOut, sampleRate: 48_000, signedDelayMs: -10))
+        XCTAssertFalse(DualOutputEngine.isDelayRealizable(mode: .p2MutedFanOut, sampleRate: 48_000, signedDelayMs: 3001))
+        XCTAssertEqual(DualOutputEngine.minimumLocalDelayMs(mode: .p1DecoupledRing, sampleRate: 8_000), 64)
+    }
+
+    func testAtomicAlignmentAcceptsValidFinalPairWithoutInvalidIntermediateState() {
+        let config = DualOutputConfig(mode: .p1DecoupledRing, homepodUID: "selected", localUID: "local",
+                                      initialDelayMs: 20, manualTrimMs: 10)
+        XCTAssertNil(DualOutputEngine.updatingAlignment(config, sampleRate: 48_000,
+            baseDelayMs: 0, manualTrimMs: nil))
+        let next = DualOutputEngine.updatingAlignment(config, sampleRate: 48_000,
+            baseDelayMs: 0, manualTrimMs: 30)
+        XCTAssertEqual(next?.initialDelayMs, 0)
+        XCTAssertEqual(next?.manualTrimMs, 30)
+        XCTAssertEqual(config.initialDelayMs, 20) // Failed updates never mutate the retained configuration.
+    }
+
+    func testAlignmentRejectsNonfiniteAndTotalRangeViolationsWithoutClamping() {
+        let config = DualOutputConfig(mode: .p1DecoupledRing, homepodUID: "selected", localUID: "local",
+                                      initialDelayMs: 300, manualTrimMs: 0)
+        for invalid in [Double.nan, .infinity, -.infinity, 3001] {
+            XCTAssertNil(DualOutputEngine.updatingAlignment(config, sampleRate: 48_000,
+                baseDelayMs: invalid, manualTrimMs: nil))
+        }
+        for invalid in [Double.nan, .infinity, -.infinity, 501, -501, -300] {
+            XCTAssertNil(DualOutputEngine.updatingAlignment(config, sampleRate: 48_000,
+                baseDelayMs: nil, manualTrimMs: invalid))
+        }
+        XCTAssertNil(DualOutputEngine.updatingAlignment(config, sampleRate: 48_000,
+            baseDelayMs: 2950, manualTrimMs: 80))
+    }
+
+    func testStoppedEngineAlwaysAcknowledgesAlignmentRequestsWithoutConfiguration() {
+        let engine = DualOutputEngine()
+        let callbacks = expectation(description: "All stopped-session setters acknowledge nil")
+        callbacks.expectedFulfillmentCount = 3
+        engine.setDelayMs(.nan) { value in XCTAssertNil(value); callbacks.fulfill() }
+        engine.setManualTrimMs(10) { value in XCTAssertNil(value); callbacks.fulfill() }
+        engine.setAlignment(baseDelayMs: 300, manualTrimMs: 0) { value in XCTAssertNil(value); callbacks.fulfill() }
+        wait(for: [callbacks], timeout: 2)
+    }
+
 }

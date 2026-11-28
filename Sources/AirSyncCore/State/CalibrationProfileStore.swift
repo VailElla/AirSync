@@ -58,10 +58,16 @@ public struct CalibrationProfileContext: Codable, Equatable, Sendable {
 /// The lock protects read/modify/write transactions, including callers outside the menu bar actor.
 public final class CalibrationProfileStore: @unchecked Sendable {
     public static let storageKey = "airsync.calibrationProfiles.v1"
+    private static let trimStorageKey = "airsync.manualTrimProfiles.v1"
     public static let maximumAge: TimeInterval = 30 * 24 * 60 * 60
     private struct Record: Codable {
         let context: CalibrationProfileContext
         let offsetMs: Double
+        let measuredAt: Date
+    }
+    private struct TrimRecord: Codable {
+        let context: CalibrationProfileContext
+        let trimMs: Double
         let measuredAt: Date
     }
     private let defaults: UserDefaults
@@ -101,6 +107,37 @@ public final class CalibrationProfileStore: @unchecked Sendable {
         } else {
             defaults.removeObject(forKey: Self.storageKey)
         }
+        let trims = trimRecords().filter { !$0.context.isSamePairAndMode(as: context) }
+        if let data = try? JSONEncoder().encode(trims) { defaults.set(data, forKey: Self.trimStorageKey) }
+        else { defaults.removeObject(forKey: Self.trimStorageKey) }
+    }
+
+    public func manualTrim(for context: CalibrationProfileContext, now: Date = Date()) -> Double? {
+        guard context.isValid else { return nil }
+        lock.lock()
+        defer { lock.unlock() }
+        return trimRecords().last(where: {
+            let age = now.timeIntervalSince($0.measuredAt)
+            return $0.context == context && $0.trimMs.isFinite && abs($0.trimMs) <= 50
+                && age.isFinite && age >= 0 && age <= Self.maximumAge
+        })?.trimMs
+    }
+
+    public func saveManualTrim(_ trimMs: Double, for context: CalibrationProfileContext, now: Date = Date()) {
+        guard context.isValid, trimMs.isFinite, abs(trimMs) <= 50, now.timeIntervalSince1970.isFinite else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        var records = trimRecords().filter { $0.context != context }
+        records.append(TrimRecord(context: context, trimMs: trimMs, measuredAt: now))
+        if let data = try? JSONEncoder().encode(Array(records.suffix(32))) {
+            defaults.set(data, forKey: Self.trimStorageKey)
+        }
+    }
+
+    private func trimRecords() -> [TrimRecord] {
+        guard let data = defaults.data(forKey: Self.trimStorageKey), data.count <= 256_000,
+              let records = try? JSONDecoder().decode([TrimRecord].self, from: data) else { return [] }
+        return records
     }
 
     private func records() -> [Record] {

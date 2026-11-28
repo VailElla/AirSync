@@ -86,7 +86,8 @@ public final class SPSCRingBuffer: @unchecked Sendable {
         public func continuousFillFrames(atHostTimeSeconds nowSeconds: Double, nominalSampleRate: Double) -> Double {
             let r = readPos.load(ordering: .acquiring)
             let frac = Double(bitPattern: fracPosBits.load(ordering: .relaxed))
-            guard let (w, wTime) = ring.latestStampedWrite(), wTime > 0, nominalSampleRate > 0 else {
+            guard nowSeconds.isFinite, nominalSampleRate.isFinite,
+                  let (w, wTime) = ring.latestStampedWrite(), wTime > 0, nominalSampleRate > 0 else {
                 return fillFrames
             }
             // Signed clamp handles concurrent producer callbacks whose hostTime is slightly ahead of consumer's.
@@ -143,6 +144,8 @@ public final class SPSCRingBuffer: @unchecked Sendable {
 
             let avail = w >= r ? Int(w - r) : 0
             let toRead = min(frameCount, avail)
+            fracPos = 0
+            fracPosBits.store(0, ordering: .relaxed)
             defer { endRead() }
             guard beginRead(at: r) else {
                 memset(dst, 0, frameCount * 2 * MemoryLayout<Float>.size)
@@ -345,8 +348,8 @@ public final class SPSCRingBuffer: @unchecked Sendable {
         if allowed < requestedFrames {
             producerOverruns.wrappingAdd(1, ordering: .relaxed)
             producerDrops.wrappingAdd(UInt64(requestedFrames - allowed), ordering: .relaxed)
+            writeReservationEnd.store(position &+ UInt64(allowed), ordering: .sequentiallyConsistent)
         }
-        writeReservationEnd.store(position &+ UInt64(allowed), ordering: .sequentiallyConsistent)
         return allowed
     }
 

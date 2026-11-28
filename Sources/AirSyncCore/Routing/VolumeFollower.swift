@@ -191,6 +191,7 @@ public final class VolumeFollower: @unchecked Sendable {
     private var lastPrimaryHardwareVolume: Float32?
     private var lastPrimaryHardwareMute: Bool?
     private var savedLocalUID: String?
+    private var boundPrimaryUID: String?
 
     /// Legacy callback kept for backwards compatibility (fired with `(primaryVolume, shouldMirrorMuteToLocal)`).
     public var onVolumeStateChanged: (@Sendable (Float32, Bool) -> Void)?
@@ -336,6 +337,7 @@ public final class VolumeFollower: @unchecked Sendable {
         primaryMutedIndependently = false
         lastMirroredMuteToLocal = false
         savedLocalUID = HALProber.getString(localDeviceID, selector: kAudioDevicePropertyDeviceUID).0
+        boundPrimaryUID = HALProber.getString(primaryDeviceID, selector: kAudioDevicePropertyDeviceUID).0
 
         savedLocalVolume = Self.readVolumeStatic(localDeviceID)
         savedLocalMuted = Self.readMuteStatic(localDeviceID)
@@ -698,6 +700,12 @@ public final class VolumeFollower: @unchecked Sendable {
         let detailCb = onDetailedVolumeChanged
         lock.unlock()
 
+        guard let savedLocalUID,
+              HALProber.getString(localDeviceID, selector: kAudioDevicePropertyDeviceUID).0 == savedLocalUID else {
+            hasLocalVolume.store(false, ordering: .releasing)
+            ioLock.unlock()
+            return
+        }
         let readVol = Self.readVolumeStatic(localDeviceID)
         let readMuted = Self.readMuteStatic(localDeviceID)
         hasLocalVolume.store(readVol != nil, ordering: .releasing)
@@ -737,6 +745,12 @@ public final class VolumeFollower: @unchecked Sendable {
         let detailCb = onDetailedVolumeChanged
         lock.unlock()
 
+        guard let boundPrimaryUID,
+              HALProber.getString(primaryDeviceID, selector: kAudioDevicePropertyDeviceUID).0 == boundPrimaryUID else {
+            hasPrimaryVolume.store(false, ordering: .releasing)
+            ioLock.unlock()
+            return
+        }
         let readVol = Self.readVolumeStatic(primaryDeviceID)
         let readMuted = Self.readMuteStatic(primaryDeviceID)
         hasPrimaryVolume.store(readVol != nil, ordering: .releasing)
@@ -825,6 +839,11 @@ public final class VolumeFollower: @unchecked Sendable {
 
     // Call only under ioLock. A failed HAL write must never be published as a successful state change.
     private func writePrimaryVolume(_ value: Float32) {
+        guard let boundPrimaryUID,
+              HALProber.getString(primaryDeviceID, selector: kAudioDevicePropertyDeviceUID).0 == boundPrimaryUID else {
+            hasPrimaryVolume.store(false, ordering: .releasing)
+            return
+        }
         let succeeded = Self.writeVolumeStatic(primaryDeviceID, value: value)
         let actual = succeeded ? value : Self.readVolumeStatic(primaryDeviceID)
         hasPrimaryVolume.store(actual != nil, ordering: .releasing)
@@ -832,6 +851,11 @@ public final class VolumeFollower: @unchecked Sendable {
     }
 
     private func writeLocalVolume(_ value: Float32) {
+        guard let savedLocalUID,
+              HALProber.getString(localDeviceID, selector: kAudioDevicePropertyDeviceUID).0 == savedLocalUID else {
+            hasLocalVolume.store(false, ordering: .releasing)
+            return
+        }
         let succeeded = Self.writeVolumeStatic(localDeviceID, value: value)
         let actual = succeeded ? value : Self.readVolumeStatic(localDeviceID)
         hasLocalVolume.store(actual != nil, ordering: .releasing)
@@ -839,6 +863,11 @@ public final class VolumeFollower: @unchecked Sendable {
     }
 
     private func writePrimaryMute(_ muted: Bool) {
+        guard let boundPrimaryUID,
+              HALProber.getString(primaryDeviceID, selector: kAudioDevicePropertyDeviceUID).0 == boundPrimaryUID else {
+            hasPrimaryVolume.store(false, ordering: .releasing)
+            return
+        }
         let succeeded = Self.writeMuteStatic(primaryDeviceID, muted: muted)
         if let actual = succeeded ? muted : Self.readMuteStatic(primaryDeviceID) {
             primaryMutedAtomic.store(actual, ordering: .releasing)
@@ -846,6 +875,11 @@ public final class VolumeFollower: @unchecked Sendable {
     }
 
     private func writeLocalMute(_ muted: Bool) {
+        guard let savedLocalUID,
+              HALProber.getString(localDeviceID, selector: kAudioDevicePropertyDeviceUID).0 == savedLocalUID else {
+            hasLocalVolume.store(false, ordering: .releasing)
+            return
+        }
         let succeeded = Self.writeMuteStatic(localDeviceID, muted: muted)
         if let actual = succeeded ? muted : Self.readMuteStatic(localDeviceID) {
             localMutedAtomic.store(actual, ordering: .releasing)
@@ -1171,12 +1205,12 @@ public final class SystemVolumeController: @unchecked Sendable {
         lock.unlock()
 
         if hasP {
-            if unmute { writeFailed = !VolumeFollower.writeHardwareMute(pID, muted: false) || writeFailed }
-            writeFailed = !VolumeFollower.writeHardwareVolume(pID, volume: pTarget) || writeFailed
+            if unmute { writeFailed = !writeBoundHardwareMute(pID, muted: false) || writeFailed }
+            writeFailed = !writeBoundHardwareVolume(pID, volume: pTarget) || writeFailed
         }
         if hasL {
-            if unmute { writeFailed = !VolumeFollower.writeHardwareMute(lID, muted: false) || writeFailed }
-            writeFailed = !VolumeFollower.writeHardwareVolume(lID, volume: lTarget) || writeFailed
+            if unmute { writeFailed = !writeBoundHardwareMute(lID, muted: false) || writeFailed }
+            writeFailed = !writeBoundHardwareVolume(lID, volume: lTarget) || writeFailed
         }
 
         lock.lock()
@@ -1214,8 +1248,8 @@ public final class SystemVolumeController: @unchecked Sendable {
         if lID != kAudioObjectUnknown { localEcho.recordMuteWrite(muted, now: now) }
         lock.unlock()
 
-        if pID != kAudioObjectUnknown { writeFailed = !VolumeFollower.writeHardwareMute(pID, muted: muted) || writeFailed }
-        if lID != kAudioObjectUnknown { writeFailed = !VolumeFollower.writeHardwareMute(lID, muted: muted) || writeFailed }
+        if pID != kAudioObjectUnknown { writeFailed = !writeBoundHardwareMute(pID, muted: muted) || writeFailed }
+        if lID != kAudioObjectUnknown { writeFailed = !writeBoundHardwareMute(lID, muted: muted) || writeFailed }
 
         lock.lock()
         if pID != kAudioObjectUnknown { primaryMuted = muted }
@@ -1249,8 +1283,8 @@ public final class SystemVolumeController: @unchecked Sendable {
         if unmute { primaryEcho.recordMuteWrite(false, now: now) }
         lock.unlock()
 
-        if unmute { writeFailed = !VolumeFollower.writeHardwareMute(pID, muted: false) || writeFailed }
-        writeFailed = !VolumeFollower.writeHardwareVolume(pID, volume: clamped) || writeFailed
+        if unmute { writeFailed = !writeBoundHardwareMute(pID, muted: false) || writeFailed }
+        writeFailed = !writeBoundHardwareVolume(pID, volume: clamped) || writeFailed
 
         lock.lock()
         primaryAvailable = true
@@ -1285,7 +1319,7 @@ public final class SystemVolumeController: @unchecked Sendable {
         primaryMutedIndependently = muted
         lock.unlock()
 
-        writeFailed = !VolumeFollower.writeHardwareMute(pID, muted: muted) || writeFailed
+        writeFailed = !writeBoundHardwareMute(pID, muted: muted) || writeFailed
 
         lock.lock()
         primaryMuted = muted
@@ -1318,8 +1352,8 @@ public final class SystemVolumeController: @unchecked Sendable {
         if unmute { localEcho.recordMuteWrite(false, now: now) }
         lock.unlock()
 
-        if unmute { writeFailed = !VolumeFollower.writeHardwareMute(lID, muted: false) || writeFailed }
-        writeFailed = !VolumeFollower.writeHardwareVolume(lID, volume: clamped) || writeFailed
+        if unmute { writeFailed = !writeBoundHardwareMute(lID, muted: false) || writeFailed }
+        writeFailed = !writeBoundHardwareVolume(lID, volume: clamped) || writeFailed
 
         lock.lock()
         localAvailable = true
@@ -1353,7 +1387,7 @@ public final class SystemVolumeController: @unchecked Sendable {
         localEcho.recordMuteWrite(muted, now: ProcessInfo.processInfo.systemUptime)
         lock.unlock()
 
-        writeFailed = !VolumeFollower.writeHardwareMute(lID, muted: muted) || writeFailed
+        writeFailed = !writeBoundHardwareMute(lID, muted: muted) || writeFailed
 
         lock.lock()
         localMuted = muted
@@ -1385,7 +1419,7 @@ public final class SystemVolumeController: @unchecked Sendable {
         localEcho.recordVolumeWrite(target, now: ProcessInfo.processInfo.systemUptime)
         lock.unlock()
 
-        writeFailed = !VolumeFollower.writeHardwareVolume(lID, volume: target) || writeFailed
+        writeFailed = !writeBoundHardwareVolume(lID, volume: target) || writeFailed
 
         lock.lock()
         localAvailable = true
@@ -1398,6 +1432,24 @@ public final class SystemVolumeController: @unchecked Sendable {
     }
 
     // MARK: - Private Helpers
+
+    // ioLock is held by every caller. Verify the bound UID immediately before a write because
+    // CoreAudio may reuse an AudioObjectID after unplug/reconnect before the next UI refresh.
+    private func matchesBoundDevice(_ deviceID: AudioDeviceID) -> Bool {
+        let expected = deviceID == primaryDeviceID ? primaryUID : localUID
+        guard deviceID != kAudioObjectUnknown, let expected else { return false }
+        return HALProber.getString(deviceID, selector: kAudioDevicePropertyDeviceUID).0 == expected
+    }
+
+    private func writeBoundHardwareVolume(_ deviceID: AudioDeviceID, volume: Float32) -> Bool {
+        guard matchesBoundDevice(deviceID) else { return false }
+        return VolumeFollower.writeHardwareVolume(deviceID, volume: volume)
+    }
+
+    private func writeBoundHardwareMute(_ deviceID: AudioDeviceID, muted: Bool) -> Bool {
+        guard matchesBoundDevice(deviceID) else { return false }
+        return VolumeFollower.writeHardwareMute(deviceID, muted: muted)
+    }
 
     private func registerListenersLocked(deviceID: AudioDeviceID, isPrimary: Bool) {
         let generation = listenerGeneration
@@ -1463,7 +1515,7 @@ public final class SystemVolumeController: @unchecked Sendable {
             return
         }
 
-        if isPrimary && pID != kAudioObjectUnknown {
+        if isPrimary && matchesBoundDevice(pID) {
             let hw = VolumeFollower.readHardwareState(pID)
             let isDefaultHP = (HALProber.getDeviceID(forSystemSelector: kAudioHardwarePropertyDefaultOutputDevice) == pID)
             if let v = hw.volume {
@@ -1482,14 +1534,14 @@ public final class SystemVolumeController: @unchecked Sendable {
                     if decision.volume { localEcho.recordVolumeWrite(targetLocal, now: now) }
                     if decision.mute { localEcho.recordMuteWrite(muted, now: now) }
                     lock.unlock()
-                    if decision.mute && !muted { _ = VolumeFollower.writeHardwareMute(lID, muted: false) }
-                    if decision.volume { _ = VolumeFollower.writeHardwareVolume(lID, volume: targetLocal) }
-                    if decision.mute && muted { _ = VolumeFollower.writeHardwareMute(lID, muted: true) }
+                    if decision.mute && !muted { _ = writeBoundHardwareMute(lID, muted: false) }
+                    if decision.volume { _ = writeBoundHardwareVolume(lID, volume: targetLocal) }
+                    if decision.mute && muted { _ = writeBoundHardwareMute(lID, muted: true) }
                 }
             }
         }
 
-        if !isPrimary, lID != kAudioObjectUnknown,
+        if !isPrimary, matchesBoundDevice(lID),
            let local = VolumeFollower.readHardwareState(lID).volume,
            previousLocalVolume.map({ abs(local - $0) > 0.0001 }) ?? true,
            !lEcho.matchesVolumeEcho(local, now: now), let primary = previousVolume {
@@ -1508,10 +1560,10 @@ public final class SystemVolumeController: @unchecked Sendable {
         let lID = localDeviceID
         lock.unlock()
 
-        let pState: (volume: Float32?, muted: Bool?) = (pID != kAudioObjectUnknown)
+        let pState: (volume: Float32?, muted: Bool?) = matchesBoundDevice(pID)
             ? VolumeFollower.readHardwareState(pID)
             : (volume: nil, muted: nil)
-        let lState: (volume: Float32?, muted: Bool?) = (lID != kAudioObjectUnknown)
+        let lState: (volume: Float32?, muted: Bool?) = matchesBoundDevice(lID)
             ? VolumeFollower.readHardwareState(lID)
             : (volume: nil, muted: nil)
 

@@ -214,6 +214,7 @@ public enum HALProber {
         var size: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size) == noErr,
               size > 0 else { return [] }
+        guard size <= 1_048_576, Int(size) % MemoryLayout<AudioDeviceID>.stride == 0 else { return [] }
         let count = Int(size) / MemoryLayout<AudioDeviceID>.size
         var ids = [AudioDeviceID](repeating: 0, count: count)
         guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &ids) == noErr else {
@@ -300,7 +301,7 @@ public enum HALProber {
         var addr = address(kAudioDevicePropertyStreamConfiguration, scope: scope)
         var size: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(deviceID, &addr, 0, nil, &size) == noErr,
-              size >= MemoryLayout<UInt32>.size, size <= 1_048_576 else {
+              Int(size) >= MemoryLayout<UInt32>.size, size <= 1_048_576 else {
             return (0, [])
         }
         let allocatedSize = size
@@ -309,7 +310,7 @@ public enum HALProber {
         guard AudioObjectGetPropertyData(deviceID, &addr, 0, nil, &size, raw) == noErr else {
             return (0, [])
         }
-        guard size <= allocatedSize else { return (0, []) }
+        guard size <= allocatedSize, Int(size) >= MemoryLayout<UInt32>.size else { return (0, []) }
         let numberOfBuffers = Int(raw.load(as: UInt32.self))
         let headerSize = MemoryLayout<AudioBufferList>.size - MemoryLayout<AudioBuffer>.size
         guard numberOfBuffers > 0, Int(size) >= headerSize,
@@ -326,6 +327,7 @@ public enum HALProber {
         guard AudioObjectGetPropertyDataSize(deviceID, &addr, 0, nil, &size) == noErr, size > 0 else {
             return []
         }
+        guard size <= 1_048_576, Int(size) % MemoryLayout<AudioValueRange>.stride == 0 else { return [] }
         let count = Int(size) / MemoryLayout<AudioValueRange>.stride
         var ranges = [AudioValueRange](repeating: AudioValueRange(), count: count)
         guard AudioObjectGetPropertyData(deviceID, &addr, 0, nil, &size, &ranges) == noErr else {
@@ -365,6 +367,7 @@ public enum HALProber {
         guard AudioObjectGetPropertyDataSize(deviceID, &addr, 0, nil, &size) == noErr, size > 0 else {
             return []
         }
+        guard size <= 1_048_576, Int(size) % MemoryLayout<AudioStreamID>.stride == 0 else { return [] }
         let count = Int(size) / MemoryLayout<AudioStreamID>.size
         var streamIDs = [AudioStreamID](repeating: 0, count: count)
         guard AudioObjectGetPropertyData(deviceID, &addr, 0, nil, &size, &streamIDs) == noErr else {
@@ -531,12 +534,9 @@ public enum HALProber {
     }
 
     public static func findDevice(uid: String) -> AudioDeviceID? {
-        for devID in allDeviceIDs() {
-            if getString(devID, selector: kAudioDevicePropertyDeviceUID).0 == uid {
-                return devID
-            }
-        }
-        return nil
+        guard !uid.isEmpty else { return nil }
+        let matches = allDeviceIDs().filter { getString($0, selector: kAudioDevicePropertyDeviceUID).0 == uid }
+        return matches.count == 1 ? matches[0] : nil
     }
 
     public static func primaryOutputStreamLatency(from streams: [HALStreamInfo]) -> UInt32? {
@@ -572,10 +572,11 @@ public enum HALProber {
     }
 
     public static func findLiveOutputDevice(uid: String) -> AudioDeviceID? {
-        guard let devID = findDevice(uid: uid), isLiveOutputDevice(devID) else {
-            return nil
+        guard !uid.isEmpty else { return nil }
+        let matches = allDeviceIDs().filter {
+            getString($0, selector: kAudioDevicePropertyDeviceUID).0 == uid && isLiveOutputDevice($0)
         }
-        return devID
+        return matches.count == 1 ? matches[0] : nil
     }
 
     public static func findFirstDevice(transport: UInt32, outputsOnly: Bool = true) -> AudioDeviceID? {
@@ -613,6 +614,7 @@ public enum HALProber {
         var size: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size) == noErr,
               size > 0 else { return [] }
+        guard size <= 1_048_576, Int(size) % MemoryLayout<AudioObjectID>.stride == 0 else { return [] }
         let count = Int(size) / MemoryLayout<AudioObjectID>.size
         var ids = [AudioObjectID](repeating: 0, count: count)
         guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &ids) == noErr else {

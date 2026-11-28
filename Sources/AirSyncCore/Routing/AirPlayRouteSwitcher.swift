@@ -183,7 +183,10 @@ public struct AirPlayRouteTarget: Sendable {
               live.name == device.name else {
             return "The selected HomePod is no longer present in the discovery snapshot. Refresh and select it again."
         }
-        let sameName = current.filter { AirPlayRouteSwitcher.equalTargetNames($0.name, device.name) }
+        let sameName = current.filter {
+            AirPlayRouteSwitcher.matchesTargetName($0.name, targetName: device.name)
+                || AirPlayRouteSwitcher.matchesTargetName(device.name, targetName: $0.name)
+        }
         guard sameName.count == 1 else {
             return "Multiple receivers use the name \"\(device.name)\". Rename them to unique names in Home before automatic switching."
         }
@@ -215,6 +218,25 @@ final class RouteSwitchRequests: @unchecked Sendable {
     }
     func finish(_ request: RouteSwitchCancellation) {
         lock.withLock { if active === request { active = nil } }
+    }
+}
+
+/// Queue-confined barrier used after a submitted native route write. Recovery deliberately
+/// accepts only observation functions; choosing another receiver is a separate gated operation.
+final class RouteSelectionBarrier<Pending> {
+    private(set) var pending: Pending?
+    var blocksSelection: Bool { pending != nil }
+    func record(_ selection: Pending) { pending = selection }
+    func confirmed() { pending = nil }
+    func recover(allowNavigation: Bool = true, isCancelled: () -> Bool = { false },
+                 directRead: (Pending) -> Bool, reopenAndRead: (Pending) -> Bool) -> Bool {
+        guard let pending else { return true }
+        guard !isCancelled() else { return false }
+        let settled = directRead(pending)
+            || (allowNavigation && !isCancelled() && reopenAndRead(pending))
+        guard settled, !isCancelled() else { return false }
+        self.pending = nil
+        return true
     }
 }
 
@@ -314,7 +336,7 @@ public enum AirPlayRouteSwitcher {
     private static let requests = RouteSwitchRequests()
     // Accessed exclusively on switchQueue. An uncertain native write is retained as a read-only
     // barrier, so a cancelled/timed-out AX action can never overlap a later automatic route write.
-    private final class Runtime: @unchecked Sendable { var pendingSelection: PendingSelection? }
+    private final class Runtime: @unchecked Sendable { let barrier = RouteSelectionBarrier<PendingSelection>() }
     private struct PendingSelection { let app: AXUIElement; let target: AirPlayRouteTarget }
     private static let runtime = Runtime()
 
@@ -349,7 +371,7 @@ public enum AirPlayRouteSwitcher {
 
     private static func switchLocalSync(uid: String, cancellation: RouteSwitchCancellation) -> Result<AudioDeviceID, AirPlayRouteSwitchError> {
         guard !cancellation.isCancelled else { return .failure(.cancelled) }
-        guard drainPendingSelection() else { return .failure(.previousSelectionUnsettled) }
+        guard drainPendingSelection(cancellation: cancellation) else { return .failure(.previousSelectionUnsettled) }
         guard let deviceID = HALProber.findLiveOutputDevice(uid: uid) else { return .failure(.deviceNotFound(uid)) }
         guard !cancellation.isCancelled else { return .failure(.cancelled) }
         let current = HALProber.getDeviceID(forSystemSelector: kAudioHardwarePropertyDefaultOutputDevice)
@@ -411,7 +433,7 @@ public enum AirPlayRouteSwitcher {
     private static func switchHomePodSync(target: AirPlayRouteTarget, cancellation: RouteSwitchCancellation,
                                          promptAccessibilityIfNeeded: Bool, onLog: (@Sendable (String) -> Void)?) -> AirPlayRouteSwitchResult {
         guard !cancellation.isCancelled else { return .cancelled }
-        guard drainPendingSelection() else { return .failed(AirPlayRouteSwitchError.previousSelectionUnsettled.description) }
+        guard drainPendingSelection(cancellation: cancellation) else { return .failed(AirPlayRouteSwitchError.previousSelectionUnsettled.description) }
         guard !cancellation.isCancelled else { return .cancelled }
         if let error = target.validationError { return .failed(error) }
         let name = target.device.name
@@ -455,8 +477,9 @@ public enum AirPlayRouteSwitcher {
     }
 
     private static func switchViaControlCenter(target: AirPlayRouteTarget, cancellation: RouteSwitchCancellation,
-                                              onLog: (@Sendable (String) -> Void)?) -> RouteUIOutcome {
-        let stage = RouteSwitchStage(timeout: 8.15, isCancelled: { cancellation.isCancelled })
+                                              onLog: (@Sendable (String) -> Void)?,
+                                              allowSelection: Bool = true, stageOverride: RouteSwitchStage? = nil) -> RouteUIOutcome {
+        let stage = stageOverride ?? RouteSwitchStage(timeout: 8.15, isCancelled: { cancellation.isCancelled })
         guard !stage.hasExpired,
               let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.controlcenter").first else { return RouteUIOutcome() }
         let appElement = AXUIElementCreateApplication(app.processIdentifier)
@@ -475,15 +498,8 @@ public enum AirPlayRouteSwitcher {
         let existingWindows = axWindows(appElement, stage) ?? []
         let openedHere = existingWindows.isEmpty
         if openedHere, performAction(opener, kAXPressAction, stage) != .success { return RouteUIOutcome() }
-        defer {
-            // Only close our own still-valid popover. Never toggle the menu extra or terminate apps:
-            // either can affect UI opened by the user after cancellation/timeout.
-            if openedHere, !stage.hasExpired, let windows = axWindows(appElement, stage) {
-                for window in windows where axActions(window, stage).contains(kAXCancelAction) {
-                    _ = performAction(window, kAXCancelAction, stage)
-                }
-            }
-        }
+        // The system owns these windows. We release AX references when this call returns;
+        // closing any current window could instead close UI the user opened after our action.
         if openedHere { stage.pause(0.40) }
         if sound == nil, let windows = axWindows(appElement, stage) {
             let match = matchingClickableElements(in: windows, targetName: target.device.name, stage: stage)
@@ -493,7 +509,7 @@ public enum AirPlayRouteSwitcher {
                 stage.pause(0.45)
             }
         }
-        return selectAndConfirm(in: appElement, target: target, searchSeconds: 1.8, stage: stage) {
+        return selectAndConfirm(in: appElement, target: target, searchSeconds: 1.8, stage: stage, allowSelection: allowSelection) {
             onLog?(L10n.fmt(.routeSelectedCCItemLogFormat, target.device.name))
         }
     }
@@ -524,7 +540,8 @@ public enum AirPlayRouteSwitcher {
     }
 
     private static func selectAndConfirm(in app: AXUIElement, target: AirPlayRouteTarget,
-                                         searchSeconds: Double, stage: RouteSwitchStage, onSelection: () -> Void) -> RouteUIOutcome {
+                                         searchSeconds: Double, stage: RouteSwitchStage,
+                                         allowSelection: Bool = true, onSelection: () -> Void) -> RouteUIOutcome {
         var outcome = RouteUIOutcome()
         let found = stage.poll(for: searchSeconds, every: 0.30) { () -> RowMatches? in
             guard target.validationError == nil, let windows = axWindows(app, stage) else { return nil }
@@ -537,27 +554,28 @@ public enum AirPlayRouteSwitcher {
               target.validationError == nil else { return outcome }
         outcome.alreadySelected = selectedState(row, stage) == true
         if !outcome.alreadySelected {
+            guard allowSelection else { return outcome }
             outcome.selectionIssued = selectElement(row, stage)
             guard outcome.selectionIssued else { return outcome }
-            runtime.pendingSelection = PendingSelection(app: app, target: target)
+            runtime.barrier.record(PendingSelection(app: app, target: target))
             onSelection()
         }
         outcome.uid = confirmRoute(in: app, target: target, stage: stage)
         if outcome.uid != nil {
-            runtime.pendingSelection = nil
+            runtime.barrier.confirmed()
         } else if outcome.selectionIssued {
             // A submitted native operation cannot be cancelled. Keep the worker serialized while
             // observing it with a fresh, read-only budget, even when the caller no longer wants it.
             // Its result remains cancelled/failed; this only drains the route-write barrier.
-            _ = drainPendingSelection()
+            _ = drainPendingSelection(allowNavigation: false)
         }
         return outcome
     }
 
     private static func confirmRoute(in app: AXUIElement, target: AirPlayRouteTarget,
-                                     stage: RouteSwitchStage) -> String? {
+                                     stage: RouteSwitchStage, timeout: TimeInterval = 5.5) -> String? {
         var confirmation = RouteConfirmation()
-        return stage.poll(for: 5.5, every: 0.15) { () -> String? in
+        return stage.poll(for: timeout, every: 0.15) { () -> String? in
             guard target.validationError == nil, let before = activeAirPlayDefaultOutputUID(),
                   let windows = axWindows(app, stage) else { return confirmation.observe(nil) }
             // Reacquire the row: a retained AX object from a replaced picker is not a snapshot proof.
@@ -572,12 +590,23 @@ public enum AirPlayRouteSwitcher {
         }
     }
 
-    private static func drainPendingSelection() -> Bool {
-        guard let pending = runtime.pendingSelection else { return true }
-        let drain = RouteSwitchStage(timeout: 5.5)
-        guard confirmRoute(in: pending.app, target: pending.target, stage: drain) != nil else { return false }
-        runtime.pendingSelection = nil
-        return true
+    private static func drainPendingSelection(allowNavigation: Bool = true,
+                                              cancellation: RouteSwitchCancellation? = nil) -> Bool {
+        let isCancelled = { cancellation?.isCancelled ?? false }
+        let drain = RouteSwitchStage(timeout: 5.5, isCancelled: isCancelled)
+        return runtime.barrier.recover(allowNavigation: allowNavigation, isCancelled: isCancelled, directRead: { pending in
+            confirmRoute(in: pending.app, target: pending.target, stage: drain,
+                         timeout: allowNavigation ? 1.0 : 5.5) != nil
+        }, reopenAndRead: { pending in
+            // A subsequent explicit request may reopen the dismissed picker for observation.
+            // Cancelled/expired work itself never opens UI while draining its submitted action.
+            // Reopening a picker for observation is
+            // safe; selecting any receiver while a native request is uncertain is not.
+            let observed = switchViaControlCenter(target: pending.target,
+                                                  cancellation: cancellation ?? RouteSwitchCancellation(),
+                                                  onLog: nil, allowSelection: false, stageOverride: drain)
+            return observed.uid != nil
+        })
     }
 
     // MARK: - Bounded AX messaging
@@ -625,11 +654,18 @@ public enum AirPlayRouteSwitcher {
         return AXUIElementPerformAction(element, action as CFString)
     }
     private static func selectedState(_ element: AXUIElement, _ stage: RouteSwitchStage) -> Bool? {
-        if let value = axAttribute(element, kAXSelectedAttribute, stage) as? NSNumber { return value.boolValue }
+        if let value = axAttribute(element, kAXSelectedAttribute, stage) as? NSNumber,
+           let selected = exactSelectionState(value) { return selected }
         let role = axString(element, kAXRoleAttribute, stage) ?? ""
         if role == kAXCheckBoxRole || role == kAXRadioButtonRole,
-           let value = axAttribute(element, kAXValueAttribute, stage) as? NSNumber { return value.intValue == 1 }
+           let value = axAttribute(element, kAXValueAttribute, stage) as? NSNumber { return exactSelectionState(value) }
         return nil
+    }
+
+    static func exactSelectionState(_ value: NSNumber) -> Bool? {
+        let number = value.doubleValue
+        guard number == 0 || number == 1 else { return nil }
+        return number == 1
     }
 
     /// True means exactly one selection was submitted and may have taken effect. Unsupported

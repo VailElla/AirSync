@@ -34,6 +34,8 @@ final class RouteSafetyTests: XCTestCase {
         XCTAssertNotNil(target.validationError)
         let appleTV = BonjourAirPlayDevice(name: a.name, model: "AppleTV14,1", deviceID: "AA:BB:CC:DD:EE:03")
         XCTAssertNotNil(AirPlayRouteTarget(device: a, discoveredDevices: [a, appleTV]).validationError)
+        let suffixCollision = homePod("Living Room (HomePod)", id: "AA:BB:CC:DD:EE:04")
+        XCTAssertNotNil(AirPlayRouteTarget(device: a, discoveredDevices: [a, suffixCollision]).validationError)
     }
 
     func testTargetRequiresCurrentPhysicalIdentityAndHomePodClassification() {
@@ -148,6 +150,77 @@ final class RouteSafetyTests: XCTestCase {
         requests.begin(newest)
         XCTAssertTrue(current.isCancelled)
         XCTAssertFalse(newest.isCancelled)
+    }
+
+    func testDismissedPickerRecoveryNavigatesWithoutRepeatingReceiverSelection() {
+        let barrier = RouteSelectionBarrier<String>()
+        barrier.record("selected-homepod")
+        var receiverWrites = 1 // Original accepted AX selection.
+        var navigationCount = 0
+        var visibleSelectedReceiver: String? = nil
+        let recovered = barrier.recover(directRead: { _ in false }, reopenAndRead: { requested in
+            navigationCount += 1
+            visibleSelectedReceiver = "selected-homepod"
+            return visibleSelectedReceiver == requested
+        })
+        XCTAssertTrue(recovered)
+        XCTAssertEqual(navigationCount, 1)
+        XCTAssertEqual(receiverWrites, 1) // Opening the picker did not click a receiver again.
+        if !barrier.blocksSelection { receiverWrites += 1 } // A new, subsequent user request.
+        XCTAssertEqual(receiverWrites, 2)
+    }
+
+    func testCancelledRequestDoesNotReopenDismissedSystemUI() {
+        let barrier = RouteSelectionBarrier<String>()
+        barrier.record("homepod")
+        XCTAssertFalse(barrier.recover(allowNavigation: false, directRead: { _ in false }, reopenAndRead: { _ in
+            XCTFail("A cancelled request must not open the output picker again")
+            return true
+        }))
+        XCTAssertTrue(barrier.blocksSelection)
+    }
+
+    func testNewRequestCancelledWhileDrainingCannotNavigateOrClearBarrier() {
+        let barrier = RouteSelectionBarrier<String>()
+        let cancellation = RouteSwitchCancellation()
+        barrier.record("pending-homepod")
+        XCTAssertFalse(barrier.recover(isCancelled: { cancellation.isCancelled }, directRead: { _ in
+            cancellation.cancel()
+            return false
+        }, reopenAndRead: { _ in
+            XCTFail("Cancellation during the initial read must prevent opening Control Center")
+            return true
+        }))
+        XCTAssertTrue(barrier.blocksSelection)
+        XCTAssertEqual(barrier.pending, "pending-homepod")
+    }
+
+    func testWrongOrUnavailableReceiverKeepsTheNativeWriteBarrierClosed() {
+        let barrier = RouteSelectionBarrier<String>()
+        barrier.record("requested-homepod")
+        var navigationCount = 0
+        for visibleReceiver in [nil, "other-homepod"] as [String?] {
+            XCTAssertFalse(barrier.recover(directRead: { _ in false }, reopenAndRead: { requested in
+                navigationCount += 1
+                return visibleReceiver == requested
+            }))
+            XCTAssertTrue(barrier.blocksSelection)
+            XCTAssertEqual(barrier.pending, "requested-homepod")
+        }
+        XCTAssertEqual(navigationCount, 2)
+        XCTAssertTrue(barrier.recover(directRead: { $0 == "requested-homepod" }, reopenAndRead: { _ in
+            XCTFail("An already observed settled route needs no UI navigation")
+            return false
+        }))
+        XCTAssertFalse(barrier.blocksSelection)
+    }
+
+    func testMixedAndFractionalAXValuesNeverProveSelection() {
+        XCTAssertEqual(AirPlayRouteSwitcher.exactSelectionState(NSNumber(value: true)), true)
+        XCTAssertEqual(AirPlayRouteSwitcher.exactSelectionState(NSNumber(value: false)), false)
+        for value in [2.0, 1.5, -1.0, Double.nan, Double.infinity] {
+            XCTAssertNil(AirPlayRouteSwitcher.exactSelectionState(NSNumber(value: value)))
+        }
     }
 
     func testInvalidTimeoutCannotRunAnyOperation() {

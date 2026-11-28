@@ -37,6 +37,7 @@ public enum AcousticCalibrationError: Error, CustomStringConvertible, Sendable {
     case microphonePermissionDenied
     case microphoneNotFound
     case microphoneStartFailed(OSStatus)
+    case microphoneStopFailed(OSStatus)
     case chirpPlaybackFailed(String)
     case insufficientDualPeaks(offset1Count: Int, offset2Count: Int)
     case inconsistentMeasurements(String)
@@ -56,6 +57,8 @@ public enum AcousticCalibrationError: Error, CustomStringConvertible, Sendable {
             return "No built-in or default microphone found."
         case .microphoneStartFailed(let st):
             return "Failed to start microphone capture: \(HALProber.statusString(st))"
+        case .microphoneStopFailed(let st):
+            return "Failed to close microphone capture: \(HALProber.statusString(st)). Calibration was not applied."
         case .chirpPlaybackFailed(let detail):
             return "Failed to play external calibration chirp: \(detail)"
         case .insufficientDualPeaks(let c1, let c2):
@@ -411,13 +414,21 @@ public enum AcousticCalibrator {
             Unmanaged<MicCaptureBox>.fromOpaque(clientPtr).release()
             throw AcousticCalibrationError.microphoneStartFailed(cSt)
         }
-        defer {
+        var micCleanupCompleted = false
+        func cleanupMicrophone() -> OSStatus {
+            guard !micCleanupCompleted else { return noErr }
             box.active.store(false, ordering: .sequentiallyConsistent)
             AudioDeviceStop(micDev.objectID, validMicProc)
             let destroyStatus = AudioDeviceDestroyIOProcID(micDev.objectID, validMicProc)
             if destroyStatus == noErr {
+                micCleanupCompleted = true
                 Unmanaged<MicCaptureBox>.fromOpaque(clientPtr).release()
-            } else {
+            }
+            return destroyStatus
+        }
+        defer {
+            let destroyStatus = cleanupMicrophone()
+            if destroyStatus != noErr {
                 // Never free clientData while HAL may still call it. The inactive context is
                 // intentionally retained on an OS teardown failure, and the failure is visible.
                 onProgress?("Microphone IOProc teardown failed: \(HALProber.statusString(destroyStatus)); inactive callback context retained for safety.")
@@ -525,7 +536,8 @@ public enum AcousticCalibrator {
         let deltas1 = try captureBursts(probeOffsetMs: offset1Ms)
         let deltas2 = try captureBursts(probeOffsetMs: offset2Ms)
 
-        guard !deltas1.isEmpty && !deltas2.isEmpty else {
+        let requiredBursts = max(1, min(burstsPerOffset, max(2, (burstsPerOffset + 1) / 2)))
+        guard deltas1.count >= requiredBursts && deltas2.count >= requiredBursts else {
             throw AcousticCalibrationError.insufficientDualPeaks(offset1Count: deltas1.count, offset2Count: deltas2.count)
         }
 
@@ -545,7 +557,8 @@ public enum AcousticCalibrator {
             let offset3Ms = offset2Ms + 45.0
             onProgress?(String(format: "Crossing regime detected; confirming with 3rd probe offset (+%.0fms)...", offset3Ms))
             let deltas3 = try captureBursts(probeOffsetMs: offset3Ms)
-            guard confirmCrossingWithThirdOffset(solved: solved, offset3Ms: offset3Ms, deltas3Ms: deltas3, maxConsistencyMs: 8.0) else {
+            guard deltas3.count >= requiredBursts,
+                  confirmCrossingWithThirdOffset(solved: solved, offset3Ms: offset3Ms, deltas3Ms: deltas3, maxConsistencyMs: 8.0) else {
                 throw AcousticCalibrationError.inconsistentMeasurements(
                     String(format: "3rd-offset crossing check failed at +%.0fms (possible room reflection)", offset3Ms)
                 )
@@ -554,6 +567,11 @@ public enum AcousticCalibrator {
 
         if isCancelled() { throw AcousticCalibrationError.cancelled }
         let newBase = currentBaseDelayMs + solved.suggestedTrimDeltaMs
+        let cleanupStatus = cleanupMicrophone()
+        guard cleanupStatus == noErr else {
+            throw AcousticCalibrationError.microphoneStopFailed(cleanupStatus)
+        }
+        if isCancelled() { throw AcousticCalibrationError.cancelled }
         return AcousticCalibrationResult(
             previousBaseDelayMs: currentBaseDelayMs,
             newBaseDelayMs: newBase,

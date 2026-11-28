@@ -67,4 +67,18 @@ final class CalibrationProfileTests: XCTestCase {
             XCTAssertEqual(store.offset(for: context()), -2)
         }
     }
+
+    func testManualTrimIsScopedAndInvalidatedWithCalibration() {
+        withStore { store, defaults in
+            defaults.set(49, forKey: "airsync.manualTrimMs")
+            XCTAssertNil(store.manualTrim(for: context()))
+            store.saveManualTrim(-2.5, for: context())
+            XCTAssertEqual(store.manualTrim(for: context()), -2.5)
+            XCTAssertNil(store.manualTrim(for: context(receiver: "receiver-b")))
+            XCTAssertNil(store.manualTrim(for: context(mode: .p1SingleAggregate)))
+            XCTAssertNil(store.manualTrim(for: context(local: "USB")))
+            store.invalidate(context())
+            XCTAssertNil(store.manualTrim(for: context()))
+        }
+    }
 }

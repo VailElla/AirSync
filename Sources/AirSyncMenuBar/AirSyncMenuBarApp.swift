@@ -11,7 +11,6 @@ struct LogEntry: Identifiable {
 
 private enum PrefKeys {
     static let mode = "airsync.mode"
-    static let manualTrimMs = "airsync.manualTrimMs"
     static let localGain = "airsync.localGain"
     static let followSystemVolume = "airsync.followSystemVolume"
     static let volumeBalanceOffset = "airsync.volumeBalanceOffset"
@@ -97,6 +96,7 @@ final class AirSyncViewModel: ObservableObject {
     private var operationGeneration: UInt64 = 0
     private var halRefreshGeneration: UInt64 = 0
     private var calibrationGeneration: UInt64 = 0
+    private var delayEditGeneration: UInt64 = 0
     private var selectedTargetHomePod: BonjourAirPlayDevice?
     private var confirmedTargetID: String?
     private var activeCalibrationContext: CalibrationProfileContext?
@@ -104,8 +104,26 @@ final class AirSyncViewModel: ObservableObject {
     private var isStopping = false
     private var isQuitting = false
     private var systemSleeping = false
+    private var awaitingReceiverValidation = false
 
     var controlsBusy: Bool { isStarting || isStopping || isSwitchingOutput || isQuitting }
+    var canStop: Bool { wantsDualOutput || awaitingReceiverValidation || isRunning || controlsBusy }
+    private var realizableTrimRange: ClosedRange<Double>? {
+        let rate = telemetry?.sampleRate
+            ?? homepodDevices.first(where: { $0.uid == selectedHomePodUID })?.nominalSampleRate ?? 48000
+        guard baseDelayMs.isFinite, rate.isFinite, rate > 0 else { return nil }
+        let minimum = mode == .p2MutedFanOut ? -3000
+            : DualOutputEngine.minimumLocalDelayMs(mode: mode, sampleRate: rate)
+        let lower = max(-50, minimum - baseDelayMs)
+        let upper = min(50, 3000 - baseDelayMs)
+        guard lower < upper else { return nil }
+        return lower...upper
+    }
+    var manualTrimRange: ClosedRange<Double> { realizableTrimRange ?? (-50...50) }
+    var canAdjustDelay: Bool {
+        !controlsBusy && !systemSleeping && !isCalibrating && (!isRunning || engineState == .active)
+            && calibrationContext() != nil && realizableTrimRange != nil
+    }
 
     private enum DraggingVolumeSlider {
         case master, homepod, mac
@@ -190,9 +208,20 @@ final class AirSyncViewModel: ObservableObject {
                         : self.bonjourHomePods.filter { $0.name == self.selectedTargetHomePodName }
                     if candidates.count == 1 { self.rememberTarget(candidates[0]) }
                 }
+                if !self.bonjourHomePods.contains(where: { $0.id == self.selectedTargetHomePodID }),
+                   self.confirmedTargetID != nil {
+                    self.confirmedTargetID = nil
+                    self.isHomePodDefaultOutput = false
+                    if let context = self.activeCalibrationContext { self.calibrationProfiles.invalidate(context) }
+                    self.hasSavedCalibration = false
+                    let resumeWhenVerified = self.wantsDualOutput
+                    self.stop()
+                    self.wantsDualOutput = resumeWhenVerified
+                    self.awaitingReceiverValidation = resumeWhenVerified
+                }
                 // An offline receiver remains selected. Discovery never substitutes another speaker.
                 if self.wantsDualOutput, !self.isSwitchingOutput, !self.systemSleeping,
-                   (self.engineState == .fallbackLocalOnly || self.engineState == .sleeping),
+                   (self.awaitingReceiverValidation || self.engineState == .fallbackLocalOnly || self.engineState == .sleeping),
                    self.bonjourHomePods.contains(where: { $0.id == self.selectedTargetHomePodID }) {
                     self.switchSpeakerToHomePod(autoStartDualOutput: true)
                 }
@@ -206,6 +235,7 @@ final class AirSyncViewModel: ObservableObject {
                 if event.selectors.contains(kAudioHardwarePropertyDefaultOutputDevice), !self.isSwitchingOutput {
                     self.confirmedTargetID = nil
                     self.isHomePodDefaultOutput = false
+                    if self.isStarting { self.stop() }
                 }
                 self.scheduleHALRefresh()
             }
@@ -241,13 +271,25 @@ final class AirSyncViewModel: ObservableObject {
                 self.engineState = state
                 self.statusText = self.formatState(state)
                 if state != .calibrating { self.isCalibrating = false }
+                if case .error(let message) = state {
+                    self.isRunning = false
+                    self.wantsDualOutput = false
+                    self.pollTimer?.invalidate()
+                    self.pollTimer = nil
+                    self.telemetry = nil
+                    self.lastError = message
+                    self.reconfigureVolumeController()
+                }
             }
         }
-        engine.onBaseDelayChanged = { [weak self] value, reason in
+        engine.onBaseDelayChanged = { [weak self] _, reason in
             Task { @MainActor in
                 guard let self, self.operationGeneration == generation, self.wantsDualOutput else { return }
-                self.baseDelayMs = value
-                self.alignmentSummary = self.fmt(.baseDelayUpdatedSummaryFormat, reason, value, value + self.manualTrimMs)
+                let applied = self.engine.telemetrySnapshot()
+                self.baseDelayMs = applied.baseDelayMs
+                self.manualTrimMs = applied.manualTrimMs
+                self.alignmentSummary = self.fmt(.baseDelayUpdatedSummaryFormat, reason,
+                                                applied.baseDelayMs, applied.baseDelayMs + applied.manualTrimMs)
             }
         }
         engine.onVolumeChanged = { [weak self] snapshot in
@@ -266,6 +308,9 @@ final class AirSyncViewModel: ObservableObject {
                 guard let self, self.operationGeneration == generation else { return }
                 self.activeCalibrationContext = nil
                 self.hasSavedCalibration = false
+                self.delayEditGeneration &+= 1
+                self.manualTrimMs = 0
+                self.engine.setManualTrimMs(0)
                 self.calibrationGeneration &+= 1
                 self.isCalibrating = false
                 self.calibrationStatus = nil
@@ -304,7 +349,9 @@ final class AirSyncViewModel: ObservableObject {
     private func advanceOperation() -> UInt64 {
         operationGeneration &+= 1
         wantsDualOutput = false
+        awaitingReceiverValidation = false
         calibrationGeneration &+= 1
+        delayEditGeneration &+= 1
         routeCancellation?.cancel()
         routeTask?.cancel()
         routeTask = nil
@@ -346,9 +393,7 @@ final class AirSyncViewModel: ObservableObject {
            let parsed = RoutingMode(rawValue: rawMode) {
             mode = parsed
         }
-        if defaults.object(forKey: PrefKeys.manualTrimMs) != nil {
-            manualTrimMs = max(-50.0, min(50.0, defaults.double(forKey: PrefKeys.manualTrimMs)))
-        }
+        // Legacy global trim/offsets cannot be attributed to a physical receiver and are not reused.
         if defaults.object(forKey: PrefKeys.localGain) != nil {
             localGain = max(0.0, min(1.5, defaults.double(forKey: PrefKeys.localGain)))
         }
@@ -380,6 +425,7 @@ final class AirSyncViewModel: ObservableObject {
 
     private func calibrationContext() -> CalibrationProfileContext? {
         guard let target = selectedTargetHomePod, target.id == confirmedTargetID,
+              bonjourBrowser.currentDevices.contains(where: { $0.id == target.id && $0.isHomePod }),
               let hp = homepodDevices.first(where: { $0.uid == selectedHomePodUID && $0.isAlive }),
               let local = localDevices.first(where: { $0.uid == selectedLocalUID && $0.isAlive }) else { return nil }
         return CalibrationProfileContext(receiverIdentity: target.id, mode: mode, homepod: hp, local: local)
@@ -674,6 +720,7 @@ final class AirSyncViewModel: ObservableObject {
     // MARK: - System Volume Controls (Synced & Independent)
 
     func setSyncVolumes(_ enabled: Bool) {
+        guard !controlsBusy else { return }
         syncVolumes = enabled
         defaults.set(enabled, forKey: PrefKeys.followSystemVolume)
         if isRunning {
@@ -684,6 +731,7 @@ final class AirSyncViewModel: ObservableObject {
     }
 
     func setMasterVolume(_ value: Double) {
+        guard !controlsBusy, value.isFinite else { return }
         let clamped = max(0.0, min(1.0, value))
         masterVolume = clamped
         if homepodVolumeAvailable && macVolumeAvailable {
@@ -710,6 +758,7 @@ final class AirSyncViewModel: ObservableObject {
     }
 
     func toggleMasterMute() {
+        guard !controlsBusy else { return }
         let nextMuted = !isMasterMuted
         if homepodVolumeAvailable { homepodMuted = nextMuted }
         if macVolumeAvailable { macMuted = nextMuted }
@@ -721,7 +770,7 @@ final class AirSyncViewModel: ObservableObject {
     }
 
     func setHomePodVolume(_ value: Double) {
-        guard homepodVolumeAvailable else { return }
+        guard !controlsBusy, homepodVolumeAvailable, value.isFinite else { return }
         let clamped = max(0.0, min(1.0, value))
         homepodVolume = clamped
         if clamped > 0.001 { homepodMuted = false }
@@ -740,7 +789,7 @@ final class AirSyncViewModel: ObservableObject {
     }
 
     func toggleHomePodMute() {
-        guard homepodVolumeAvailable else { return }
+        guard !controlsBusy, homepodVolumeAvailable else { return }
         let nextMuted = !homepodMuted
         homepodMuted = nextMuted
         if isRunning {
@@ -751,7 +800,7 @@ final class AirSyncViewModel: ObservableObject {
     }
 
     func setMacVolume(_ value: Double) {
-        guard macVolumeAvailable else { return }
+        guard !controlsBusy, macVolumeAvailable, value.isFinite else { return }
         let clamped = max(0.0, min(1.0, value))
         macVolume = clamped
         if clamped > 0.001 { macMuted = false }
@@ -770,7 +819,7 @@ final class AirSyncViewModel: ObservableObject {
     }
 
     func toggleMacMute() {
-        guard macVolumeAvailable else { return }
+        guard !controlsBusy, macVolumeAvailable else { return }
         let nextMuted = !macMuted
         macMuted = nextMuted
         if isRunning {
@@ -781,7 +830,7 @@ final class AirSyncViewModel: ObservableObject {
     }
 
     func alignVolumesEqual() {
-        guard homepodVolumeAvailable && macVolumeAvailable else { return }
+        guard !controlsBusy, homepodVolumeAvailable && macVolumeAvailable else { return }
         let target = homepodVolume
         macVolume = target
         masterVolume = target
@@ -812,13 +861,18 @@ final class AirSyncViewModel: ObservableObject {
     }
 
     func recomputeAutoDelay(clearSavedCalibration: Bool = false) {
+        if clearSavedCalibration && (controlsBusy || isCalibrating) { return }
         if clearSavedCalibration {
-            if let context = calibrationContext() ?? activeCalibrationContext { calibrationProfiles.invalidate(context) }
+            if let context = calibrationContext() { calibrationProfiles.invalidate(context) }
             hasSavedCalibration = false
             calibrationStatus = nil
         }
-        let savedOffset = savedCalibratedOffset()
+        var savedOffset = savedCalibratedOffset()
         hasSavedCalibration = (savedOffset != nil)
+        var proposedTrim = manualTrimMs
+        if !isRunning && !isStarting || clearSavedCalibration {
+            proposedTrim = calibrationContext().flatMap { calibrationProfiles.manualTrim(for: $0) } ?? 0
+        }
 
         guard let hp = homepodDevices.first(where: { $0.uid == selectedHomePodUID }),
               let loc = localDevices.first(where: { $0.uid == selectedLocalUID }) else {
@@ -833,25 +887,51 @@ final class AirSyncViewModel: ObservableObject {
             mode: mode,
             homepod: hp,
             local: loc,
-            manualTrimMs: manualTrimMs
+            manualTrimMs: proposedTrim
         )
-        if let savedOffset {
-            let combined = autoBase + savedOffset
-            baseDelayMs = (mode == .p2MutedFanOut)
-                ? max(-3000.0, min(3000.0, combined))
-                : max(min(0.0, -manualTrimMs), min(3000.0, combined))
-            alignmentSummary = fmt(.savedCalibrationSummaryFormat, autoBase, savedOffset, baseDelayMs)
-        } else {
-            baseDelayMs = autoBase
-            alignmentSummary = plan.explanation
+        var proposedBase = autoBase + (savedOffset ?? 0)
+        let minimum = mode == .p2MutedFanOut ? -3000
+            : DualOutputEngine.minimumLocalDelayMs(mode: mode, sampleRate: hp.nominalSampleRate)
+        let effective = proposedBase + proposedTrim
+        if !effective.isFinite || effective < minimum || effective > 3000 {
+            // A changed HAL latency can make an old residual/trim impossible even with the
+            // same format. Discard it instead of silently clamping the DSP while showing it.
+            if let context = calibrationContext() { calibrationProfiles.invalidate(context) }
+            savedOffset = nil
+            hasSavedCalibration = false
+            proposedTrim = 0
+            proposedBase = autoBase
         }
-        if isRunning && clearSavedCalibration {
-            engine.setDelayMs(baseDelayMs)
+        let summary = savedOffset.map { fmt(.savedCalibrationSummaryFormat, autoBase, $0, proposedBase) }
+            ?? plan.explanation
+        if isRunning {
+            guard clearSavedCalibration else { return }
+            delayEditGeneration &+= 1
+            let editID = delayEditGeneration
+            let generation = operationGeneration
+            let requestedBase = proposedBase
+            let requestedTrim = proposedTrim
+            engine.setAlignment(baseDelayMs: proposedBase, manualTrimMs: proposedTrim) { [weak self] applied in
+                Task { @MainActor in
+                    guard let self, let applied, self.operationGeneration == generation,
+                          self.delayEditGeneration == editID, self.isRunning else { return }
+                    self.baseDelayMs = applied.baseDelayMs
+                    self.manualTrimMs = applied.manualTrimMs
+                    self.alignmentSummary = abs(applied.baseDelayMs - requestedBase) < 0.000001
+                        && abs(applied.manualTrimMs - requestedTrim) < 0.000001 ? summary
+                        : self.fmt(.baseDelayUpdatedSummaryFormat, "Alignment request rejected",
+                                   applied.baseDelayMs, applied.baseDelayMs + applied.manualTrimMs)
+                }
+            }
+        } else {
+            baseDelayMs = proposedBase
+            manualTrimMs = proposedTrim
+            alignmentSummary = summary
         }
     }
 
     func toggleStartStop() {
-        if isRunning || isStarting || isSwitchingOutput || isStopping {
+        if canStop {
             stop()
         } else {
             start()
@@ -905,6 +985,12 @@ final class AirSyncViewModel: ObservableObject {
                 self.isStarting = false
                 switch result {
                 case .success:
+                    guard self.confirmedTargetID == self.selectedTargetHomePodID,
+                          self.bonjourBrowser.currentDevices.contains(where: { $0.id == self.selectedTargetHomePodID && $0.isHomePod }) else {
+                        self.stop()
+                        self.lastError = self.fmt(.routeAutoSwitchFailedFormat, self.preferredHomePodDisplayName)
+                        return
+                    }
                     self.isRunning = true
                     self.refreshDevices(recomputeDelay: false)
                     let actualContext = self.calibrationContext()
@@ -913,6 +999,9 @@ final class AirSyncViewModel: ObservableObject {
                         self.hasSavedCalibration = false
                     }
                     self.activeCalibrationContext = actualContext
+                    let applied = self.engine.telemetrySnapshot()
+                    self.baseDelayMs = applied.baseDelayMs
+                    self.manualTrimMs = applied.manualTrimMs
                     self.startPolling()
                 case .failure(let err):
                     self.isRunning = false
@@ -946,8 +1035,11 @@ final class AirSyncViewModel: ObservableObject {
             Task { @MainActor in
                 guard let self, self.operationGeneration == generation else { return }
                 self.isStopping = false
-                self.engineState = .idle
-                self.statusText = self.formatState(.idle)
+                let stoppedState = self.engine.currentState
+                self.engineState = self.awaitingReceiverValidation && self.wantsDualOutput && self.engine.didCleanlyStop
+                    ? .fallbackLocalOnly : stoppedState
+                self.statusText = self.formatState(self.engineState)
+                if !self.engine.didCleanlyStop { self.lastError = self.formatState(stoppedState) }
                 self.reconfigureVolumeController()
             }
         }
@@ -1018,11 +1110,26 @@ final class AirSyncViewModel: ObservableObject {
     }
 
     func applyTrim(_ value: Double) {
-        guard value.isFinite else { return }
-        let bounded = max(-50, min(50, value))
-        manualTrimMs = bounded
-        defaults.set(bounded, forKey: PrefKeys.manualTrimMs)
-        engine.setManualTrimMs(bounded)
+        guard value.isFinite, canAdjustDelay, let range = realizableTrimRange,
+              let context = calibrationContext() else { return }
+        let bounded = max(range.lowerBound, min(range.upperBound, value))
+        delayEditGeneration &+= 1
+        let editID = delayEditGeneration
+        let generation = operationGeneration
+        if isRunning {
+            engine.setManualTrimMs(bounded) { [weak self] applied in
+                Task { @MainActor in
+                    guard let self, let applied, self.operationGeneration == generation,
+                          self.delayEditGeneration == editID, self.isRunning,
+                          self.calibrationContext() == context else { return }
+                    self.manualTrimMs = applied
+                    self.calibrationProfiles.saveManualTrim(applied, for: context)
+                }
+            }
+        } else {
+            manualTrimMs = bounded
+            calibrationProfiles.saveManualTrim(bounded, for: context)
+        }
     }
 
     func openTCCAudioCaptureSettings() {
@@ -1051,6 +1158,7 @@ final class AirSyncViewModel: ObservableObject {
 
     func safeQuit() {
         guard !isQuitting else { return }
+        let pendingRoute = routeTask
         isQuitting = true
         advanceOperation()
         wantsDualOutput = false
@@ -1065,7 +1173,8 @@ final class AirSyncViewModel: ObservableObject {
         systemVolumeController.stop()
         idleHALMonitor?.stop()
         engine.stopAsync {
-            DispatchQueue.main.async {
+            Task { @MainActor in
+                await pendingRoute?.value
                 NSApplication.shared.terminate(nil)
             }
         }
@@ -1413,8 +1522,8 @@ struct AirSyncMenuView: View {
                 Slider(value: Binding(
                     get: { vm.manualTrimMs },
                     set: { vm.applyTrim($0) }
-                ), in: -50...50, step: 0.5)
-                .disabled(vm.isCalibrating)
+                ), in: vm.manualTrimRange, step: 0.5)
+                .disabled(!vm.canAdjustDelay)
                 Text(vm.alignmentSummary)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
@@ -1495,7 +1604,7 @@ struct AirSyncMenuView: View {
 
             HStack {
                 Button(
-                    vm.isRunning
+                    vm.isRunning || (vm.canStop && !vm.isStarting && !vm.isSwitchingOutput)
                         ? vm.tr(.stopDualOutput)
                         : (vm.isStarting || vm.isSwitchingOutput
                             ? vm.tr(.cancelStart)
