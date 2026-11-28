@@ -183,6 +183,47 @@ public enum AirPlayRouteSwitchError: Error, CustomStringConvertible, Sendable {
     }
 }
 
+/// Discovery, UI settling and route confirmation share one monotonic deadline per AX strategy.
+struct RouteSwitchStage {
+    private let deadline: TimeInterval
+    private let now: () -> TimeInterval
+    private let sleep: (TimeInterval) -> Void
+
+    init(
+        timeout: TimeInterval,
+        now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        sleep: @escaping (TimeInterval) -> Void = Thread.sleep(forTimeInterval:)
+    ) {
+        self.now = now
+        self.sleep = sleep
+        self.deadline = now() + timeout
+    }
+
+    var hasExpired: Bool { now() >= deadline }
+
+    func pause(_ seconds: TimeInterval) {
+        let delay = min(seconds, deadline - now())
+        if delay > 0 { sleep(delay) }
+    }
+
+    func poll<T>(for seconds: TimeInterval, every interval: TimeInterval, _ attempt: () -> T?) -> T? {
+        let end = min(deadline, now() + seconds)
+        while now() < end {
+            if let value = attempt() { return value }
+            let delay = min(interval, end - now())
+            if delay > 0 { sleep(delay) }
+        }
+        return nil
+    }
+
+    func selectOutput(searchFor seconds: TimeInterval, press: () -> Bool, confirmedUID: () -> String?) -> String? {
+        let selected = poll(for: seconds, every: 0.30) { press() ? true : nil }
+        guard selected == true else { return nil }
+        // Once AX accepts the press, give HAL time to settle without toggling the same row again.
+        return poll(for: 5.5, every: 0.15, confirmedUID) ?? confirmedUID()
+    }
+}
+
 /// Switches macOS system audio output between local Mac speakers and HomePod/AirPlay receivers.
 ///
 /// Architecture (100% documented, user-sanctioned macOS APIs — never bypasses entitlements or TCC):
@@ -336,23 +377,13 @@ public enum AirPlayRouteSwitcher {
         return HALProber.getString(defID, selector: kAudioDevicePropertyDeviceUID).0
     }
 
-    private static func waitForAirPlayDefaultOutput(timeoutSeconds: Double) -> String? {
-        let deadline = Date().addingTimeInterval(timeoutSeconds)
-        while Date() < deadline {
-            if let uid = activeAirPlayDefaultOutputUID() {
-                return uid
-            }
-            Thread.sleep(forTimeInterval: 0.15)
-        }
-        return activeAirPlayDefaultOutputUID()
-    }
-
     // MARK: - Accessibility Strategy 2A: Control Center
 
     private static func switchViaControlCenter(
         targetName: String,
         onLog: (@Sendable (String) -> Void)?
     ) -> String? {
+        let stage = RouteSwitchStage(timeout: 0.40 + 0.45 + 1.8 + 5.5)
         guard let ccApp = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.controlcenter").first else {
             return nil
         }
@@ -374,7 +405,7 @@ public enum AirPlayRouteSwitcher {
                 || meta.contains("控制中心") || meta.contains("コントロールセンター") || meta.contains("제어 센터")
         }
 
-        guard let menuItemToOpen = soundItem ?? bentoItem else {
+        guard let menuItemToOpen = soundItem ?? bentoItem, !stage.hasExpired else {
             return nil
         }
 
@@ -389,36 +420,29 @@ public enum AirPlayRouteSwitcher {
             }
         }
 
-        Thread.sleep(forTimeInterval: 0.40)
+        stage.pause(0.40)
 
         // If we opened full Control Center (BentoBox), first expand the Sound / Audio Output sub-panel
         if openedControlCenterBento {
             if let wins = axWindows(appEl), !wins.isEmpty {
                 // Only click Sound module if target isn't already listed directly
-                if findMatchingClickableElement(in: wins, targetName: targetName) == nil {
-                    if let soundTrigger = findSoundPanelTrigger(in: wins) {
+                if findMatchingClickableElement(in: wins, targetName: targetName, stage: stage) == nil {
+                    if let soundTrigger = findSoundPanelTrigger(in: wins, stage: stage), !stage.hasExpired {
                         onLog?(L10n.t(.routeExpandedCCSoundLog))
                         _ = AXUIElementPerformAction(soundTrigger, kAXPressAction as CFString)
-                        Thread.sleep(forTimeInterval: 0.45)
+                        stage.pause(0.45)
                     }
                 }
             }
         }
 
-        // Retry scanning up to ~1.8s as macOS AirPlay discovery populates the Sound popover
-        for _ in 0..<6 {
-            if let wins = axWindows(appEl),
-               let targetEl = findMatchingClickableElement(in: wins, targetName: targetName) {
-                if pressElementOrRow(targetEl) {
-                    onLog?(L10n.fmt(.routeSelectedCCItemLogFormat, targetName))
-                    if let uid = waitForAirPlayDefaultOutput(timeoutSeconds: 5.5) {
-                        return uid
-                    }
-                }
-            }
-            Thread.sleep(forTimeInterval: 0.30)
-        }
-        return nil
+        return stage.selectOutput(searchFor: 1.8, press: {
+            guard let wins = axWindows(appEl),
+                  let target = findMatchingClickableElement(in: wins, targetName: targetName, stage: stage),
+                  !stage.hasExpired, pressElementOrRow(target) else { return false }
+            onLog?(L10n.fmt(.routeSelectedCCItemLogFormat, targetName))
+            return true
+        }, confirmedUID: activeAirPlayDefaultOutputUID)
     }
 
     // MARK: - Accessibility Strategy 2B: System Settings -> Sound -> Output
@@ -427,6 +451,7 @@ public enum AirPlayRouteSwitcher {
         targetName: String,
         onLog: (@Sendable (String) -> Void)?
     ) -> String? {
+        let stage = RouteSwitchStage(timeout: 4.0 + 0.25 + 3.0 + 5.5)
         let settingsBundleID = "com.apple.systempreferences"
         let wasAlreadyRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: settingsBundleID).isEmpty
 
@@ -437,47 +462,33 @@ public enum AirPlayRouteSwitcher {
             NSWorkspace.shared.open(url)
         }
 
-        // Wait for System Settings process & window to appear
-        var appEl: AXUIElement?
-        var settingsApp: NSRunningApplication?
-        for _ in 0..<20 {
-            if let app = NSRunningApplication.runningApplications(withBundleIdentifier: settingsBundleID).first {
-                settingsApp = app
-                let el = AXUIElementCreateApplication(app.processIdentifier)
-                if let wins = axWindows(el), !wins.isEmpty {
-                    appEl = el
-                    break
-                }
-            }
-            Thread.sleep(forTimeInterval: 0.20)
+        // Keep the process that owns this window for cleanup after a confirmed switch.
+        let windowOwner = stage.poll(for: 4.0, every: 0.20) { () -> (NSRunningApplication, AXUIElement)? in
+            guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: settingsBundleID).first else { return nil }
+            let el = AXUIElementCreateApplication(app.processIdentifier)
+            guard let wins = axWindows(el), !wins.isEmpty else { return nil }
+            return (app, el)
         }
-        guard let el = appEl else { return nil }
+        guard let (settingsApp, el) = windowOwner else { return nil }
 
-        // Ensure "输出" / "Output" tab is selected if present
-        if let wins = axWindows(el), let outputTab = findOutputTab(in: wins) {
+        if let wins = axWindows(el), let outputTab = findOutputTab(in: wins, stage: stage), !stage.hasExpired {
             _ = AXUIElementPerformAction(outputTab, kAXPressAction as CFString)
-            Thread.sleep(forTimeInterval: 0.25)
+            stage.pause(0.25)
         }
 
-        // Wait up to ~3.0s for AirPlay device row to appear in Output table
-        for _ in 0..<10 {
-            if let wins = axWindows(el),
-               let targetEl = findMatchingClickableElement(in: wins, targetName: targetName) {
-                if pressElementOrRow(targetEl) {
-                    onLog?(L10n.fmt(.routeSelectedSettingsRowLogFormat, targetName))
-                    if let uid = waitForAirPlayDefaultOutput(timeoutSeconds: 5.5) {
-                        if !wasAlreadyRunning, let appToClose = settingsApp {
-                            DispatchQueue.main.async {
-                                appToClose.terminate()
-                            }
-                        }
-                        return uid
-                    }
-                }
+        let uid = stage.selectOutput(searchFor: 3.0, press: {
+            guard let wins = axWindows(el),
+                  let target = findMatchingClickableElement(in: wins, targetName: targetName, stage: stage),
+                  !stage.hasExpired, pressElementOrRow(target) else { return false }
+            onLog?(L10n.fmt(.routeSelectedSettingsRowLogFormat, targetName))
+            return true
+        }, confirmedUID: activeAirPlayDefaultOutputUID)
+        if uid != nil, !wasAlreadyRunning {
+            DispatchQueue.main.async {
+                settingsApp.terminate()
             }
-            Thread.sleep(forTimeInterval: 0.30)
         }
-        return nil
+        return uid
     }
 
     // MARK: - AX Tree Inspection Helpers
@@ -529,12 +540,13 @@ public enum AirPlayRouteSwitcher {
         return names
     }
 
-    private static func findSoundPanelTrigger(in roots: [AXUIElement]) -> AXUIElement? {
+    private static func findSoundPanelTrigger(in roots: [AXUIElement], stage: RouteSwitchStage) -> AXUIElement? {
         var queue: [(AXUIElement, Int)] = roots.map { ($0, 0) }
         var visited = 0
         var bestCandidate: (AXUIElement, Int)? // (element, priority)
 
         while !queue.isEmpty && visited < 500 {
+            guard !stage.hasExpired else { return nil }
             let (el, depth) = queue.removeFirst()
             visited += 1
             let role = axString(el, kAXRoleAttribute) ?? ""
@@ -571,10 +583,11 @@ public enum AirPlayRouteSwitcher {
         return bestCandidate?.0
     }
 
-    private static func findOutputTab(in roots: [AXUIElement]) -> AXUIElement? {
+    private static func findOutputTab(in roots: [AXUIElement], stage: RouteSwitchStage) -> AXUIElement? {
         var queue: [(AXUIElement, Int)] = roots.map { ($0, 0) }
         var visited = 0
         while !queue.isEmpty && visited < 500 {
+            guard !stage.hasExpired else { return nil }
             let (el, depth) = queue.removeFirst()
             visited += 1
             let role = axString(el, kAXRoleAttribute) ?? ""
@@ -597,12 +610,14 @@ public enum AirPlayRouteSwitcher {
 
     private static func findMatchingClickableElement(
         in roots: [AXUIElement],
-        targetName: String
+        targetName: String,
+        stage: RouteSwitchStage
     ) -> AXUIElement? {
         var queue: [(AXUIElement, Int, AXUIElement?)] = roots.map { ($0, 0, nil) }
         var visited = 0
 
         while !queue.isEmpty && visited < 700 {
+            guard !stage.hasExpired else { return nil }
             let (el, depth, clickableAncestor) = queue.removeFirst()
             visited += 1
 

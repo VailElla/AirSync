@@ -1628,7 +1628,7 @@ public final class DualOutputEngine: @unchecked Sendable {
         let mon = halMonitor ?? HALMonitor { [weak self] event in
             self?.handleHALEvent(event)
         }
-        mon.start(watchDeviceIDs: [hpID, locID])
+        mon.startWatchingRoutes([hpID, locID])
         self.halMonitor = mon
         self.reconnectRetryAttempt = 0
 

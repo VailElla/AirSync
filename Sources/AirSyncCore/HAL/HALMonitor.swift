@@ -31,6 +31,18 @@ public final class HALMonitor: @unchecked Sendable {
     }
 
     public func start(watchDeviceIDs: [AudioDeviceID] = []) {
+        startWatchingSystem()
+        let ids = watchDeviceIDs.isEmpty ? HALProber.allDeviceIDs() : watchDeviceIDs
+        watchDevices(ids, includeVolume: true)
+    }
+
+    func startWatchingRoutes(_ deviceIDs: [AudioDeviceID]) {
+        startWatchingSystem()
+        // VolumeFollower owns volume and mute during playback.
+        watchDevices(deviceIDs, includeVolume: false)
+    }
+
+    public func startWatchingSystem() {
         // Always clean up any previous listeners first so rewatch across reconnects never leaks duplicates.
         stop()
         isStopped.store(false, ordering: .releasing)
@@ -45,20 +57,30 @@ public final class HALMonitor: @unchecked Sendable {
         for (sel, label) in systemSelectors {
             addListener(objectID: sys, selector: sel, scope: kAudioObjectPropertyScopeGlobal, label: "System:\(label)")
         }
+    }
 
-        let devIDs = watchDeviceIDs.isEmpty ? HALProber.allDeviceIDs() : watchDeviceIDs
-        for devID in devIDs {
+    typealias DeviceProperty = (AudioObjectPropertySelector, AudioObjectPropertyScope, String)
+
+    static func deviceProperties(includeVolume: Bool) -> [DeviceProperty] {
+        var properties: [DeviceProperty] = [
+            (kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, "NominalSampleRate"),
+            (kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeOutput, "BufferFrameSize"),
+            (kAudioDevicePropertyDeviceIsAlive, kAudioObjectPropertyScopeGlobal, "IsAlive"),
+            (kAudioDevicePropertyDeviceIsRunningSomewhere, kAudioObjectPropertyScopeGlobal, "IsRunningSomewhere"),
+            (kAudioDevicePropertyStreamConfiguration, kAudioDevicePropertyScopeOutput, "StreamConfigOutput"),
+            (kAudioDevicePropertyLatency, kAudioDevicePropertyScopeOutput, "DeviceLatency"),
+        ]
+        if includeVolume {
+            properties.append((kAudioDevicePropertyVolumeScalar, kAudioObjectPropertyScopeOutput, "VolumeScalar"))
+            properties.append((kAudioDevicePropertyMute, kAudioObjectPropertyScopeOutput, "Mute"))
+        }
+        return properties
+    }
+
+    private func watchDevices(_ deviceIDs: [AudioDeviceID], includeVolume: Bool) {
+        let devSelectors = Self.deviceProperties(includeVolume: includeVolume)
+        for devID in deviceIDs {
             let name = HALProber.getString(devID, selector: kAudioObjectPropertyName).0 ?? "id=\(devID)"
-            let devSelectors: [(AudioObjectPropertySelector, AudioObjectPropertyScope, String)] = [
-                (kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, "NominalSampleRate"),
-                (kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeOutput, "BufferFrameSize"),
-                (kAudioDevicePropertyDeviceIsAlive, kAudioObjectPropertyScopeGlobal, "IsAlive"),
-                (kAudioDevicePropertyDeviceIsRunningSomewhere, kAudioObjectPropertyScopeGlobal, "IsRunningSomewhere"),
-                (kAudioDevicePropertyStreamConfiguration, kAudioDevicePropertyScopeOutput, "StreamConfigOutput"),
-                (kAudioDevicePropertyLatency, kAudioDevicePropertyScopeOutput, "DeviceLatency"),
-                (kAudioDevicePropertyVolumeScalar, kAudioObjectPropertyScopeOutput, "VolumeScalar"),
-                (kAudioDevicePropertyMute, kAudioObjectPropertyScopeOutput, "Mute"),
-            ]
             for (sel, scope, label) in devSelectors {
                 var addr = HALProber.address(sel, scope: scope)
                 if AudioObjectHasProperty(devID, &addr) {

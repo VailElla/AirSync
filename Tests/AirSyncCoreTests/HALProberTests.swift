@@ -1,7 +1,57 @@
+import CoreAudio
 import XCTest
 @testable import AirSyncCore
 
 final class HALProberTests: XCTestCase {
+    func testRoutingMonitorKeepsDeviceNotificationsAndLeavesVolumeToFollower() {
+        let routing = Set(HALMonitor.deviceProperties(includeVolume: false).map { $0.0 })
+        let diagnostic = Set(HALMonitor.deviceProperties(includeVolume: true).map { $0.0 })
+        let volume: Set<AudioObjectPropertySelector> = [kAudioDevicePropertyVolumeScalar, kAudioDevicePropertyMute]
+        XCTAssertTrue(routing.isDisjoint(with: volume))
+        XCTAssertEqual(diagnostic, routing.union(volume))
+        XCTAssertTrue(routing.isSuperset(of: [
+            kAudioDevicePropertyDeviceIsAlive, kAudioDevicePropertyStreamConfiguration,
+            kAudioDevicePropertyNominalSampleRate, kAudioDevicePropertyLatency
+        ]))
+    }
+
+    func testRouteStageWaitsForConfirmationWithoutPressingAgain() {
+        var time = 0.0
+        let stage = RouteSwitchStage(timeout: 8, now: { time }, sleep: { time += $0 })
+        var presses = 0
+        let uid = stage.selectOutput(searchFor: 1.8, press: {
+            presses += 1
+            return presses == 2 // The first scan has no selectable row.
+        }, confirmedUID: { time >= 0.9 ? "receiver" : nil })
+        XCTAssertEqual(uid, "receiver")
+        XCTAssertEqual(presses, 2)
+        XCTAssertLessThan(time, 1.1)
+    }
+
+    func testRouteStageDoesNotRestartDeadlineAfterSuccessfulPress() {
+        var time = 0.0
+        let stage = RouteSwitchStage(timeout: 2, now: { time }, sleep: { time += $0 })
+        stage.pause(1.3) // Time already used opening the panel.
+        var presses = 0
+        XCTAssertNil(stage.selectOutput(searchFor: 1.8, press: {
+            presses += 1
+            return true
+        }, confirmedUID: { nil }))
+        XCTAssertEqual(presses, 1)
+        XCTAssertEqual(time, 2, accuracy: 1e-9)
+    }
+
+    func testMissingRouteRowStopsAtDiscoveryTimeout() {
+        var time = 0.0
+        let stage = RouteSwitchStage(timeout: 8, now: { time }, sleep: { time += $0 })
+        let uid = stage.selectOutput(searchFor: 1.8, press: { false }, confirmedUID: {
+            XCTFail("HAL confirmation should start only after selecting a row")
+            return nil
+        })
+        XCTAssertNil(uid)
+        XCTAssertEqual(time, 1.8, accuracy: 1e-9)
+    }
+
     func testFourCCPrintableAndHex() {
         XCTAssertEqual(HALProber.fourCC(0x61697270), "airp")
         XCTAssertEqual(HALProber.fourCC(0x626C746E), "bltn")

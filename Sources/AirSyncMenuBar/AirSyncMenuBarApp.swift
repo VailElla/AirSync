@@ -207,14 +207,12 @@ final class AirSyncViewModel: ObservableObject {
         }
         bonjourBrowser.start()
 
-        let halMon = HALMonitor { [weak self] event in
-            if event.source.hasPrefix("System:") {
-                Task { @MainActor in
-                    self?.scheduleHALRefresh()
-                }
+        let halMon = HALMonitor { [weak self] _ in
+            Task { @MainActor in
+                self?.scheduleHALRefresh()
             }
         }
-        halMon.start(watchDeviceIDs: [])
+        halMon.startWatchingSystem()
         self.idleHALMonitor = halMon
 
         refreshLaunchAtLoginStatus()
@@ -468,33 +466,21 @@ final class AirSyncViewModel: ObservableObject {
             )
 
             self.isSwitchingOutput = false
+            if let uid = result.activeDeviceUID {
+                self.selectedHomePodUID = uid
+            }
+            // Select the confirmed route before computing its delay from the fresh HAL snapshot.
             self.refreshDevices(recomputeDelay: !self.isRunning && !self.isStarting)
 
             switch result {
-            case .alreadyActive(let uid):
-                self.selectedHomePodUID = uid
+            case .alreadyActive:
                 self.routeStatusMessage = self.fmt(.routeAlreadyActiveFormat, self.preferredHomePodDisplayName)
-                if autoStartDualOutput {
-                    self.startPipelineDirectly()
-                }
-            case .switchedViaHAL(let uid):
-                self.selectedHomePodUID = uid
+            case .switchedViaHAL:
                 self.routeStatusMessage = self.fmt(.routeSwitchedViaHALFormat, self.preferredHomePodDisplayName)
-                if autoStartDualOutput {
-                    self.startPipelineDirectly()
-                }
-            case .switchedViaControlCenter(let uid, let name):
-                self.selectedHomePodUID = uid
+            case .switchedViaControlCenter(_, let name):
                 self.routeStatusMessage = self.fmt(.routeSwitchedViaControlCenterFormat, name)
-                if autoStartDualOutput {
-                    self.startPipelineDirectly()
-                }
-            case .switchedViaSystemSettings(let uid, let name):
-                self.selectedHomePodUID = uid
+            case .switchedViaSystemSettings(_, let name):
                 self.routeStatusMessage = self.fmt(.routeSwitchedViaSystemSettingsFormat, name)
-                if autoStartDualOutput {
-                    self.startPipelineDirectly()
-                }
             case .needsAccessibilityPermission(let name):
                 self.needsAccessibilityPrompt = true
                 self.routeStatusMessage = nil
@@ -502,6 +488,15 @@ final class AirSyncViewModel: ObservableObject {
             case .failed(let msg):
                 self.routeStatusMessage = nil
                 self.lastError = msg
+            }
+
+            if autoStartDualOutput, let uid = result.activeDeviceUID {
+                guard self.defaultOutputUID == uid, self.selectedHomePodUID == uid else {
+                    self.routeStatusMessage = nil
+                    self.lastError = self.fmt(.routeAutoSwitchFailedFormat, targetName)
+                    return
+                }
+                self.startPipelineWithCurrentDevices()
             }
         }
     }
@@ -734,11 +729,10 @@ final class AirSyncViewModel: ObservableObject {
             switchSpeakerToHomePod(autoStartDualOutput: true)
             return
         }
-        startPipelineDirectly()
+        startPipelineWithCurrentDevices()
     }
 
-    private func startPipelineDirectly() {
-        refreshDevices(recomputeDelay: true)
+    private func startPipelineWithCurrentDevices() {
         guard !selectedHomePodUID.isEmpty, !selectedLocalUID.isEmpty else {
             lastError = tr(.noHomePodOrLocalError)
             return
