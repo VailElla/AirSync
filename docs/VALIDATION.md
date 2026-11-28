@@ -1,5 +1,15 @@
 # Validation Report (`docs/VALIDATION.md`)
 
+## PR #1 revision boundary
+
+The measurements below were already present at review baseline `f04cb8cb53035995ec64c7791c2d2a0699d41c4a`. They are retained as a historical record, **not acceptance results for the repaired revision**. Current changes and revision-specific CI evidence are documented in [PR1_AUDIT.md](PR1_AUDIT.md). The present review runs on Linux plus GitHub macOS CI and has no callable physical Mac/HomePod execution channel.
+
+The old soak tool used one +80 ms offset. An unsigned peak gap cannot uniquely determine signed alignment (`abs(error + 80)` aliases different errors), and the old telemetry gate did not establish complete continuous coverage. Consequently, the historical acoustic residual, drift and latency summaries below require revalidation even for their original recordings; their original `PASS` labels describe the original report, not the current review's conclusion. The ambiguity also affects inferred speaker labels and extra HomePod latency. Intermittent acoustic bursts cannot prove a continuous error bound between checkpoints. Raw evidence is preserved without alteration. The replacement tool requires three confirmed offsets, complete raw trials and fresh continuous telemetry, and fails with a nonzero exit status when evidence is incomplete.
+
+**Current-revision physical routing, acoustic accuracy, native-path quality, actual callback performance, reconnect and sleep/wake: `NOT_VERIFIED`.** macOS compilation and simulation do not substitute for these checks.
+
+## Historical environment and results
+
 **Date:** 2026-11-28  
 **Hardware:** MacBook Pro (`Mac16,7`, Apple M4 Pro, 48 GB RAM), HomePod 2nd Gen (`HomePod-2`) (`AudioAccessory6,1`, HomePod OS `27.2.1`)  
 **OS / Toolchain:** macOS `27.2` (`Build 26B118`), Xcode `26.4.1` (`17E202`), Swift `6.3.1`  

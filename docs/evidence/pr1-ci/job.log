@@ -1,0 +1,1432 @@
+﻿2026-11-28T06:18:52.1621450Z Current runner version: '2.338.2'
+2026-11-28T06:18:52.1634900Z ##[group]Runner Image Provisioner
+2026-11-28T06:18:52.1635420Z Hosted Compute Agent
+2026-11-28T06:18:52.1635790Z Version: 20261111.635
+2026-11-28T06:18:52.1636260Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+2026-11-28T06:18:52.1636800Z Build Date: 2026-11-11T01:49:01Z
+2026-11-28T06:18:52.1637260Z Worker ID: {4899907e-82b5-4e79-9b6c-c92bb897ce63}
+2026-11-28T06:18:52.1637710Z Region: westus
+2026-11-28T06:18:52.1638060Z Cloud: MacCloud
+2026-11-28T06:18:52.1638430Z ##[endgroup]
+2026-11-28T06:18:52.1639270Z ##[group]Operating System
+2026-11-28T06:18:52.1639720Z macOS
+2026-11-28T06:18:52.1640050Z 15.8.2
+2026-11-28T06:18:52.1640450Z 24H232
+2026-11-28T06:18:52.1640910Z ##[endgroup]
+2026-11-28T06:18:52.1641260Z ##[group]Runner Image
+2026-11-28T06:18:52.1641650Z Image: macos-15-arm64
+2026-11-28T06:18:52.1642020Z Version: 20261123.0558.1
+2026-11-28T06:18:52.1642880Z Included Software: https://github.com/actions/runner-images/blob/macos-15-arm64/20261123.0558/images/macos/macos-15-arm64-Readme.md
+2026-11-28T06:18:52.1643880Z Image Release: https://github.com/actions/runner-images/releases/tag/macos-15-arm64%2F20261123.0558
+2026-11-28T06:18:52.1644630Z ##[endgroup]
+2026-11-28T06:18:52.1645350Z ##[group]GITHUB_TOKEN Permissions
+2026-11-28T06:18:52.1646330Z Contents: read
+2026-11-28T06:18:52.1646690Z Metadata: read
+2026-11-28T06:18:52.1647060Z ##[endgroup]
+2026-11-28T06:18:52.1648320Z Secret source: Actions
+2026-11-28T06:18:52.1648910Z Cache mode: write
+2026-11-28T06:18:52.1649330Z Prepare workflow directory
+2026-11-28T06:18:52.1886170Z Prepare all required actions
+2026-11-28T06:18:52.1916740Z Getting action download info
+2026-11-28T06:18:52.4931970Z Download action repository 'actions/checkout@v4' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+2026-11-28T06:18:52.7762690Z Download action repository 'actions/upload-artifact@v4' (SHA:ea165f8d65b6e75b540449e92b4886f43607fa02)
+2026-11-28T06:18:52.9532240Z Complete job name: build-and-test
+2026-11-28T06:18:53.0023450Z ##[group]Run actions/checkout@v4
+2026-11-28T06:18:53.0024070Z with:
+2026-11-28T06:18:53.0024440Z   fetch-depth: 0
+2026-11-28T06:18:53.0024840Z   persist-credentials: false
+2026-11-28T06:18:53.0025280Z   repository: VailElla/AirSync
+2026-11-28T06:18:53.0028380Z   token: ***
+2026-11-28T06:18:53.0028750Z   ssh-strict: true
+2026-11-28T06:18:53.0029120Z   ssh-user: git
+2026-11-28T06:18:53.0029500Z   clean: true
+2026-11-28T06:18:53.0029880Z   sparse-checkout-cone-mode: true
+2026-11-28T06:18:53.0030400Z   fetch-tags: false
+2026-11-28T06:18:53.0030810Z   show-progress: true
+2026-11-28T06:18:53.0031210Z   lfs: false
+2026-11-28T06:18:53.0031640Z   submodules: false
+2026-11-28T06:18:53.0032030Z   set-safe-directory: true
+2026-11-28T06:18:53.0032910Z   allow-unsafe-pr-checkout: false
+2026-11-28T06:18:53.0033680Z ##[endgroup]
+2026-11-28T06:18:53.3124610Z Syncing repository: VailElla/AirSync
+2026-11-28T06:18:53.3126500Z ##[group]Getting Git version info
+2026-11-28T06:18:53.3127390Z Working directory is '/Users/runner/work/AirSync/AirSync'
+2026-11-28T06:18:53.3128570Z [command]/opt/homebrew/bin/git version
+2026-11-28T06:18:53.3368740Z git version 2.56.1
+2026-11-28T06:18:53.3401180Z ##[endgroup]
+2026-11-28T06:18:53.3405660Z Copying '/Users/runner/.gitconfig' to '/Users/runner/work/_temp/5c3d47d9-6c68-47f6-aafa-a530d4df4605/.gitconfig'
+2026-11-28T06:18:53.3407110Z Temporarily overriding HOME='/Users/runner/work/_temp/5c3d47d9-6c68-47f6-aafa-a530d4df4605' before making global git config changes
+2026-11-28T06:18:53.3408310Z Adding repository directory to the temporary git global config as a safe directory
+2026-11-28T06:18:53.3409370Z [command]/opt/homebrew/bin/git config --global --add safe.directory /Users/runner/work/AirSync/AirSync
+2026-11-28T06:18:53.3482420Z Deleting the contents of '/Users/runner/work/AirSync/AirSync'
+2026-11-28T06:18:53.3484650Z ##[group]Initializing the repository
+2026-11-28T06:18:53.3488010Z [command]/opt/homebrew/bin/git init /Users/runner/work/AirSync/AirSync
+2026-11-28T06:18:53.3670380Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-11-28T06:18:53.3673390Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-11-28T06:18:53.3674500Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-11-28T06:18:53.3675650Z hint: call:
+2026-11-28T06:18:53.3676240Z hint:
+2026-11-28T06:18:53.3676810Z hint: 	git config --global init.defaultBranch <name>
+2026-11-28T06:18:53.3677420Z hint:
+2026-11-28T06:18:53.3677980Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-11-28T06:18:53.3678920Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-11-28T06:18:53.3679740Z hint:
+2026-11-28T06:18:53.3680350Z hint: 	git branch -m <name>
+2026-11-28T06:18:53.3681090Z hint:
+2026-11-28T06:18:53.3681700Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-11-28T06:18:53.3682760Z Initialized empty Git repository in /Users/runner/work/AirSync/AirSync/.git/
+2026-11-28T06:18:53.3684460Z [command]/opt/homebrew/bin/git remote add origin https://github.com/VailElla/AirSync
+2026-11-28T06:18:53.3740810Z ##[endgroup]
+2026-11-28T06:18:53.3741520Z ##[group]Disabling automatic garbage collection
+2026-11-28T06:18:53.3743010Z [command]/opt/homebrew/bin/git config --local gc.auto 0
+2026-11-28T06:18:53.3789980Z ##[endgroup]
+2026-11-28T06:18:53.3790810Z ##[group]Setting up auth
+2026-11-28T06:18:53.3794130Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-28T06:18:53.3843030Z [command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-28T06:18:53.4866470Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-28T06:18:53.4926010Z [command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-28T06:18:53.5690940Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-28T06:18:53.5751490Z [command]/opt/homebrew/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-28T06:18:53.6853380Z [command]/opt/homebrew/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-11-28T06:18:53.6928540Z ##[endgroup]
+2026-11-28T06:18:53.6929700Z ##[group]Fetching the repository
+2026-11-28T06:18:53.6941480Z [command]/opt/homebrew/bin/git -c protocol.version=2 fetch --prune --no-recurse-submodules origin +refs/heads/*:refs/remotes/origin/* +refs/tags/*:refs/tags/* +de981f4a575e2b697ab60fa043e57575f8a86416:refs/remotes/pull/1/merge
+2026-11-28T06:18:54.2604330Z From https://github.com/VailElla/AirSync
+2026-11-28T06:18:54.2605840Z  * [new branch]      codex/control-path-performance           -> origin/codex/control-path-performance
+2026-11-28T06:18:54.2607730Z  * [new branch]      feat/tri-mode-instant-switch-and-graceful-takeover -> origin/feat/tri-mode-instant-switch-and-graceful-takeover
+2026-11-28T06:18:54.2609330Z  * [new branch]      main                                     -> origin/main
+2026-11-28T06:18:54.2610220Z  * [new tag]         v1.2.0                                   -> v1.2.0
+2026-11-28T06:18:54.2611330Z  * [new ref]         de981f4a575e2b697ab60fa043e57575f8a86416 -> pull/1/merge
+2026-11-28T06:18:54.2614130Z ##[endgroup]
+2026-11-28T06:18:54.2615180Z ##[group]Determining the checkout info
+2026-11-28T06:18:54.2616440Z ##[endgroup]
+2026-11-28T06:18:54.2617130Z [command]/opt/homebrew/bin/git sparse-checkout disable
+2026-11-28T06:18:54.2679370Z [command]/opt/homebrew/bin/git config --local --unset-all extensions.worktreeConfig
+2026-11-28T06:18:54.2725140Z ##[group]Checking out the ref
+2026-11-28T06:18:54.2727290Z [command]/opt/homebrew/bin/git checkout --progress --force refs/remotes/pull/1/merge
+2026-11-28T06:18:54.2923930Z HEAD is now at de981f4 Merge b6951130cbcfb12f058ca53bb3171f556b499299 into ad697bb4e18c08b0b64e4dc4dcf15a834a137cd3
+2026-11-28T06:18:54.3231610Z ##[endgroup]
+2026-11-28T06:18:54.3534390Z [command]/opt/homebrew/bin/git log -1 --format=%H
+2026-11-28T06:18:54.3635960Z de981f4a575e2b697ab60fa043e57575f8a86416
+2026-11-28T06:18:54.4039840Z ##[group]Removing auth
+2026-11-28T06:18:54.4139700Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-28T06:18:54.4446750Z [command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-28T06:18:54.4591130Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-28T06:18:54.4611760Z http.https://github.com/.extraheader
+2026-11-28T06:18:54.4615550Z [command]/opt/homebrew/bin/git config --local --unset-all http.https://github.com/.extraheader
+2026-11-28T06:18:54.4621540Z [command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-28T06:18:54.5182200Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-28T06:18:54.5230200Z [command]/opt/homebrew/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-28T06:18:54.5797300Z ##[endgroup]
+2026-11-28T06:18:54.6011410Z ##[group]Run swift --version
+2026-11-28T06:18:54.6012500Z [36;1mswift --version[0m
+2026-11-28T06:18:54.6052170Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-28T06:18:54.6053310Z ##[endgroup]
+2026-11-28T06:18:56.8012610Z Apple Swift version 6.1.2 (swiftlang-6.1.2.1.2 clang-1700.0.13.5)
+2026-11-28T06:18:56.8013270Z Target: arm64-apple-macosx15.0
+2026-11-28T06:18:56.8054490Z swift-driver version: 1.120.5 
+2026-11-28T06:18:56.8087000Z ##[group]Run mkdir -p build/ci-evidence
+2026-11-28T06:18:56.8087280Z [36;1mmkdir -p build/ci-evidence[0m
+2026-11-28T06:18:56.8087600Z [36;1mswift build -c release 2>&1 | tee build/ci-evidence/release-build.log[0m
+2026-11-28T06:18:56.8114210Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-28T06:18:56.8114470Z ##[endgroup]
+2026-11-28T06:18:59.2104100Z Building for production...
+2026-11-28T06:18:59.2141030Z [0/14] Write sources
+2026-11-28T06:18:59.3649950Z [5/14] Write swift-version--79AA4F9932D1E87A.txt
+2026-11-28T06:19:20.6425010Z [7/15] Compiling AirSyncCore AcousticCalibrator.swift
+2026-11-28T06:19:23.0256760Z [8/18] Compiling route_probe main.swift
+2026-11-28T06:19:23.7261010Z [9/19] Compiling acoustic_bench main.swift
+2026-11-28T06:19:23.7508640Z [9/19] Write Objects.LinkFileList
+2026-11-28T06:19:24.0449480Z [11/19] Compiling airsync main.swift
+2026-11-28T06:19:24.0477990Z [11/19] Write Objects.LinkFileList
+2026-11-28T06:19:24.4767170Z [13/19] Linking route-probe
+2026-11-28T06:19:24.5897060Z [14/19] Linking acoustic-bench
+2026-11-28T06:19:24.9581810Z [15/19] Linking airsync
+2026-11-28T06:19:27.1252240Z [17/19] Compiling AirSyncMenuBar AirSyncMenuBarApp.swift
+2026-11-28T06:19:27.1282500Z [17/19] Write Objects.LinkFileList
+2026-11-28T06:19:27.6754070Z [18/19] Linking AirSyncMenuBar
+2026-11-28T06:19:27.6783740Z Build complete! (28.52s)
+2026-11-28T06:19:27.7243170Z ##[group]Run swift test -c release 2>&1 | tee build/ci-evidence/release-tests.log
+2026-11-28T06:19:27.7244050Z [36;1mswift test -c release 2>&1 | tee build/ci-evidence/release-tests.log[0m
+2026-11-28T06:19:27.7280620Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-28T06:19:27.7280950Z ##[endgroup]
+2026-11-28T06:19:28.6711420Z [0/1] Planning build
+2026-11-28T06:19:28.6750370Z Building for production...
+2026-11-28T06:19:28.6770520Z [0/10] /Users/runner/work/AirSync/AirSync/.build/arm64-apple-macosx/release/AirSyncPackageTests.derived/runner.swift
+2026-11-28T06:19:28.6774810Z [1/10] Write sources
+2026-11-28T06:19:28.8246010Z [3/10] Write swift-version--79AA4F9932D1E87A.txt
+2026-11-28T06:19:42.6423930Z [5/11] Compiling AirSyncCore AcousticCalibrator.swift
+2026-11-28T06:19:44.7221940Z [6/18] Compiling route_probe main.swift
+2026-11-28T06:19:45.3181040Z [7/19] Compiling acoustic_bench main.swift
+2026-11-28T06:19:45.5184600Z [8/20] Compiling airsync main.swift
+2026-11-28T06:19:45.5201390Z [8/20] Write Objects.LinkFileList
+2026-11-28T06:19:46.2430560Z [10/20] Linking route-probe
+2026-11-28T06:19:46.8936470Z [11/20] Linking airsync
+2026-11-28T06:19:46.9042150Z [11/20] Write Objects.LinkFileList
+2026-11-28T06:19:47.5987310Z [13/20] Linking acoustic-bench
+2026-11-28T06:19:50.0562670Z [15/20] Compiling AirSyncMenuBar AirSyncMenuBarApp.swift
+2026-11-28T06:19:50.0623330Z [15/20] Write Objects.LinkFileList
+2026-11-28T06:19:51.0295590Z [16/20] Linking AirSyncMenuBar
+2026-11-28T06:19:56.9263190Z [18/20] Compiling AirSyncCoreTests AudioSafetyRegressionTests.swift
+2026-11-28T06:19:58.9963020Z [19/21] Compiling AirSyncPackageTests runner.swift
+2026-11-28T06:19:58.9999270Z [19/21] Write Objects.LinkFileList
+2026-11-28T06:19:59.4824400Z [20/21] Linking AirSyncPackageTests
+2026-11-28T06:19:59.4838740Z Build complete! (30.88s)
+2026-11-28T06:20:01.2266920Z Test Suite 'All tests' started at 2026-11-28 06:19:59.908.
+2026-11-28T06:20:01.2268030Z Test Suite 'AirSyncPackageTests.xctest' started at 2026-11-28 06:19:59.911.
+2026-11-28T06:20:01.2268770Z Test Suite 'AudioSafetyRegressionTests' started at 2026-11-28 06:19:59.911.
+2026-11-28T06:20:01.2285700Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testConcurrentOverrunCannotTearStereoFrames]' started.
+2026-11-28T06:20:01.2288660Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testConcurrentOverrunCannotTearStereoFrames]' passed (0.006 seconds).
+2026-11-28T06:20:01.2291200Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testCorrelatorRejectsNonFiniteParametersWithoutTrapping]' started.
+2026-11-28T06:20:01.2294190Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testCorrelatorRejectsNonFiniteParametersWithoutTrapping]' passed (0.000 seconds).
+2026-11-28T06:20:01.2296580Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testExternalMuteDoesNotOverwriteLocalVolumeBalance]' started.
+2026-11-28T06:20:01.2299390Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testExternalMuteDoesNotOverwriteLocalVolumeBalance]' passed (0.000 seconds).
+2026-11-28T06:20:01.2302270Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testExternalVolumeStepDoesNotUnmuteIndependentLocalMute]' started.
+2026-11-28T06:20:01.2304760Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testExternalVolumeStepDoesNotUnmuteIndependentLocalMute]' passed (0.000 seconds).
+2026-11-28T06:20:01.2308600Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testIdleControllerRejectsWritesDuringEngineOwnership]' started.
+2026-11-28T06:20:01.2311040Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testIdleControllerRejectsWritesDuringEngineOwnership]' passed (0.148 seconds).
+2026-11-28T06:20:01.2313390Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testIndependentHomePodZeroVolumeDoesNotMuteLocalPath]' started.
+2026-11-28T06:20:01.2315600Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testIndependentHomePodZeroVolumeDoesNotMuteLocalPath]' passed (0.000 seconds).
+2026-11-28T06:20:01.2318530Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testIndependentPrimaryMuteSurvivesEchoGuardExpiry]' started.
+2026-11-28T06:20:01.2319530Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testIndependentPrimaryMuteSurvivesEchoGuardExpiry]' passed (0.000 seconds).
+2026-11-28T06:20:01.2320540Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testInvalidAcousticInputsFailBeforeMicrophoneAccess]' started.
+2026-11-28T06:20:01.2321480Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testInvalidAcousticInputsFailBeforeMicrophoneAccess]' passed (0.001 seconds).
+2026-11-28T06:20:01.2331120Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testKeyboardVolumeZeroAndBackMirrorsSilenceTransition]' started.
+2026-11-28T06:20:01.2332110Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testKeyboardVolumeZeroAndBackMirrorsSilenceTransition]' passed (0.000 seconds).
+2026-11-28T06:20:01.2332940Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testNonFiniteASRCRatioFallsBackToExactRate]' started.
+2026-11-28T06:20:01.2333850Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testNonFiniteASRCRatioFallsBackToExactRate]' passed (0.000 seconds).
+2026-11-28T06:20:01.2334880Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testNonFiniteDelayGainAndDriftConfigurationStayFinite]' started.
+2026-11-28T06:20:01.2335840Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testNonFiniteDelayGainAndDriftConfigurationStayFinite]' passed (0.000 seconds).
+2026-11-28T06:20:01.2336840Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testOversizedReadNeverReturnsOverwrittenRingHistory]' started.
+2026-11-28T06:20:01.2337740Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testOversizedReadNeverReturnsOverwrittenRingHistory]' passed (0.001 seconds).
+2026-11-28T06:20:01.2338620Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testUnavailableHardwareIsNotAnUnmuteEvent]' started.
+2026-11-28T06:20:01.2339480Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testUnavailableHardwareIsNotAnUnmuteEvent]' passed (0.000 seconds).
+2026-11-28T06:20:01.2340440Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testUnchangedHALNotificationsPreserveIndependentControls]' started.
+2026-11-28T06:20:01.2341470Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testUnchangedHALNotificationsPreserveIndependentControls]' passed (0.000 seconds).
+2026-11-28T06:20:01.2342350Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testWAVEncoderSanitizesNonFiniteSamples]' started.
+2026-11-28T06:20:01.2343240Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testWAVEncoderSanitizesNonFiniteSamples]' passed (0.000 seconds).
+2026-11-28T06:20:01.2344140Z Test Suite 'AudioSafetyRegressionTests' passed at 2026-11-28 06:20:00.069.
+2026-11-28T06:20:01.2344880Z 	 Executed 15 tests, with 0 failures (0 unexpected) in 0.157 (0.158) seconds
+2026-11-28T06:20:01.2345430Z Test Suite 'CalibrationProfileTests' started at 2026-11-28 06:20:00.069.
+2026-11-28T06:20:01.2346120Z Test Case '-[AirSyncCoreTests.CalibrationProfileTests testCalibrationIsIsolatedByPhysicalReceiverPairModeAndFormat]' started.
+2026-11-28T06:20:01.2347080Z Test Case '-[AirSyncCoreTests.CalibrationProfileTests testCalibrationIsIsolatedByPhysicalReceiverPairModeAndFormat]' passed (0.003 seconds).
+2026-11-28T06:20:01.2348030Z Test Case '-[AirSyncCoreTests.CalibrationProfileTests testCorruptAndLegacyUnscopedPreferencesNeverApply]' started.
+2026-11-28T06:20:01.2348980Z Test Case '-[AirSyncCoreTests.CalibrationProfileTests testCorruptAndLegacyUnscopedPreferencesNeverApply]' passed (0.002 seconds).
+2026-11-28T06:20:01.2349820Z Test Case '-[AirSyncCoreTests.CalibrationProfileTests testExpiryFutureTimestampAndInvalidOffsetsAreRejected]' started.
+2026-11-28T06:20:01.2350780Z Test Case '-[AirSyncCoreTests.CalibrationProfileTests testExpiryFutureTimestampAndInvalidOffsetsAreRejected]' passed (0.002 seconds).
+2026-11-28T06:20:01.2351960Z Test Case '-[AirSyncCoreTests.CalibrationProfileTests testInvalidationRemovesPairVariantsAndPreservesOtherReceivers]' started.
+2026-11-28T06:20:01.2352940Z Test Case '-[AirSyncCoreTests.CalibrationProfileTests testInvalidationRemovesPairVariantsAndPreservesOtherReceivers]' passed (0.002 seconds).
+2026-11-28T06:20:01.2354010Z Test Case '-[AirSyncCoreTests.CalibrationProfileTests testLateAcknowledgementCannotResurrectAnInvalidatedProfileAcrossFormats]' started.
+2026-11-28T06:20:01.2355070Z Test Case '-[AirSyncCoreTests.CalibrationProfileTests testLateAcknowledgementCannotResurrectAnInvalidatedProfileAcrossFormats]' passed (0.003 seconds).
+2026-11-28T06:20:01.2356300Z Test Case '-[AirSyncCoreTests.CalibrationProfileTests testManualTrimIsScopedAndInvalidatedWithCalibration]' started.
+2026-11-28T06:20:01.2357210Z Test Case '-[AirSyncCoreTests.CalibrationProfileTests testManualTrimIsScopedAndInvalidatedWithCalibration]' passed (0.002 seconds).
+2026-11-28T06:20:01.2357860Z Test Suite 'CalibrationProfileTests' passed at 2026-11-28 06:20:00.084.
+2026-11-28T06:20:01.2358390Z 	 Executed 6 tests, with 0 failures (0 unexpected) in 0.015 (0.015) seconds
+2026-11-28T06:20:01.2358820Z Test Suite 'DSPUnitTests' started at 2026-11-28 06:20:00.084.
+2026-11-28T06:20:01.2359500Z Test Case '-[AirSyncCoreTests.DSPUnitTests testAcousticCalibratorRejectsStationaryEchoAliasingAndNoisyBurstSpread]' started.
+2026-11-28T06:20:01.2360420Z Test Case '-[AirSyncCoreTests.DSPUnitTests testAcousticCalibratorRejectsStationaryEchoAliasingAndNoisyBurstSpread]' passed (0.001 seconds).
+2026-11-28T06:20:01.2361360Z Test Case '-[AirSyncCoreTests.DSPUnitTests testAcousticCalibratorTwoOffsetSolverAndWAVEncoder]' started.
+2026-11-28T06:20:01.2362270Z Test Case '-[AirSyncCoreTests.DSPUnitTests testAcousticCalibratorTwoOffsetSolverAndWAVEncoder]' passed (0.000 seconds).
+2026-11-28T06:20:01.2363010Z Test Case '-[AirSyncCoreTests.DSPUnitTests testAcousticCorrelatorDualPeakAndProbeOffsetCalibration]' started.
+2026-11-28T06:20:01.2364580Z Test Case '-[AirSyncCoreTests.DSPUnitTests testAcousticCorrelatorDualPeakAndProbeOffsetCalibration]' passed (0.010 seconds).
+2026-11-28T06:20:01.2365440Z Test Case '-[AirSyncCoreTests.DSPUnitTests testClockDrift60MinPositiveAndNegativeDrift]' started.
+2026-11-28T06:20:01.2366240Z Test Case '-[AirSyncCoreTests.DSPUnitTests testClockDrift60MinPositiveAndNegativeDrift]' passed (0.449 seconds).
+2026-11-28T06:20:01.2367070Z Test Case '-[AirSyncCoreTests.DSPUnitTests testClockDriftHALBypassGuard]' started.
+2026-11-28T06:20:01.2367950Z Test Case '-[AirSyncCoreTests.DSPUnitTests testClockDriftHALBypassGuard]' passed (0.000 seconds).
+2026-11-28T06:20:01.2368890Z Test Case '-[AirSyncCoreTests.DSPUnitTests testDualOutputEngineSignedDelayAndAutoAlignmentNoDoubleTrimOrRingSub]' started.
+2026-11-28T06:20:01.2369880Z Test Case '-[AirSyncCoreTests.DSPUnitTests testDualOutputEngineSignedDelayAndAutoAlignmentNoDoubleTrimOrRingSub]' passed (0.000 seconds).
+2026-11-28T06:20:01.2370870Z Test Case '-[AirSyncCoreTests.DSPUnitTests testFractionalDelayLineClickFreeLargeJumpAndClamping]' started.
+2026-11-28T06:20:01.2371740Z Test Case '-[AirSyncCoreTests.DSPUnitTests testFractionalDelayLineClickFreeLargeJumpAndClamping]' passed (0.000 seconds).
+2026-11-28T06:20:01.2372850Z Test Case '-[AirSyncCoreTests.DSPUnitTests testFractionalDelayLineIntegerAndSubSampleAccuracy]' started.
+2026-11-28T06:20:01.2373880Z Test Case '-[AirSyncCoreTests.DSPUnitTests testFractionalDelayLineIntegerAndSubSampleAccuracy]' passed (0.001 seconds).
+2026-11-28T06:20:01.2374950Z Test Case '-[AirSyncCoreTests.DSPUnitTests testFractionalDelayLineSubSampleBelowOneNoGhostEcho]' started.
+2026-11-28T06:20:01.2375940Z Test Case '-[AirSyncCoreTests.DSPUnitTests testFractionalDelayLineSubSampleBelowOneNoGhostEcho]' passed (0.000 seconds).
+2026-11-28T06:20:01.2376750Z Test Case '-[AirSyncCoreTests.DSPUnitTests testGainSmootherFadeInAndMute]' started.
+2026-11-28T06:20:01.2377510Z Test Case '-[AirSyncCoreTests.DSPUnitTests testGainSmootherFadeInAndMute]' passed (0.000 seconds).
+2026-11-28T06:20:01.2378650Z Test Case '-[AirSyncCoreTests.DSPUnitTests testLatencyEstimatorMacOS27NoDoubleCountAndLocalSlowerRejection]' started.
+2026-11-28T06:20:01.2379650Z Test Case '-[AirSyncCoreTests.DSPUnitTests testLatencyEstimatorMacOS27NoDoubleCountAndLocalSlowerRejection]' passed (0.000 seconds).
+2026-11-28T06:20:01.2380640Z Test Case '-[AirSyncCoreTests.DSPUnitTests testP1RingConcurrentProducerConsumerNoScratchCorruption]' started.
+2026-11-28T06:20:01.2381520Z Test Case '-[AirSyncCoreTests.DSPUnitTests testP1RingConcurrentProducerConsumerNoScratchCorruption]' passed (0.654 seconds).
+2026-11-28T06:20:01.2382510Z Test Case '-[AirSyncCoreTests.DSPUnitTests testP1RingConsumerNonMonotonicHostTimeGuard]' started.
+2026-11-28T06:20:01.2383240Z Test Case '-[AirSyncCoreTests.DSPUnitTests testP1RingConsumerNonMonotonicHostTimeGuard]' passed (0.001 seconds).
+2026-11-28T06:20:01.2384150Z Test Case '-[AirSyncCoreTests.DSPUnitTests testP1RingConsumerStartupGatePreventsUnderrunsBeforeProducerStarts]' started.
+2026-11-28T06:20:01.2385140Z Test Case '-[AirSyncCoreTests.DSPUnitTests testP1RingConsumerStartupGatePreventsUnderrunsBeforeProducerStarts]' passed (0.001 seconds).
+2026-11-28T06:20:01.2386080Z Test Case '-[AirSyncCoreTests.DSPUnitTests testP1RingConsumerZeroHostTimeGuardAndResampledUnderrunClamp]' started.
+2026-11-28T06:20:01.2387330Z Test Case '-[AirSyncCoreTests.DSPUnitTests testP1RingConsumerZeroHostTimeGuardAndResampledUnderrunClamp]' passed (0.000 seconds).
+2026-11-28T06:20:01.2388410Z Test Case '-[AirSyncCoreTests.DSPUnitTests testP2MutedFanOutDelaysHomePodWhenLocalSlowerAndSupportsPlanarSpan]' started.
+2026-11-28T06:20:01.2389350Z Test Case '-[AirSyncCoreTests.DSPUnitTests testP2MutedFanOutDelaysHomePodWhenLocalSlowerAndSupportsPlanarSpan]' passed (0.000 seconds).
+2026-11-28T06:20:01.2390250Z Test Case '-[AirSyncCoreTests.DSPUnitTests testRingBufferCubicASRCSineContinuity]' started.
+2026-11-28T06:20:01.2391030Z Test Case '-[AirSyncCoreTests.DSPUnitTests testRingBufferCubicASRCSineContinuity]' passed (0.000 seconds).
+2026-11-28T06:20:01.2391700Z Test Case '-[AirSyncCoreTests.DSPUnitTests testRingBufferEmptyAndZeroLength]' started.
+2026-11-28T06:20:01.2392440Z Test Case '-[AirSyncCoreTests.DSPUnitTests testRingBufferEmptyAndZeroLength]' passed (0.000 seconds).
+2026-11-28T06:20:01.2393150Z Test Case '-[AirSyncCoreTests.DSPUnitTests testRingBufferOverrunRecoveryAndMonoDuplication]' started.
+2026-11-28T06:20:01.2394000Z Test Case '-[AirSyncCoreTests.DSPUnitTests testRingBufferOverrunRecoveryAndMonoDuplication]' passed (0.000 seconds).
+2026-11-28T06:20:01.2394790Z Test Case '-[AirSyncCoreTests.DSPUnitTests testRingBufferWrapAroundAndIndependentReaders]' started.
+2026-11-28T06:20:01.2395640Z Test Case '-[AirSyncCoreTests.DSPUnitTests testRingBufferWrapAroundAndIndependentReaders]' passed (0.018 seconds).
+2026-11-28T06:20:01.2396540Z Test Case '-[AirSyncCoreTests.DSPUnitTests testSyncStateMachine15DisconnectReconnectCyclesAndTCCAndSleep]' started.
+2026-11-28T06:20:01.2397420Z Test Case '-[AirSyncCoreTests.DSPUnitTests testSyncStateMachine15DisconnectReconnectCyclesAndTCCAndSleep]' passed (0.000 seconds).
+2026-11-28T06:20:01.2398390Z Test Case '-[AirSyncCoreTests.DSPUnitTests testSyncStateMachineInteractiveCalibrationSuccessAndFailure]' started.
+2026-11-28T06:20:01.2399260Z Test Case '-[AirSyncCoreTests.DSPUnitTests testSyncStateMachineInteractiveCalibrationSuccessAndFailure]' passed (0.000 seconds).
+2026-11-28T06:20:01.2400400Z Test Case '-[AirSyncCoreTests.DSPUnitTests testSyncStateMachineLocalDeviceReconnectFailurePreservesHomePodAndHandlesChangedOrAbsentHomePod]' started.
+2026-11-28T06:20:01.2401600Z Test Case '-[AirSyncCoreTests.DSPUnitTests testSyncStateMachineLocalDeviceReconnectFailurePreservesHomePodAndHandlesChangedOrAbsentHomePod]' passed (0.000 seconds).
+2026-11-28T06:20:01.2402790Z Test Case '-[AirSyncCoreTests.DSPUnitTests testSyncStateMachineReconnectWithIOProcCreatingAndSleepFromFallback]' started.
+2026-11-28T06:20:01.2403820Z Test Case '-[AirSyncCoreTests.DSPUnitTests testSyncStateMachineReconnectWithIOProcCreatingAndSleepFromFallback]' passed (0.000 seconds).
+2026-11-28T06:20:01.2404900Z Test Case '-[AirSyncCoreTests.DSPUnitTests testSyncStateMachineTransientReconnectFailureRecovery]' started.
+2026-11-28T06:20:01.2405850Z Test Case '-[AirSyncCoreTests.DSPUnitTests testSyncStateMachineTransientReconnectFailureRecovery]' passed (0.000 seconds).
+2026-11-28T06:20:01.2406520Z Test Suite 'DSPUnitTests' passed at 2026-11-28 06:20:01.221.
+2026-11-28T06:20:01.2407050Z 	 Executed 25 tests, with 0 failures (0 unexpected) in 1.136 (1.137) seconds
+2026-11-28T06:20:01.2407530Z Test Suite 'DiagnosticProbeTests' started at 2026-11-28 06:20:01.221.
+2026-11-28T06:20:01.2408430Z Test Case '-[AirSyncCoreTests.DiagnosticProbeTests testCaptureGateRequiresOldCallbackToDrainAndRejectsLateEntry]' started.
+2026-11-28T06:20:01.2409500Z Test Case '-[AirSyncCoreTests.DiagnosticProbeTests testCaptureGateRequiresOldCallbackToDrainAndRejectsLateEntry]' passed (0.000 seconds).
+2026-11-28T06:20:01.2410890Z Test Case '-[AirSyncCoreTests.DiagnosticProbeTests testDurationsRejectNonfiniteValuesBeforeAllocationOrSleep]' started.
+2026-11-28T06:20:01.2413350Z Test Case '-[AirSyncCoreTests.DiagnosticProbeTests testDurationsRejectNonfiniteValuesBeforeAllocationOrSleep]' passed (0.000 seconds).
+2026-11-28T06:20:01.2415370Z Test Case '-[AirSyncCoreTests.DiagnosticProbeTests testProbeFloatFormatsRejectUnsafeInterpretations]' started.
+2026-11-28T06:20:01.2417310Z Test Case '-[AirSyncCoreTests.DiagnosticProbeTests testProbeFloatFormatsRejectUnsafeInterpretations]' passed (0.000 seconds).
+2026-11-28T06:20:01.2419180Z Test Case '-[AirSyncCoreTests.DiagnosticProbeTests testRelativeClockDriftNormalizesDifferentNominalRates]' started.
+2026-11-28T06:20:01.2423190Z Test Case '-[AirSyncCoreTests.DiagnosticProbeTests testRelativeClockDriftNormalizesDifferentNominalRates]' passed (0.000 seconds).
+2026-11-28T06:20:01.2425320Z Test Case '-[AirSyncCoreTests.DiagnosticProbeTests testRetainedClientDataOnlyReleasesAfterConfirmedUnregistration]' started.
+2026-11-28T06:20:01.2427020Z Test Case '-[AirSyncCoreTests.DiagnosticProbeTests testRetainedClientDataOnlyReleasesAfterConfirmedUnregistration]' passed (0.000 seconds).
+2026-11-28T06:20:01.2427820Z Test Suite 'DiagnosticProbeTests' passed at 2026-11-28 06:20:01.222.
+2026-11-28T06:20:01.2428300Z 	 Executed 5 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+2026-11-28T06:20:01.2428890Z Test Suite 'EngineLifecycleRegressionTests' started at 2026-11-28 06:20:01.222.
+2026-11-28T06:20:01.2429750Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testActualRingCallbacksExposeUnsafeLargeBlocksAndPhaseCombinations]' started.
+2026-11-28T06:20:01.2430860Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testActualRingCallbacksExposeUnsafeLargeBlocksAndPhaseCombinations]' passed (0.003 seconds).
+2026-11-28T06:20:01.2432030Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testAlignmentRejectsNonfiniteAndTotalRangeViolationsWithoutClamping]' started.
+2026-11-28T06:20:01.2433150Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testAlignmentRejectsNonfiniteAndTotalRangeViolationsWithoutClamping]' passed (0.000 seconds).
+2026-11-28T06:20:01.2434460Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testAtomicAlignmentAcceptsValidFinalPairWithoutInvalidIntermediateState]' started.
+2026-11-28T06:20:01.2435570Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testAtomicAlignmentAcceptsValidFinalPairWithoutInvalidIntermediateState]' passed (0.000 seconds).
+2026-11-28T06:20:01.2436660Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testCanceledGenerationCannotBeRevivedByNewStart]' started.
+2026-11-28T06:20:01.2437630Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testCanceledGenerationCannotBeRevivedByNewStart]' passed (0.000 seconds).
+2026-11-28T06:20:01.2438610Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testEffectiveDelayMustBePhysicallyRealizableWithoutSilentClamp]' started.
+2026-11-28T06:20:01.2440070Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testEffectiveDelayMustBePhysicallyRealizableWithoutSilentClamp]' passed (0.000 seconds).
+2026-11-28T06:20:01.2441230Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testFallbackRecognizesDeadOwnedDefaultButPreservesExternalSelectionAndReusedIDs]' started.
+2026-11-28T06:20:01.2442530Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testFallbackRecognizesDeadOwnedDefaultButPreservesExternalSelectionAndReusedIDs]' passed (0.000 seconds).
+2026-11-28T06:20:01.2443720Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testFloatIORejectsIntegerAndBigEndianBuffersBeforeStartingIOProc]' started.
+2026-11-28T06:20:01.2444930Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testFloatIORejectsIntegerAndBigEndianBuffersBeforeStartingIOProc]' passed (0.000 seconds).
+2026-11-28T06:20:01.2446070Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testFormatChangeCancelsCalibrationAndUsesReconnectLifecycle]' started.
+2026-11-28T06:20:01.2447080Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testFormatChangeCancelsCalibrationAndUsesReconnectLifecycle]' passed (0.000 seconds).
+2026-11-28T06:20:01.2448170Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testIndependentPipelineAndCalibrationGenerationsRejectOldCleanup]' started.
+2026-11-28T06:20:01.2449250Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testIndependentPipelineAndCalibrationGenerationsRejectOldCleanup]' passed (0.000 seconds).
+2026-11-28T06:20:01.2450320Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testInvalidCalibrationCannotChangeActiveStateOrInjectNaN]' started.
+2026-11-28T06:20:01.3398990Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testInvalidCalibrationCannotChangeActiveStateOrInjectNaN]' passed (0.000 seconds).
+2026-11-28T06:20:01.3401110Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testLateConsumerCallbackAfterTeardownEmitsSilence]' started.
+2026-11-28T06:20:01.3402260Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testLateConsumerCallbackAfterTeardownEmitsSilence]' passed (0.000 seconds).
+2026-11-28T06:20:01.3403430Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testMonitorCannotAdvertiseHealthWithoutRequiredDefaultRouteListener]' started.
+2026-11-28T06:20:01.3404550Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testMonitorCannotAdvertiseHealthWithoutRequiredDefaultRouteListener]' passed (0.006 seconds).
+2026-11-28T06:20:01.3405900Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testMonitorRemovalFailureDoesNotRegisterDuplicateListenersAcrossGenerations]' started.
+2026-11-28T06:20:01.3408510Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testMonitorRemovalFailureDoesNotRegisterDuplicateListenersAcrossGenerations]' passed (0.000 seconds).
+2026-11-28T06:20:01.3409670Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testMonitorSerializesConcurrentRestartAndStopWithoutDuplicates]' started.
+2026-11-28T06:20:01.3410770Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testMonitorSerializesConcurrentRestartAndStopWithoutDuplicates]' passed (0.001 seconds).
+2026-11-28T06:20:01.3412190Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testNominalSampleRateAcceptsContinuousRangesAndRejectsNonfiniteRates]' started.
+2026-11-28T06:20:01.3413270Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testNominalSampleRateAcceptsContinuousRangesAndRejectsNonfiniteRates]' passed (0.000 seconds).
+2026-11-28T06:20:01.3414340Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testRingCallbackBudgetIncludesBothIndependentBlocksAndInterpolationMargin]' started.
+2026-11-28T06:20:01.3415530Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testRingCallbackBudgetIncludesBothIndependentBlocksAndInterpolationMargin]' passed (0.000 seconds).
+2026-11-28T06:20:01.3416790Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testRouteMonitorIncludesStreamReplacementSafetyOffsetAndGlobalBufferSize]' started.
+2026-11-28T06:20:01.3418740Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testRouteMonitorIncludesStreamReplacementSafetyOffsetAndGlobalBufferSize]' passed (0.000 seconds).
+2026-11-28T06:20:01.3437120Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testRuntimeOversizedOrUnsupportedOutputStopsBeforeReadingAndAlwaysSilences]' started.
+2026-11-28T06:20:01.3438180Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testRuntimeOversizedOrUnsupportedOutputStopsBeforeReadingAndAlwaysSilences]' passed (0.001 seconds).
+2026-11-28T06:20:01.3439600Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testRuntimeUnexpectedProducerLayoutCannotWriteCorruptedSamples]' started.
+2026-11-28T06:20:01.3440770Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testRuntimeUnexpectedProducerLayoutCannotWriteCorruptedSamples]' passed (0.000 seconds).
+2026-11-28T06:20:01.3442340Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testStereoLayoutValidationRejectsAmbiguousMultibufferInterleaving]' started.
+2026-11-28T06:20:01.3443610Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testStereoLayoutValidationRejectsAmbiguousMultibufferInterleaving]' passed (0.000 seconds).
+2026-11-28T06:20:01.3444690Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testStoppedAndSleepingSessionsRejectLateStartupAndCalibration]' started.
+2026-11-28T06:20:01.3445630Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testStoppedAndSleepingSessionsRejectLateStartupAndCalibration]' passed (0.000 seconds).
+2026-11-28T06:20:01.3446620Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testStoppedEngineAlwaysAcknowledgesAlignmentRequestsWithoutConfiguration]' started.
+2026-11-28T06:20:01.3448160Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testStoppedEngineAlwaysAcknowledgesAlignmentRequestsWithoutConfiguration]' passed (0.000 seconds).
+2026-11-28T06:20:01.3448920Z Test Suite 'EngineLifecycleRegressionTests' passed at 2026-11-28 06:20:01.235.
+2026-11-28T06:20:01.3449670Z 	 Executed 22 tests, with 0 failures (0 unexpected) in 0.013 (0.014) seconds
+2026-11-28T06:20:01.3450440Z Test Suite 'HALProberTests' started at 2026-11-28 06:20:01.235.
+2026-11-28T06:20:01.3451340Z Test Case '-[AirSyncCoreTests.HALProberTests testBonjourAirPlayClassificationAndTargetNameMatching]' started.
+2026-11-28T06:20:01.3452830Z Test Case '-[AirSyncCoreTests.HALProberTests testBonjourAirPlayClassificationAndTargetNameMatching]' passed (0.002 seconds).
+2026-11-28T06:20:01.3453960Z Test Case '-[AirSyncCoreTests.HALProberTests testDualOutputConfigDefaultsBackwardsCompatible]' started.
+2026-11-28T06:20:01.3454790Z Test Case '-[AirSyncCoreTests.HALProberTests testDualOutputConfigDefaultsBackwardsCompatible]' passed (0.000 seconds).
+2026-11-28T06:20:01.3455480Z Test Case '-[AirSyncCoreTests.HALProberTests testFourCCPrintableAndHex]' started.
+2026-11-28T06:20:01.3456010Z Test Case '-[AirSyncCoreTests.HALProberTests testFourCCPrintableAndHex]' passed (0.000 seconds).
+2026-11-28T06:20:01.3456650Z Test Case '-[AirSyncCoreTests.HALProberTests testLocalizationAutoDetectionAndAllLanguagesPopulated]' started.
+2026-11-28T06:20:01.3457500Z Test Case '-[AirSyncCoreTests.HALProberTests testLocalizationAutoDetectionAndAllLanguagesPopulated]' passed (0.001 seconds).
+2026-11-28T06:20:01.3458270Z Test Case '-[AirSyncCoreTests.HALProberTests testMissingRouteRowStopsAtDiscoveryTimeout]' started.
+2026-11-28T06:20:01.3459080Z Test Case '-[AirSyncCoreTests.HALProberTests testMissingRouteRowStopsAtDiscoveryTimeout]' passed (0.000 seconds).
+2026-11-28T06:20:01.3459830Z Test Case '-[AirSyncCoreTests.HALProberTests testRouteStageDoesNotRestartDeadlineAfterSuccessfulPress]' started.
+2026-11-28T06:20:01.3460720Z Test Case '-[AirSyncCoreTests.HALProberTests testRouteStageDoesNotRestartDeadlineAfterSuccessfulPress]' passed (0.000 seconds).
+2026-11-28T06:20:01.3461540Z Test Case '-[AirSyncCoreTests.HALProberTests testRouteStageWaitsForConfirmationWithoutPressingAgain]' started.
+2026-11-28T06:20:01.3463310Z Test Case '-[AirSyncCoreTests.HALProberTests testRouteStageWaitsForConfirmationWithoutPressingAgain]' passed (0.000 seconds).
+2026-11-28T06:20:01.3464480Z Test Case '-[AirSyncCoreTests.HALProberTests testRoutingMonitorKeepsDeviceNotificationsAndLeavesVolumeToFollower]' started.
+2026-11-28T06:20:01.3465470Z Test Case '-[AirSyncCoreTests.HALProberTests testRoutingMonitorKeepsDeviceNotificationsAndLeavesVolumeToFollower]' passed (0.000 seconds).
+2026-11-28T06:20:01.3466350Z Test Case '-[AirSyncCoreTests.HALProberTests testVolumeSyncMathEqualAndBalanceOffsetRoundTrip]' started.
+2026-11-28T06:20:01.3467510Z Test Case '-[AirSyncCoreTests.HALProberTests testVolumeSyncMathEqualAndBalanceOffsetRoundTrip]' passed (0.000 seconds).
+2026-11-28T06:20:01.3468150Z Test Suite 'HALProberTests' passed at 2026-11-28 06:20:01.240.
+2026-11-28T06:20:01.3468630Z 	 Executed 9 tests, with 0 failures (0 unexpected) in 0.004 (0.004) seconds
+2026-11-28T06:20:01.3469200Z Test Suite 'HALPropertyListenerRegistryTests' started at 2026-11-28 06:20:01.240.
+2026-11-28T06:20:01.3470000Z Test Case '-[AirSyncCoreTests.HALPropertyListenerRegistryTests testDestroyedHALObjectDoesNotRemainQuarantined]' started.
+2026-11-28T06:20:01.3470920Z Test Case '-[AirSyncCoreTests.HALPropertyListenerRegistryTests testDestroyedHALObjectDoesNotRemainQuarantined]' passed (0.000 seconds).
+2026-11-28T06:20:01.3472020Z Test Case '-[AirSyncCoreTests.HALPropertyListenerRegistryTests testDuplicateOwnerCannotRegisterTwiceButIndependentLiveObserversCan]' started.
+2026-11-28T06:20:01.3473240Z Test Case '-[AirSyncCoreTests.HALPropertyListenerRegistryTests testDuplicateOwnerCannotRegisterTwiceButIndependentLiveObserversCan]' passed (0.000 seconds).
+2026-11-28T06:20:01.3474610Z Test Case '-[AirSyncCoreTests.HALPropertyListenerRegistryTests testFailedRemovalSurvivesOwnerLifetimeAndBlocksCrossOwnerDuplicates]' started.
+2026-11-28T06:20:01.3475970Z Test Case '-[AirSyncCoreTests.HALPropertyListenerRegistryTests testFailedRemovalSurvivesOwnerLifetimeAndBlocksCrossOwnerDuplicates]' passed (0.000 seconds).
+2026-11-28T06:20:01.3477190Z Test Case '-[AirSyncCoreTests.HALPropertyListenerRegistryTests testPendingRemovalCanRecoverWithoutOriginalController]' started.
+2026-11-28T06:20:01.3478340Z Test Case '-[AirSyncCoreTests.HALPropertyListenerRegistryTests testPendingRemovalCanRecoverWithoutOriginalController]' passed (0.000 seconds).
+2026-11-28T06:20:01.3479550Z Test Case '-[AirSyncCoreTests.HALPropertyListenerRegistryTests testTransientRemovalRetriesExactRegistrationAndReleasesIt]' started.
+2026-11-28T06:20:01.3480390Z Test Case '-[AirSyncCoreTests.HALPropertyListenerRegistryTests testTransientRemovalRetriesExactRegistrationAndReleasesIt]' passed (0.000 seconds).
+2026-11-28T06:20:01.3481160Z Test Suite 'HALPropertyListenerRegistryTests' passed at 2026-11-28 06:20:01.241.
+2026-11-28T06:20:01.3481550Z 	 Executed 5 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+2026-11-28T06:20:01.3482000Z Test Suite 'RTCallbackBenchmarkTests' started at 2026-11-28 06:20:01.241.
+2026-11-28T06:20:01.3482420Z Test Case '-[AirSyncCoreTests.RTCallbackBenchmarkTests testP1BCallbackWorkload]' started.
+2026-11-28T06:20:01.3483550Z /Users/runner/work/AirSync/AirSync/Tests/AirSyncCoreTests/RTCallbackBenchmarkTests.swift:128: -[AirSyncCoreTests.RTCallbackBenchmarkTests testP1BCallbackWorkload] : Test skipped - Run separately in the interleaved historical/candidate RT microbenchmark
+2026-11-28T06:20:01.3484620Z Test Case '-[AirSyncCoreTests.RTCallbackBenchmarkTests testP1BCallbackWorkload]' skipped (0.001 seconds).
+2026-11-28T06:20:01.3485120Z Test Suite 'RTCallbackBenchmarkTests' passed at 2026-11-28 06:20:01.242.
+2026-11-28T06:20:01.3485690Z 	 Executed 1 test, with 1 test skipped and 0 failures (0 unexpected) in 0.001 (0.001) seconds
+2026-11-28T06:20:01.3486130Z Test Suite 'RingCopyRegressionTests' started at 2026-11-28 06:20:01.242.
+2026-11-28T06:20:01.3486770Z Test Case '-[AirSyncCoreTests.RingCopyRegressionTests testInterleavedWrapOversizeAndMonoCopiesPreserveEveryBit]' started.
+2026-11-28T06:20:01.3487650Z Test Case '-[AirSyncCoreTests.RingCopyRegressionTests testInterleavedWrapOversizeAndMonoCopiesPreserveEveryBit]' passed (0.003 seconds).
+2026-11-28T06:20:01.3488430Z Test Case '-[AirSyncCoreTests.RingCopyRegressionTests testPlanarWrapOversizeAndNilRightCopiesPreserveEveryBit]' started.
+2026-11-28T06:20:01.3489250Z Test Case '-[AirSyncCoreTests.RingCopyRegressionTests testPlanarWrapOversizeAndNilRightCopiesPreserveEveryBit]' passed (0.002 seconds).
+2026-11-28T06:20:01.3490030Z Test Case '-[AirSyncCoreTests.RingCopyRegressionTests testSilenceWrapAndOversizeWritesClearBothChannels]' started.
+2026-11-28T06:20:01.3490930Z Test Case '-[AirSyncCoreTests.RingCopyRegressionTests testSilenceWrapAndOversizeWritesClearBothChannels]' passed (0.001 seconds).
+2026-11-28T06:20:01.3491510Z Test Suite 'RingCopyRegressionTests' passed at 2026-11-28 06:20:01.249.
+2026-11-28T06:20:01.3491950Z 	 Executed 3 tests, with 0 failures (0 unexpected) in 0.007 (0.007) seconds
+2026-11-28T06:20:01.3492330Z Test Suite 'RouteSafetyTests' started at 2026-11-28 06:20:01.249.
+2026-11-28T06:20:01.3492940Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testAnotherSelectedReceiverInvalidatesAStableGenericHALUID]' started.
+2026-11-28T06:20:01.3493760Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testAnotherSelectedReceiverInvalidatesAStableGenericHALUID]' passed (0.000 seconds).
+2026-11-28T06:20:01.3494510Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testBonjourFallbackIdentityIncludesServiceDomain]' started.
+2026-11-28T06:20:01.3495250Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testBonjourFallbackIdentityIncludesServiceDomain]' passed (0.000 seconds).
+2026-11-28T06:20:01.3495910Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testCancellationDuringPauseStopsBeforeAnotherAttempt]' started.
+2026-11-28T06:20:01.3496600Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testCancellationDuringPauseStopsBeforeAnotherAttempt]' passed (0.000 seconds).
+2026-11-28T06:20:01.3497300Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testCancelledRequestDoesNotReopenDismissedSystemUI]' started.
+2026-11-28T06:20:01.3498030Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testCancelledRequestDoesNotReopenDismissedSystemUI]' passed (0.000 seconds).
+2026-11-28T06:20:01.3498730Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testConfirmationRequiresConsecutiveCurrentUIDSamples]' started.
+2026-11-28T06:20:01.3499400Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testConfirmationRequiresConsecutiveCurrentUIDSamples]' passed (0.000 seconds).
+2026-11-28T06:20:01.3500090Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testDiscoveryMergesInterfacesButKeepsSameNameDevices]' started.
+2026-11-28T06:20:01.3500770Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testDiscoveryMergesInterfacesButKeepsSameNameDevices]' passed (0.000 seconds).
+2026-11-28T06:20:01.3501490Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testDismissedPickerRecoveryNavigatesWithoutRepeatingReceiverSelection]' started.
+2026-11-28T06:20:01.3502360Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testDismissedPickerRecoveryNavigatesWithoutRepeatingReceiverSelection]' passed (0.000 seconds).
+2026-11-28T06:20:01.3503080Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testExpiredStageDoesNotMakeFinalConfirmationCall]' started.
+2026-11-28T06:20:01.3503730Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testExpiredStageDoesNotMakeFinalConfirmationCall]' passed (0.000 seconds).
+2026-11-28T06:20:01.3504420Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testIndeterminateNativeActionIsNeverPressedTwice]' started.
+2026-11-28T06:20:01.3505060Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testIndeterminateNativeActionIsNeverPressedTwice]' passed (0.000 seconds).
+2026-11-28T06:20:01.3505670Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testInvalidTimeoutCannotRunAnyOperation]' started.
+2026-11-28T06:20:01.3506250Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testInvalidTimeoutCannotRunAnyOperation]' passed (0.000 seconds).
+2026-11-28T06:20:01.3506880Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testLateAndCancelledConfirmationResultsAreDiscarded]' started.
+2026-11-28T06:20:01.3507710Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testLateAndCancelledConfirmationResultsAreDiscarded]' passed (0.000 seconds).
+2026-11-28T06:20:01.3508440Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testMixedAndFractionalAXValuesNeverProveSelection]' started.
+2026-11-28T06:20:01.3509190Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testMixedAndFractionalAXValuesNeverProveSelection]' passed (0.000 seconds).
+2026-11-28T06:20:01.3509860Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testNamesNeverMatchSubstringsOrDifferentRoomNumbers]' started.
+2026-11-28T06:20:01.3510630Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testNamesNeverMatchSubstringsOrDifferentRoomNumbers]' passed (0.000 seconds).
+2026-11-28T06:20:01.3511330Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testNewRequestCancelledWhileDrainingCannotNavigateOrClearBarrier]' started.
+2026-11-28T06:20:01.3512080Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testNewRequestCancelledWhileDrainingCannotNavigateOrClearBarrier]' passed (0.000 seconds).
+2026-11-28T06:20:01.3512810Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testNewRequestCancelsOldAndOldCompletionCannotClearNew]' started.
+2026-11-28T06:20:01.3513470Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testNewRequestCancelsOldAndOldCompletionCannotClearNew]' passed (0.000 seconds).
+2026-11-28T06:20:01.3514160Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testTargetRechecksLiveDiscoveryAfterDisconnectAndRename]' started.
+2026-11-28T06:20:01.3514840Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testTargetRechecksLiveDiscoveryAfterDisconnectAndRename]' passed (0.000 seconds).
+2026-11-28T06:20:01.3515550Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testTargetRejectsDuplicateNamesEvenWithPreferredHALUID]' started.
+2026-11-28T06:20:01.3516270Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testTargetRejectsDuplicateNamesEvenWithPreferredHALUID]' passed (0.000 seconds).
+2026-11-28T06:20:01.3517030Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testTargetRequiresCurrentPhysicalIdentityAndHomePodClassification]' started.
+2026-11-28T06:20:01.3517840Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testTargetRequiresCurrentPhysicalIdentityAndHomePodClassification]' passed (0.000 seconds).
+2026-11-28T06:20:01.3518610Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testWrongOrUnavailableReceiverKeepsTheNativeWriteBarrierClosed]' started.
+2026-11-28T06:20:01.3519350Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testWrongOrUnavailableReceiverKeepsTheNativeWriteBarrierClosed]' passed (0.000 seconds).
+2026-11-28T06:20:01.3519910Z Test Suite 'RouteSafetyTests' passed at 2026-11-28 06:20:01.252.
+2026-11-28T06:20:01.3520240Z 	 Executed 19 tests, with 0 failures (0 unexpected) in 0.003 (0.003) seconds
+2026-11-28T06:20:01.3520610Z Test Suite 'AirSyncPackageTests.xctest' passed at 2026-11-28 06:20:01.252.
+2026-11-28T06:20:01.3521030Z 	 Executed 110 tests, with 1 test skipped and 0 failures (0 unexpected) in 1.337 (1.341) seconds
+2026-11-28T06:20:01.3521400Z Test Suite 'All tests' passed at 2026-11-28 06:20:01.253.
+2026-11-28T06:20:01.3521750Z 	 Executed 110 tests, with 1 test skipped and 0 failures (0 unexpected) in 1.337 (1.345) seconds
+2026-11-28T06:20:01.3524680Z ◇ Test run started.
+2026-11-28T06:20:01.3525010Z ↳ Testing Library Version: 124.4
+2026-11-28T06:20:01.3525260Z ↳ Target Platform: arm64e-apple-macos14.0
+2026-11-28T06:20:01.3525540Z ✔ Test run with 0 tests passed after 0.001 seconds.
+2026-11-28T06:20:01.3706290Z ##[group]Run python3 -m unittest discover -s Tests/ToolingTests -v 2>&1 | tee build/ci-evidence/tooling-tests.log
+2026-11-28T06:20:01.3707250Z [36;1mpython3 -m unittest discover -s Tests/ToolingTests -v 2>&1 | tee build/ci-evidence/tooling-tests.log[0m
+2026-11-28T06:20:01.3707710Z [36;1mif .build/release/airsync --gain nan; then exit 1; fi[0m
+2026-11-28T06:20:01.3708040Z [36;1mif .build/release/airsync --duration -1; then exit 1; fi[0m
+2026-11-28T06:20:01.3708370Z [36;1mif .build/release/airsync --mode; then exit 1; fi[0m
+2026-11-28T06:20:01.3708710Z [36;1mif .build/release/acoustic-bench --amplitude abc; then exit 1; fi[0m
+2026-11-28T06:20:01.3709120Z [36;1mif .build/release/acoustic-bench --min-sep-ms 1e300; then exit 1; fi[0m
+2026-11-28T06:20:01.3709500Z [36;1mif .build/release/acoustic-bench --reps 0; then exit 1; fi[0m
+2026-11-28T06:20:01.3709900Z [36;1mif .build/release/route-probe --probe-clocks --duration nan; then exit 1; fi[0m
+2026-11-28T06:20:01.3710350Z [36;1mif .build/release/route-probe --watch inf; then exit 1; fi[0m
+2026-11-28T06:20:01.3711080Z [36;1mif .build/release/route-probe --json-out /nonexistent-directory/report.json; then exit 1; fi[0m
+2026-11-28T06:20:01.3711570Z [36;1m.build/release/airsync --help > build/ci-evidence/airsync-help.txt[0m
+2026-11-28T06:20:01.3712000Z [36;1m.build/release/route-probe --help > build/ci-evidence/route-probe-help.txt[0m
+2026-11-28T06:20:01.3712490Z [36;1m.build/release/route-probe --outputs-only --json > build/ci-evidence/hal-readonly.json[0m
+2026-11-28T06:20:01.3744850Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-28T06:20:01.3745110Z ##[endgroup]
+2026-11-28T06:20:01.8382970Z test_complete_checkpoint_retains_all_measurements (test_evidence_gates.AcousticEvidenceTests.test_complete_checkpoint_retains_all_measurements) ... ok
+2026-11-28T06:20:01.8384070Z test_no_averaging_away_a_bad_residual (test_evidence_gates.AcousticEvidenceTests.test_no_averaging_away_a_bad_residual) ... ok
+2026-11-28T06:20:01.8386540Z test_partial_duplicate_low_snr_or_wrong_device_trials_fail (test_evidence_gates.AcousticEvidenceTests.test_partial_duplicate_low_snr_or_wrong_device_trials_fail) ... ok
+2026-11-28T06:20:01.8387510Z test_positive_negative_and_crossing_solutions (test_evidence_gates.AcousticEvidenceTests.test_positive_negative_and_crossing_solutions) ... ok
+2026-11-28T06:20:01.8388470Z test_single_offset_160ms_alias_and_stationary_echo_rejected (test_evidence_gates.AcousticEvidenceTests.test_single_offset_160ms_alias_and_stationary_echo_rejected) ... ok
+2026-11-28T06:20:01.8389350Z test_third_offset_is_required_for_every_regime (test_evidence_gates.AcousticEvidenceTests.test_third_offset_is_required_for_every_regime) ... ok
+2026-11-28T06:20:01.8390620Z test_callback_result_requires_complete_real_callback_execution (test_evidence_gates.PerformanceEvidenceTests.test_callback_result_requires_complete_real_callback_execution) ... ok
+2026-11-28T06:20:01.8391920Z test_historical_and_candidate_legacy_and_separate_bipolar_workloads (test_evidence_gates.PerformanceEvidenceTests.test_historical_and_candidate_legacy_and_separate_bipolar_workloads) ... ok
+2026-11-28T06:20:01.8392900Z test_one_sided_jitter_cannot_be_labeled_bipolar (test_evidence_gates.PerformanceEvidenceTests.test_one_sided_jitter_cannot_be_labeled_bipolar) ... ok
+2026-11-28T06:20:01.8394040Z test_short_or_different_workload_cannot_claim_performance_improvement (test_evidence_gates.PerformanceEvidenceTests.test_short_or_different_workload_cannot_claim_performance_improvement) ... ok
+2026-11-28T06:20:01.8395100Z test_skipped_or_duplicate_callback_results_cannot_pass (test_evidence_gates.PerformanceEvidenceTests.test_skipped_or_duplicate_callback_results_cannot_pass) ... ok
+2026-11-28T06:20:01.8398580Z test_complete_measurements_pass (test_evidence_gates.SoakEvidenceGateTests.test_complete_measurements_pass) ... ok
+2026-11-28T06:20:01.8417040Z test_empty_short_missing_or_stale_evidence_fails (test_evidence_gates.SoakEvidenceGateTests.test_empty_short_missing_or_stale_evidence_fails) ... ok
+2026-11-28T06:20:01.8427660Z test_forged_summary_or_removed_raw_trials_cannot_pass (test_evidence_gates.SoakEvidenceGateTests.test_forged_summary_or_removed_raw_trials_cannot_pass) ... ok
+2026-11-28T06:20:01.8434180Z test_mid_phase_offset_change_and_restore_is_detected_from_raw_stream (test_evidence_gates.SoakEvidenceGateTests.test_mid_phase_offset_change_and_restore_is_detected_from_raw_stream) ... ok
+2026-11-28T06:20:01.8448030Z test_muted_zero_volume_or_missing_hardware_state_cannot_pass (test_evidence_gates.SoakEvidenceGateTests.test_muted_zero_volume_or_missing_hardware_state_cannot_pass) ... ok
+2026-11-28T06:20:01.8451690Z test_negative_chirp_arrival_times_cannot_verify_real_acoustic_output (test_evidence_gates.SoakEvidenceGateTests.test_negative_chirp_arrival_times_cannot_verify_real_acoustic_output) ... ok
+2026-11-28T06:20:01.8499380Z test_nonfinite_latency_silence_buffer_errors_and_failed_exit_fail (test_evidence_gates.SoakEvidenceGateTests.test_nonfinite_latency_silence_buffer_errors_and_failed_exit_fail) ... ok
+2026-11-28T06:20:01.8522520Z test_unscheduled_trim_between_checkpoints_and_incomplete_phases_fail (test_evidence_gates.SoakEvidenceGateTests.test_unscheduled_trim_between_checkpoints_and_incomplete_phases_fail) ... ok
+2026-11-28T06:20:01.8524370Z test_watch_consumes_intermediate_ticks_and_rejects_phase_mutation (test_evidence_gates.SoakEvidenceGateTests.test_watch_consumes_intermediate_ticks_and_rejects_phase_mutation) ... ok
+2026-11-28T06:20:01.8529430Z test_wrong_active_delay_between_checkpoints_cannot_pass (test_evidence_gates.SoakEvidenceGateTests.test_wrong_active_delay_between_checkpoints_cannot_pass) ... ok
+2026-11-28T06:20:01.8535960Z test_wrong_route_mode_or_physical_receiver_cannot_pass (test_evidence_gates.SoakEvidenceGateTests.test_wrong_route_mode_or_physical_receiver_cannot_pass) ... ok
+2026-11-28T06:20:01.8537270Z test_complete_interval_passes (test_evidence_gates.TelemetryEvidenceTests.test_complete_interval_passes) ... ok
+2026-11-28T06:20:01.8544100Z test_gaps_counter_resets_stopped_callbacks_and_route_changes_fail (test_evidence_gates.TelemetryEvidenceTests.test_gaps_counter_resets_stopped_callbacks_and_route_changes_fail) ... ok
+2026-11-28T06:20:01.8545080Z test_malformed_timestamp_is_not_silently_skipped (test_evidence_gates.TelemetryEvidenceTests.test_malformed_timestamp_is_not_silently_skipped) ... ok
+2026-11-28T06:20:01.8547750Z test_missing_counters_are_not_zero (test_evidence_gates.TelemetryEvidenceTests.test_missing_counters_are_not_zero) ... ok
+2026-11-28T06:20:01.8554190Z test_partial_jsonl_tail_does_not_replace_last_complete_tick (test_evidence_gates.TelemetryEvidenceTests.test_partial_jsonl_tail_does_not_replace_last_complete_tick) ... ok
+2026-11-28T06:20:01.8555270Z test_stale_or_short_telemetry_cannot_verify_long_soak (test_evidence_gates.TelemetryEvidenceTests.test_stale_or_short_telemetry_cannot_verify_long_soak) ... ok
+2026-11-28T06:20:01.8555820Z 
+2026-11-28T06:20:01.8555950Z ----------------------------------------------------------------------
+2026-11-28T06:20:01.8556260Z Ran 28 tests in 0.017s
+2026-11-28T06:20:01.8556390Z 
+2026-11-28T06:20:01.8556450Z OK
+2026-11-28T06:20:01.8666720Z ERROR: Invalid --gain value 'nan' (expected 0.0...1.5).
+2026-11-28T06:20:01.8705480Z ERROR: Invalid --duration value '-1' (expected 0.001...604800.0).
+2026-11-28T06:20:01.8743340Z ERROR: Missing value for --mode.
+2026-11-28T06:20:01.8785020Z ERROR: Invalid numeric value for --amplitude: abc.
+2026-11-28T06:20:01.8822650Z ERROR: Invalid probe parameters; amplitude must be in (0, 0.30] and durations must be bounded and finite.
+2026-11-28T06:20:01.8871020Z ERROR: Invalid probe parameters; amplitude must be in (0, 0.30] and durations must be bounded and finite.
+2026-11-28T06:20:01.8913790Z ERROR: --duration must be finite and between 0.05 and 600 seconds
+2026-11-28T06:20:01.8964030Z ERROR: --watch must be finite and between 0.05 and 600 seconds
+2026-11-28T06:20:01.9513720Z ERROR: Error Domain=NSCocoaErrorDomain Code=4 "The folder “report.json” doesn’t exist." UserInfo={NSUserStringVariant=(
+2026-11-28T06:20:01.9518010Z     Folder
+2026-11-28T06:20:01.9518970Z ), NSFilePath=/nonexistent-directory/report.json, NSURL=file:///nonexistent-directory/report.json, NSUnderlyingError=0x600003905e90 {Error Domain=NSPOSIXErrorDomain Code=2 "No such file or directory"}}
+2026-11-28T06:20:02.0510960Z ##[group]Run swift test --sanitize=thread --skip DSPUnitTests.testClockDrift60MinPositiveAndNegativeDrift 2>&1 | tee build/ci-evidence/thread-sanitizer.log
+2026-11-28T06:20:02.0513240Z [36;1mswift test --sanitize=thread --skip DSPUnitTests.testClockDrift60MinPositiveAndNegativeDrift 2>&1 | tee build/ci-evidence/thread-sanitizer.log[0m
+2026-11-28T06:20:02.0575830Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-28T06:20:02.0576100Z ##[endgroup]
+2026-11-28T06:20:03.0360590Z Building for debugging...
+2026-11-28T06:20:03.0415220Z [0/27] Write sources
+2026-11-28T06:20:03.0418870Z [0/27] Write route-probe-entitlement.plist
+2026-11-28T06:20:03.0424450Z [0/27] Write airsync-entitlement.plist
+2026-11-28T06:20:03.0449410Z [0/27] Write sources
+2026-11-28T06:20:03.0450060Z [0/27] Write acoustic-bench-entitlement.plist
+2026-11-28T06:20:03.0450730Z [6/27] /Users/runner/work/AirSync/AirSync/.build/arm64-apple-macosx/debug/AirSyncPackageTests.derived/runner.swift
+2026-11-28T06:20:03.0451390Z [6/27] Write AirSyncMenuBar-entitlement.plist
+2026-11-28T06:20:03.0451730Z [6/27] Write sources
+2026-11-28T06:20:03.1864280Z [12/27] Write swift-version--79AA4F9932D1E87A.txt
+2026-11-28T06:20:14.3059690Z [14/41] Compiling AirSyncCore HALMonitor.swift
+2026-11-28T06:20:14.3171030Z [15/41] Compiling AirSyncCore HALProber.swift
+2026-11-28T06:20:14.3221340Z [16/41] Compiling AirSyncCore HALPropertyListenerRegistry.swift
+2026-11-28T06:20:14.3223520Z [17/41] Compiling AirSyncCore L10n.swift
+2026-11-28T06:20:14.3223970Z [18/41] Compiling AirSyncCore AirPlayRouteSwitcher.swift
+2026-11-28T06:20:14.3224520Z [19/41] Compiling AirSyncCore ClockBenchProber.swift
+2026-11-28T06:20:14.3225020Z [20/41] Emitting module AirSyncCore
+2026-11-28T06:20:14.3226650Z [21/41] Compiling AirSyncCore AcousticCalibrator.swift
+2026-11-28T06:20:14.3227520Z [22/41] Compiling AirSyncCore AcousticCorrelator.swift
+2026-11-28T06:20:14.3228010Z [23/41] Compiling AirSyncCore ClockDriftController.swift
+2026-11-28T06:20:14.3229250Z [24/41] Compiling AirSyncCore FractionalDelayLine.swift
+2026-11-28T06:20:14.3229760Z [25/41] Compiling AirSyncCore GainSmoother.swift
+2026-11-28T06:20:14.3230260Z [26/41] Compiling AirSyncCore LatencyEstimator.swift
+2026-11-28T06:20:14.3230810Z [27/41] Compiling AirSyncCore SPSCRingBuffer.swift
+2026-11-28T06:20:17.3844910Z [28/47] Compiling AirSyncCore DualOutputEngine.swift
+2026-11-28T06:20:17.3845450Z [29/47] Compiling AirSyncCore MultiOutputProber.swift
+2026-11-28T06:20:17.3845830Z [30/47] Compiling AirSyncCore TapProber.swift
+2026-11-28T06:20:17.3846260Z [31/47] Compiling AirSyncCore VolumeFollower.swift
+2026-11-28T06:20:17.3846690Z [32/47] Compiling AirSyncCore CalibrationProfileStore.swift
+2026-11-28T06:20:17.3847060Z [33/47] Compiling AirSyncCore SyncStateMachine.swift
+2026-11-28T06:20:18.7161740Z [34/53] Emitting module route_probe
+2026-11-28T06:20:18.7185470Z [35/53] Compiling route_probe main.swift
+2026-11-28T06:20:19.1930440Z [36/55] Emitting module acoustic_bench
+2026-11-28T06:20:19.2033610Z [37/55] Compiling acoustic_bench main.swift
+2026-11-28T06:20:19.5877500Z [38/63] Emitting module airsync
+2026-11-28T06:20:19.5985490Z [39/63] Compiling airsync main.swift
+2026-11-28T06:20:19.6086590Z [39/63] Write Objects.LinkFileList
+2026-11-28T06:20:20.2174260Z [42/63] Linking route-probe
+2026-11-28T06:20:20.7566750Z [43/63] Linking airsync
+2026-11-28T06:20:20.7822100Z [44/63] Applying route-probe
+2026-11-28T06:20:20.8134030Z [45/63] Applying airsync
+2026-11-28T06:20:21.3368370Z [46/63] Linking acoustic-bench
+2026-11-28T06:20:21.3469380Z [47/63] Applying acoustic-bench
+2026-11-28T06:20:22.9014650Z [49/63] Compiling AirSyncMenuBar AirSyncMenuBarApp.swift
+2026-11-28T06:20:22.9015490Z [50/63] Emitting module AirSyncMenuBar
+2026-11-28T06:20:22.9163530Z [50/63] Write Objects.LinkFileList
+2026-11-28T06:20:23.7026520Z [51/63] Linking AirSyncMenuBar
+2026-11-28T06:20:23.7275630Z [52/63] Applying AirSyncMenuBar
+2026-11-28T06:20:23.9372340Z [54/63] Emitting module AirSyncCoreTests
+2026-11-28T06:20:24.6248300Z [55/66] Compiling AirSyncCoreTests RTCallbackBenchmarkTests.swift
+2026-11-28T06:20:24.6249090Z [56/66] Compiling AirSyncCoreTests RingCopyRegressionTests.swift
+2026-11-28T06:20:24.6249770Z [57/66] Compiling AirSyncCoreTests RouteSafetyTests.swift
+2026-11-28T06:20:25.1567710Z [58/66] Compiling AirSyncCoreTests EngineLifecycleRegressionTests.swift
+2026-11-28T06:20:25.1572000Z [59/66] Compiling AirSyncCoreTests HALProberTests.swift
+2026-11-28T06:20:25.1574140Z [60/66] Compiling AirSyncCoreTests HALPropertyListenerRegistryTests.swift
+2026-11-28T06:20:25.1574660Z [61/66] Compiling AirSyncCoreTests AudioSafetyRegressionTests.swift
+2026-11-28T06:20:25.1576140Z [62/66] Compiling AirSyncCoreTests CalibrationProfileTests.swift
+2026-11-28T06:20:25.1576720Z [63/66] Compiling AirSyncCoreTests DSPUnitTests.swift
+2026-11-28T06:20:25.1613170Z [64/66] Compiling AirSyncCoreTests DiagnosticProbeTests.swift
+2026-11-28T06:20:27.3245170Z [65/68] Compiling AirSyncPackageTests runner.swift
+2026-11-28T06:20:27.3245670Z [66/68] Emitting module AirSyncPackageTests
+2026-11-28T06:20:27.3275340Z [66/68] Write Objects.LinkFileList
+2026-11-28T06:20:27.7935140Z [67/68] Linking AirSyncPackageTests
+2026-11-28T06:20:27.7984770Z Build complete! (24.83s)
+2026-11-28T06:20:37.3223130Z Test Suite 'Selected tests' started at 2026-11-28 06:20:31.115.
+2026-11-28T06:20:37.3224420Z Test Suite 'AirSyncPackageTests.xctest' started at 2026-11-28 06:20:31.120.
+2026-11-28T06:20:37.3225020Z Test Suite 'AudioSafetyRegressionTests' started at 2026-11-28 06:20:31.120.
+2026-11-28T06:20:37.3225840Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testConcurrentOverrunCannotTearStereoFrames]' started.
+2026-11-28T06:20:37.3226680Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testConcurrentOverrunCannotTearStereoFrames]' passed (2.993 seconds).
+2026-11-28T06:20:37.3227930Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testCorrelatorRejectsNonFiniteParametersWithoutTrapping]' started.
+2026-11-28T06:20:37.3229030Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testCorrelatorRejectsNonFiniteParametersWithoutTrapping]' passed (0.000 seconds).
+2026-11-28T06:20:37.3230020Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testExternalMuteDoesNotOverwriteLocalVolumeBalance]' started.
+2026-11-28T06:20:37.3230870Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testExternalMuteDoesNotOverwriteLocalVolumeBalance]' passed (0.000 seconds).
+2026-11-28T06:20:37.3231880Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testExternalVolumeStepDoesNotUnmuteIndependentLocalMute]' started.
+2026-11-28T06:20:37.3232910Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testExternalVolumeStepDoesNotUnmuteIndependentLocalMute]' passed (0.000 seconds).
+2026-11-28T06:20:37.3233770Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testIdleControllerRejectsWritesDuringEngineOwnership]' started.
+2026-11-28T06:20:37.3234680Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testIdleControllerRejectsWritesDuringEngineOwnership]' passed (0.050 seconds).
+2026-11-28T06:20:37.3235490Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testIndependentHomePodZeroVolumeDoesNotMuteLocalPath]' started.
+2026-11-28T06:20:37.3236380Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testIndependentHomePodZeroVolumeDoesNotMuteLocalPath]' passed (0.001 seconds).
+2026-11-28T06:20:37.3237290Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testIndependentPrimaryMuteSurvivesEchoGuardExpiry]' started.
+2026-11-28T06:20:37.3238140Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testIndependentPrimaryMuteSurvivesEchoGuardExpiry]' passed (0.001 seconds).
+2026-11-28T06:20:37.3239110Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testInvalidAcousticInputsFailBeforeMicrophoneAccess]' started.
+2026-11-28T06:20:37.3239950Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testInvalidAcousticInputsFailBeforeMicrophoneAccess]' passed (0.012 seconds).
+2026-11-28T06:20:37.3241810Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testKeyboardVolumeZeroAndBackMirrorsSilenceTransition]' started.
+2026-11-28T06:20:37.3242690Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testKeyboardVolumeZeroAndBackMirrorsSilenceTransition]' passed (0.000 seconds).
+2026-11-28T06:20:37.3243720Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testNonFiniteASRCRatioFallsBackToExactRate]' started.
+2026-11-28T06:20:37.3244490Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testNonFiniteASRCRatioFallsBackToExactRate]' passed (0.001 seconds).
+2026-11-28T06:20:37.3245370Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testNonFiniteDelayGainAndDriftConfigurationStayFinite]' started.
+2026-11-28T06:20:37.3246170Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testNonFiniteDelayGainAndDriftConfigurationStayFinite]' passed (0.002 seconds).
+2026-11-28T06:20:37.3247940Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testOversizedReadNeverReturnsOverwrittenRingHistory]' started.
+2026-11-28T06:20:37.3248920Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testOversizedReadNeverReturnsOverwrittenRingHistory]' passed (0.004 seconds).
+2026-11-28T06:20:37.3250220Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testUnavailableHardwareIsNotAnUnmuteEvent]' started.
+2026-11-28T06:20:37.3251170Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testUnavailableHardwareIsNotAnUnmuteEvent]' passed (0.000 seconds).
+2026-11-28T06:20:37.3252000Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testUnchangedHALNotificationsPreserveIndependentControls]' started.
+2026-11-28T06:20:37.3253010Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testUnchangedHALNotificationsPreserveIndependentControls]' passed (0.000 seconds).
+2026-11-28T06:20:37.3253830Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testWAVEncoderSanitizesNonFiniteSamples]' started.
+2026-11-28T06:20:37.3254990Z Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testWAVEncoderSanitizesNonFiniteSamples]' passed (0.000 seconds).
+2026-11-28T06:20:37.3255950Z Test Suite 'AudioSafetyRegressionTests' passed at 2026-11-28 06:20:34.188.
+2026-11-28T06:20:37.3256480Z 	 Executed 15 tests, with 0 failures (0 unexpected) in 3.066 (3.068) seconds
+2026-11-28T06:20:37.3256880Z Test Suite 'CalibrationProfileTests' started at 2026-11-28 06:20:34.188.
+2026-11-28T06:20:37.3257480Z Test Case '-[AirSyncCoreTests.CalibrationProfileTests testCalibrationIsIsolatedByPhysicalReceiverPairModeAndFormat]' started.
+2026-11-28T06:20:37.3258380Z Test Case '-[AirSyncCoreTests.CalibrationProfileTests testCalibrationIsIsolatedByPhysicalReceiverPairModeAndFormat]' passed (0.003 seconds).
+2026-11-28T06:20:37.3259150Z Test Case '-[AirSyncCoreTests.CalibrationProfileTests testCorruptAndLegacyUnscopedPreferencesNeverApply]' started.
+2026-11-28T06:20:37.3259890Z Test Case '-[AirSyncCoreTests.CalibrationProfileTests testCorruptAndLegacyUnscopedPreferencesNeverApply]' passed (0.002 seconds).
+2026-11-28T06:20:37.3260700Z Test Case '-[AirSyncCoreTests.CalibrationProfileTests testExpiryFutureTimestampAndInvalidOffsetsAreRejected]' started.
+2026-11-28T06:20:37.3261530Z Test Case '-[AirSyncCoreTests.CalibrationProfileTests testExpiryFutureTimestampAndInvalidOffsetsAreRejected]' passed (0.002 seconds).
+2026-11-28T06:20:37.3292000Z Test Case '-[AirSyncCoreTests.CalibrationProfileTests testInvalidationRemovesPairVariantsAndPreservesOtherReceivers]' started.
+2026-11-28T06:20:37.3292980Z Test Case '-[AirSyncCoreTests.CalibrationProfileTests testInvalidationRemovesPairVariantsAndPreservesOtherReceivers]' passed (0.003 seconds).
+2026-11-28T06:20:37.3293930Z Test Case '-[AirSyncCoreTests.CalibrationProfileTests testLateAcknowledgementCannotResurrectAnInvalidatedProfileAcrossFormats]' started.
+2026-11-28T06:20:37.3294940Z Test Case '-[AirSyncCoreTests.CalibrationProfileTests testLateAcknowledgementCannotResurrectAnInvalidatedProfileAcrossFormats]' passed (0.003 seconds).
+2026-11-28T06:20:37.3296220Z Test Case '-[AirSyncCoreTests.CalibrationProfileTests testManualTrimIsScopedAndInvalidatedWithCalibration]' started.
+2026-11-28T06:20:37.3297330Z Test Case '-[AirSyncCoreTests.CalibrationProfileTests testManualTrimIsScopedAndInvalidatedWithCalibration]' passed (0.002 seconds).
+2026-11-28T06:20:37.3298140Z Test Suite 'CalibrationProfileTests' passed at 2026-11-28 06:20:34.202.
+2026-11-28T06:20:37.3298600Z 	 Executed 6 tests, with 0 failures (0 unexpected) in 0.014 (0.015) seconds
+2026-11-28T06:20:37.3299080Z Test Suite 'DSPUnitTests' started at 2026-11-28 06:20:34.202.
+2026-11-28T06:20:37.3299710Z Test Case '-[AirSyncCoreTests.DSPUnitTests testAcousticCalibratorRejectsStationaryEchoAliasingAndNoisyBurstSpread]' started.
+2026-11-28T06:20:37.3300690Z Test Case '-[AirSyncCoreTests.DSPUnitTests testAcousticCalibratorRejectsStationaryEchoAliasingAndNoisyBurstSpread]' passed (0.001 seconds).
+2026-11-28T06:20:37.3301740Z Test Case '-[AirSyncCoreTests.DSPUnitTests testAcousticCalibratorTwoOffsetSolverAndWAVEncoder]' started.
+2026-11-28T06:20:37.3302510Z Test Case '-[AirSyncCoreTests.DSPUnitTests testAcousticCalibratorTwoOffsetSolverAndWAVEncoder]' passed (0.000 seconds).
+2026-11-28T06:20:37.3303330Z Test Case '-[AirSyncCoreTests.DSPUnitTests testAcousticCorrelatorDualPeakAndProbeOffsetCalibration]' started.
+2026-11-28T06:20:37.3304110Z Test Case '-[AirSyncCoreTests.DSPUnitTests testAcousticCorrelatorDualPeakAndProbeOffsetCalibration]' passed (0.069 seconds).
+2026-11-28T06:20:37.3304870Z Test Case '-[AirSyncCoreTests.DSPUnitTests testClockDriftHALBypassGuard]' started.
+2026-11-28T06:20:37.3305510Z Test Case '-[AirSyncCoreTests.DSPUnitTests testClockDriftHALBypassGuard]' passed (0.001 seconds).
+2026-11-28T06:20:37.3306370Z Test Case '-[AirSyncCoreTests.DSPUnitTests testDualOutputEngineSignedDelayAndAutoAlignmentNoDoubleTrimOrRingSub]' started.
+2026-11-28T06:20:37.3307600Z Test Case '-[AirSyncCoreTests.DSPUnitTests testDualOutputEngineSignedDelayAndAutoAlignmentNoDoubleTrimOrRingSub]' passed (0.000 seconds).
+2026-11-28T06:20:37.3308400Z Test Case '-[AirSyncCoreTests.DSPUnitTests testFractionalDelayLineClickFreeLargeJumpAndClamping]' started.
+2026-11-28T06:20:37.3309090Z Test Case '-[AirSyncCoreTests.DSPUnitTests testFractionalDelayLineClickFreeLargeJumpAndClamping]' passed (0.014 seconds).
+2026-11-28T06:20:37.3309870Z Test Case '-[AirSyncCoreTests.DSPUnitTests testFractionalDelayLineIntegerAndSubSampleAccuracy]' started.
+2026-11-28T06:20:37.3316250Z Test Case '-[AirSyncCoreTests.DSPUnitTests testFractionalDelayLineIntegerAndSubSampleAccuracy]' passed (0.042 seconds).
+2026-11-28T06:20:37.3322720Z Test Case '-[AirSyncCoreTests.DSPUnitTests testFractionalDelayLineSubSampleBelowOneNoGhostEcho]' started.
+2026-11-28T06:20:37.3323710Z Test Case '-[AirSyncCoreTests.DSPUnitTests testFractionalDelayLineSubSampleBelowOneNoGhostEcho]' passed (0.001 seconds).
+2026-11-28T06:20:37.3324370Z Test Case '-[AirSyncCoreTests.DSPUnitTests testGainSmootherFadeInAndMute]' started.
+2026-11-28T06:20:37.3324960Z Test Case '-[AirSyncCoreTests.DSPUnitTests testGainSmootherFadeInAndMute]' passed (0.003 seconds).
+2026-11-28T06:20:37.3327740Z Test Case '-[AirSyncCoreTests.DSPUnitTests testLatencyEstimatorMacOS27NoDoubleCountAndLocalSlowerRejection]' started.
+2026-11-28T06:20:37.3328670Z Test Case '-[AirSyncCoreTests.DSPUnitTests testLatencyEstimatorMacOS27NoDoubleCountAndLocalSlowerRejection]' passed (0.000 seconds).
+2026-11-28T06:20:37.3335110Z Test Case '-[AirSyncCoreTests.DSPUnitTests testP1RingConcurrentProducerConsumerNoScratchCorruption]' started.
+2026-11-28T06:20:37.3343380Z Test Case '-[AirSyncCoreTests.DSPUnitTests testP1RingConcurrentProducerConsumerNoScratchCorruption]' passed (1.937 seconds).
+2026-11-28T06:20:37.3344050Z Test Case '-[AirSyncCoreTests.DSPUnitTests testP1RingConsumerNonMonotonicHostTimeGuard]' started.
+2026-11-28T06:20:37.3344800Z Test Case '-[AirSyncCoreTests.DSPUnitTests testP1RingConsumerNonMonotonicHostTimeGuard]' passed (0.016 seconds).
+2026-11-28T06:20:37.3345600Z Test Case '-[AirSyncCoreTests.DSPUnitTests testP1RingConsumerStartupGatePreventsUnderrunsBeforeProducerStarts]' started.
+2026-11-28T06:20:37.3346720Z Test Case '-[AirSyncCoreTests.DSPUnitTests testP1RingConsumerStartupGatePreventsUnderrunsBeforeProducerStarts]' passed (0.017 seconds).
+2026-11-28T06:20:37.3347590Z Test Case '-[AirSyncCoreTests.DSPUnitTests testP1RingConsumerZeroHostTimeGuardAndResampledUnderrunClamp]' started.
+2026-11-28T06:20:37.3348460Z Test Case '-[AirSyncCoreTests.DSPUnitTests testP1RingConsumerZeroHostTimeGuardAndResampledUnderrunClamp]' passed (0.006 seconds).
+2026-11-28T06:20:37.3349270Z Test Case '-[AirSyncCoreTests.DSPUnitTests testP2MutedFanOutDelaysHomePodWhenLocalSlowerAndSupportsPlanarSpan]' started.
+2026-11-28T06:20:37.3350150Z Test Case '-[AirSyncCoreTests.DSPUnitTests testP2MutedFanOutDelaysHomePodWhenLocalSlowerAndSupportsPlanarSpan]' passed (0.018 seconds).
+2026-11-28T06:20:37.3350970Z Test Case '-[AirSyncCoreTests.DSPUnitTests testRingBufferCubicASRCSineContinuity]' started.
+2026-11-28T06:20:37.3351710Z Test Case '-[AirSyncCoreTests.DSPUnitTests testRingBufferCubicASRCSineContinuity]' passed (0.022 seconds).
+2026-11-28T06:20:37.3352420Z Test Case '-[AirSyncCoreTests.DSPUnitTests testRingBufferEmptyAndZeroLength]' started.
+2026-11-28T06:20:37.3353010Z Test Case '-[AirSyncCoreTests.DSPUnitTests testRingBufferEmptyAndZeroLength]' passed (0.000 seconds).
+2026-11-28T06:20:37.3353730Z Test Case '-[AirSyncCoreTests.DSPUnitTests testRingBufferOverrunRecoveryAndMonoDuplication]' started.
+2026-11-28T06:20:37.3354490Z Test Case '-[AirSyncCoreTests.DSPUnitTests testRingBufferOverrunRecoveryAndMonoDuplication]' passed (0.001 seconds).
+2026-11-28T06:20:37.3355170Z Test Case '-[AirSyncCoreTests.DSPUnitTests testRingBufferWrapAroundAndIndependentReaders]' started.
+2026-11-28T06:20:37.3355930Z Test Case '-[AirSyncCoreTests.DSPUnitTests testRingBufferWrapAroundAndIndependentReaders]' passed (0.025 seconds).
+2026-11-28T06:20:37.3356650Z Test Case '-[AirSyncCoreTests.DSPUnitTests testSyncStateMachine15DisconnectReconnectCyclesAndTCCAndSleep]' started.
+2026-11-28T06:20:37.3357500Z Test Case '-[AirSyncCoreTests.DSPUnitTests testSyncStateMachine15DisconnectReconnectCyclesAndTCCAndSleep]' passed (0.001 seconds).
+2026-11-28T06:20:37.3358270Z Test Case '-[AirSyncCoreTests.DSPUnitTests testSyncStateMachineInteractiveCalibrationSuccessAndFailure]' started.
+2026-11-28T06:20:37.3359090Z Test Case '-[AirSyncCoreTests.DSPUnitTests testSyncStateMachineInteractiveCalibrationSuccessAndFailure]' passed (0.000 seconds).
+2026-11-28T06:20:37.3359940Z Test Case '-[AirSyncCoreTests.DSPUnitTests testSyncStateMachineLocalDeviceReconnectFailurePreservesHomePodAndHandlesChangedOrAbsentHomePod]' started.
+2026-11-28T06:20:37.3360980Z Test Case '-[AirSyncCoreTests.DSPUnitTests testSyncStateMachineLocalDeviceReconnectFailurePreservesHomePodAndHandlesChangedOrAbsentHomePod]' passed (0.000 seconds).
+2026-11-28T06:20:37.3361970Z Test Case '-[AirSyncCoreTests.DSPUnitTests testSyncStateMachineReconnectWithIOProcCreatingAndSleepFromFallback]' started.
+2026-11-28T06:20:37.3362870Z Test Case '-[AirSyncCoreTests.DSPUnitTests testSyncStateMachineReconnectWithIOProcCreatingAndSleepFromFallback]' passed (0.001 seconds).
+2026-11-28T06:20:37.3363660Z Test Case '-[AirSyncCoreTests.DSPUnitTests testSyncStateMachineTransientReconnectFailureRecovery]' started.
+2026-11-28T06:20:37.3364330Z Test Case '-[AirSyncCoreTests.DSPUnitTests testSyncStateMachineTransientReconnectFailureRecovery]' passed (0.000 seconds).
+2026-11-28T06:20:37.3364920Z Test Suite 'DSPUnitTests' passed at 2026-11-28 06:20:36.381.
+2026-11-28T06:20:37.3365260Z 	 Executed 24 tests, with 0 failures (0 unexpected) in 2.177 (2.178) seconds
+2026-11-28T06:20:37.3365690Z Test Suite 'DiagnosticProbeTests' started at 2026-11-28 06:20:36.381.
+2026-11-28T06:20:37.3366390Z Test Case '-[AirSyncCoreTests.DiagnosticProbeTests testCaptureGateRequiresOldCallbackToDrainAndRejectsLateEntry]' started.
+2026-11-28T06:20:37.3367290Z Test Case '-[AirSyncCoreTests.DiagnosticProbeTests testCaptureGateRequiresOldCallbackToDrainAndRejectsLateEntry]' passed (0.000 seconds).
+2026-11-28T06:20:37.3368480Z Test Case '-[AirSyncCoreTests.DiagnosticProbeTests testDurationsRejectNonfiniteValuesBeforeAllocationOrSleep]' started.
+2026-11-28T06:20:37.3369350Z Test Case '-[AirSyncCoreTests.DiagnosticProbeTests testDurationsRejectNonfiniteValuesBeforeAllocationOrSleep]' passed (0.000 seconds).
+2026-11-28T06:20:37.3370200Z Test Case '-[AirSyncCoreTests.DiagnosticProbeTests testProbeFloatFormatsRejectUnsafeInterpretations]' started.
+2026-11-28T06:20:37.3371030Z Test Case '-[AirSyncCoreTests.DiagnosticProbeTests testProbeFloatFormatsRejectUnsafeInterpretations]' passed (0.000 seconds).
+2026-11-28T06:20:37.3371800Z Test Case '-[AirSyncCoreTests.DiagnosticProbeTests testRelativeClockDriftNormalizesDifferentNominalRates]' started.
+2026-11-28T06:20:37.3372620Z Test Case '-[AirSyncCoreTests.DiagnosticProbeTests testRelativeClockDriftNormalizesDifferentNominalRates]' passed (0.000 seconds).
+2026-11-28T06:20:37.3373560Z Test Case '-[AirSyncCoreTests.DiagnosticProbeTests testRetainedClientDataOnlyReleasesAfterConfirmedUnregistration]' started.
+2026-11-28T06:20:37.3374480Z Test Case '-[AirSyncCoreTests.DiagnosticProbeTests testRetainedClientDataOnlyReleasesAfterConfirmedUnregistration]' passed (0.000 seconds).
+2026-11-28T06:20:37.3375130Z Test Suite 'DiagnosticProbeTests' passed at 2026-11-28 06:20:36.382.
+2026-11-28T06:20:37.3375600Z 	 Executed 5 tests, with 0 failures (0 unexpected) in 0.001 (0.002) seconds
+2026-11-28T06:20:37.3376170Z Test Suite 'EngineLifecycleRegressionTests' started at 2026-11-28 06:20:36.382.
+2026-11-28T06:20:37.3376890Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testActualRingCallbacksExposeUnsafeLargeBlocksAndPhaseCombinations]' started.
+2026-11-28T06:20:37.3377890Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testActualRingCallbacksExposeUnsafeLargeBlocksAndPhaseCombinations]' passed (0.934 seconds).
+2026-11-28T06:20:37.3378840Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testAlignmentRejectsNonfiniteAndTotalRangeViolationsWithoutClamping]' started.
+2026-11-28T06:20:37.3379770Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testAlignmentRejectsNonfiniteAndTotalRangeViolationsWithoutClamping]' passed (0.000 seconds).
+2026-11-28T06:20:37.3380780Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testAtomicAlignmentAcceptsValidFinalPairWithoutInvalidIntermediateState]' started.
+2026-11-28T06:20:37.3381730Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testAtomicAlignmentAcceptsValidFinalPairWithoutInvalidIntermediateState]' passed (0.000 seconds).
+2026-11-28T06:20:37.3382600Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testCanceledGenerationCannotBeRevivedByNewStart]' started.
+2026-11-28T06:20:37.3383510Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testCanceledGenerationCannotBeRevivedByNewStart]' passed (0.000 seconds).
+2026-11-28T06:20:37.3384410Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testEffectiveDelayMustBePhysicallyRealizableWithoutSilentClamp]' started.
+2026-11-28T06:20:37.3385380Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testEffectiveDelayMustBePhysicallyRealizableWithoutSilentClamp]' passed (0.000 seconds).
+2026-11-28T06:20:37.3386420Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testFallbackRecognizesDeadOwnedDefaultButPreservesExternalSelectionAndReusedIDs]' started.
+2026-11-28T06:20:37.3387490Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testFallbackRecognizesDeadOwnedDefaultButPreservesExternalSelectionAndReusedIDs]' passed (0.000 seconds).
+2026-11-28T06:20:37.3388430Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testFloatIORejectsIntegerAndBigEndianBuffersBeforeStartingIOProc]' started.
+2026-11-28T06:20:37.3389310Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testFloatIORejectsIntegerAndBigEndianBuffersBeforeStartingIOProc]' passed (0.000 seconds).
+2026-11-28T06:20:37.3390180Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testFormatChangeCancelsCalibrationAndUsesReconnectLifecycle]' started.
+2026-11-28T06:20:37.3392570Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testFormatChangeCancelsCalibrationAndUsesReconnectLifecycle]' passed (0.000 seconds).
+2026-11-28T06:20:37.3393620Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testIndependentPipelineAndCalibrationGenerationsRejectOldCleanup]' started.
+2026-11-28T06:20:37.3394620Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testIndependentPipelineAndCalibrationGenerationsRejectOldCleanup]' passed (0.000 seconds).
+2026-11-28T06:20:37.3395680Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testInvalidCalibrationCannotChangeActiveStateOrInjectNaN]' started.
+2026-11-28T06:20:37.3396620Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testInvalidCalibrationCannotChangeActiveStateOrInjectNaN]' passed (0.000 seconds).
+2026-11-28T06:20:37.3397860Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testLateConsumerCallbackAfterTeardownEmitsSilence]' started.
+2026-11-28T06:20:42.1549460Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testLateConsumerCallbackAfterTeardownEmitsSilence]' passed (0.003 seconds).
+2026-11-28T06:20:42.1550510Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testMonitorCannotAdvertiseHealthWithoutRequiredDefaultRouteListener]' started.
+2026-11-28T06:20:42.1551630Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testMonitorCannotAdvertiseHealthWithoutRequiredDefaultRouteListener]' passed (0.003 seconds).
+2026-11-28T06:20:42.1552720Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testMonitorRemovalFailureDoesNotRegisterDuplicateListenersAcrossGenerations]' started.
+2026-11-28T06:20:42.1553900Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testMonitorRemovalFailureDoesNotRegisterDuplicateListenersAcrossGenerations]' passed (0.001 seconds).
+2026-11-28T06:20:42.1554930Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testMonitorSerializesConcurrentRestartAndStopWithoutDuplicates]' started.
+2026-11-28T06:20:42.1556040Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testMonitorSerializesConcurrentRestartAndStopWithoutDuplicates]' passed (0.003 seconds).
+2026-11-28T06:20:42.1557170Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testNominalSampleRateAcceptsContinuousRangesAndRejectsNonfiniteRates]' started.
+2026-11-28T06:20:42.1558240Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testNominalSampleRateAcceptsContinuousRangesAndRejectsNonfiniteRates]' passed (0.000 seconds).
+2026-11-28T06:20:42.1559380Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testRingCallbackBudgetIncludesBothIndependentBlocksAndInterpolationMargin]' started.
+2026-11-28T06:20:42.1561530Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testRingCallbackBudgetIncludesBothIndependentBlocksAndInterpolationMargin]' passed (0.000 seconds).
+2026-11-28T06:20:42.1562710Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testRouteMonitorIncludesStreamReplacementSafetyOffsetAndGlobalBufferSize]' started.
+2026-11-28T06:20:42.1563780Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testRouteMonitorIncludesStreamReplacementSafetyOffsetAndGlobalBufferSize]' passed (0.000 seconds).
+2026-11-28T06:20:42.1565430Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testRuntimeOversizedOrUnsupportedOutputStopsBeforeReadingAndAlwaysSilences]' started.
+2026-11-28T06:20:42.1566550Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testRuntimeOversizedOrUnsupportedOutputStopsBeforeReadingAndAlwaysSilences]' passed (0.009 seconds).
+2026-11-28T06:20:42.1567550Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testRuntimeUnexpectedProducerLayoutCannotWriteCorruptedSamples]' started.
+2026-11-28T06:20:42.1568570Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testRuntimeUnexpectedProducerLayoutCannotWriteCorruptedSamples]' passed (0.003 seconds).
+2026-11-28T06:20:42.1570230Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testStereoLayoutValidationRejectsAmbiguousMultibufferInterleaving]' started.
+2026-11-28T06:20:42.1571220Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testStereoLayoutValidationRejectsAmbiguousMultibufferInterleaving]' passed (0.000 seconds).
+2026-11-28T06:20:42.1572310Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testStoppedAndSleepingSessionsRejectLateStartupAndCalibration]' started.
+2026-11-28T06:20:42.1573310Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testStoppedAndSleepingSessionsRejectLateStartupAndCalibration]' passed (0.000 seconds).
+2026-11-28T06:20:42.1574370Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testStoppedEngineAlwaysAcknowledgesAlignmentRequestsWithoutConfiguration]' started.
+2026-11-28T06:20:42.1575440Z Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testStoppedEngineAlwaysAcknowledgesAlignmentRequestsWithoutConfiguration]' passed (0.000 seconds).
+2026-11-28T06:20:42.1576380Z Test Suite 'EngineLifecycleRegressionTests' passed at 2026-11-28 06:20:37.343.
+2026-11-28T06:20:42.1576810Z 	 Executed 22 tests, with 0 failures (0 unexpected) in 0.959 (0.960) seconds
+2026-11-28T06:20:42.1577280Z Test Suite 'HALProberTests' started at 2026-11-28 06:20:37.343.
+2026-11-28T06:20:42.1577790Z Test Case '-[AirSyncCoreTests.HALProberTests testBonjourAirPlayClassificationAndTargetNameMatching]' started.
+2026-11-28T06:20:42.1578530Z Test Case '-[AirSyncCoreTests.HALProberTests testBonjourAirPlayClassificationAndTargetNameMatching]' passed (0.001 seconds).
+2026-11-28T06:20:42.1579210Z Test Case '-[AirSyncCoreTests.HALProberTests testDualOutputConfigDefaultsBackwardsCompatible]' started.
+2026-11-28T06:20:42.1579910Z Test Case '-[AirSyncCoreTests.HALProberTests testDualOutputConfigDefaultsBackwardsCompatible]' passed (0.000 seconds).
+2026-11-28T06:20:42.1580550Z Test Case '-[AirSyncCoreTests.HALProberTests testFourCCPrintableAndHex]' started.
+2026-11-28T06:20:42.1581060Z Test Case '-[AirSyncCoreTests.HALProberTests testFourCCPrintableAndHex]' passed (0.000 seconds).
+2026-11-28T06:20:42.1581710Z Test Case '-[AirSyncCoreTests.HALProberTests testLocalizationAutoDetectionAndAllLanguagesPopulated]' started.
+2026-11-28T06:20:42.1582400Z Test Case '-[AirSyncCoreTests.HALProberTests testLocalizationAutoDetectionAndAllLanguagesPopulated]' passed (0.002 seconds).
+2026-11-28T06:20:42.1583120Z Test Case '-[AirSyncCoreTests.HALProberTests testMissingRouteRowStopsAtDiscoveryTimeout]' started.
+2026-11-28T06:20:42.1583740Z Test Case '-[AirSyncCoreTests.HALProberTests testMissingRouteRowStopsAtDiscoveryTimeout]' passed (0.000 seconds).
+2026-11-28T06:20:42.1584450Z Test Case '-[AirSyncCoreTests.HALProberTests testRouteStageDoesNotRestartDeadlineAfterSuccessfulPress]' started.
+2026-11-28T06:20:42.1585190Z Test Case '-[AirSyncCoreTests.HALProberTests testRouteStageDoesNotRestartDeadlineAfterSuccessfulPress]' passed (0.000 seconds).
+2026-11-28T06:20:42.1585910Z Test Case '-[AirSyncCoreTests.HALProberTests testRouteStageWaitsForConfirmationWithoutPressingAgain]' started.
+2026-11-28T06:20:42.1586650Z Test Case '-[AirSyncCoreTests.HALProberTests testRouteStageWaitsForConfirmationWithoutPressingAgain]' passed (0.000 seconds).
+2026-11-28T06:20:42.1587440Z Test Case '-[AirSyncCoreTests.HALProberTests testRoutingMonitorKeepsDeviceNotificationsAndLeavesVolumeToFollower]' started.
+2026-11-28T06:20:42.1588270Z Test Case '-[AirSyncCoreTests.HALProberTests testRoutingMonitorKeepsDeviceNotificationsAndLeavesVolumeToFollower]' passed (0.000 seconds).
+2026-11-28T06:20:42.1589030Z Test Case '-[AirSyncCoreTests.HALProberTests testVolumeSyncMathEqualAndBalanceOffsetRoundTrip]' started.
+2026-11-28T06:20:42.1589750Z Test Case '-[AirSyncCoreTests.HALProberTests testVolumeSyncMathEqualAndBalanceOffsetRoundTrip]' passed (0.000 seconds).
+2026-11-28T06:20:42.1590400Z Test Suite 'HALProberTests' passed at 2026-11-28 06:20:37.347.
+2026-11-28T06:20:42.1590770Z 	 Executed 9 tests, with 0 failures (0 unexpected) in 0.004 (0.005) seconds
+2026-11-28T06:20:42.1591360Z Test Suite 'HALPropertyListenerRegistryTests' started at 2026-11-28 06:20:37.347.
+2026-11-28T06:20:42.1591980Z Test Case '-[AirSyncCoreTests.HALPropertyListenerRegistryTests testDestroyedHALObjectDoesNotRemainQuarantined]' started.
+2026-11-28T06:20:42.1592780Z Test Case '-[AirSyncCoreTests.HALPropertyListenerRegistryTests testDestroyedHALObjectDoesNotRemainQuarantined]' passed (0.000 seconds).
+2026-11-28T06:20:42.1593620Z Test Case '-[AirSyncCoreTests.HALPropertyListenerRegistryTests testDuplicateOwnerCannotRegisterTwiceButIndependentLiveObserversCan]' started.
+2026-11-28T06:20:42.1594560Z Test Case '-[AirSyncCoreTests.HALPropertyListenerRegistryTests testDuplicateOwnerCannotRegisterTwiceButIndependentLiveObserversCan]' passed (0.000 seconds).
+2026-11-28T06:20:42.1595520Z Test Case '-[AirSyncCoreTests.HALPropertyListenerRegistryTests testFailedRemovalSurvivesOwnerLifetimeAndBlocksCrossOwnerDuplicates]' started.
+2026-11-28T06:20:42.1596490Z Test Case '-[AirSyncCoreTests.HALPropertyListenerRegistryTests testFailedRemovalSurvivesOwnerLifetimeAndBlocksCrossOwnerDuplicates]' passed (0.000 seconds).
+2026-11-28T06:20:42.1597430Z Test Case '-[AirSyncCoreTests.HALPropertyListenerRegistryTests testPendingRemovalCanRecoverWithoutOriginalController]' started.
+2026-11-28T06:20:42.1598270Z Test Case '-[AirSyncCoreTests.HALPropertyListenerRegistryTests testPendingRemovalCanRecoverWithoutOriginalController]' passed (0.000 seconds).
+2026-11-28T06:20:42.1599130Z Test Case '-[AirSyncCoreTests.HALPropertyListenerRegistryTests testTransientRemovalRetriesExactRegistrationAndReleasesIt]' started.
+2026-11-28T06:20:42.1599980Z Test Case '-[AirSyncCoreTests.HALPropertyListenerRegistryTests testTransientRemovalRetriesExactRegistrationAndReleasesIt]' passed (0.000 seconds).
+2026-11-28T06:20:42.1600680Z Test Suite 'HALPropertyListenerRegistryTests' passed at 2026-11-28 06:20:37.349.
+2026-11-28T06:20:42.1601110Z 	 Executed 5 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+2026-11-28T06:20:42.1601570Z Test Suite 'RTCallbackBenchmarkTests' started at 2026-11-28 06:20:37.349.
+2026-11-28T06:20:42.1602030Z Test Case '-[AirSyncCoreTests.RTCallbackBenchmarkTests testP1BCallbackWorkload]' started.
+2026-11-28T06:20:42.1603040Z /Users/runner/work/AirSync/AirSync/Tests/AirSyncCoreTests/RTCallbackBenchmarkTests.swift:128: -[AirSyncCoreTests.RTCallbackBenchmarkTests testP1BCallbackWorkload] : Test skipped - Run separately in the interleaved historical/candidate RT microbenchmark
+2026-11-28T06:20:42.1604190Z Test Case '-[AirSyncCoreTests.RTCallbackBenchmarkTests testP1BCallbackWorkload]' skipped (0.001 seconds).
+2026-11-28T06:20:42.1604650Z Test Suite 'RTCallbackBenchmarkTests' passed at 2026-11-28 06:20:37.350.
+2026-11-28T06:20:42.1605150Z 	 Executed 1 test, with 1 test skipped and 0 failures (0 unexpected) in 0.001 (0.001) seconds
+2026-11-28T06:20:42.1605610Z Test Suite 'RingCopyRegressionTests' started at 2026-11-28 06:20:37.350.
+2026-11-28T06:20:42.1606240Z Test Case '-[AirSyncCoreTests.RingCopyRegressionTests testInterleavedWrapOversizeAndMonoCopiesPreserveEveryBit]' started.
+2026-11-28T06:20:42.1606970Z Test Case '-[AirSyncCoreTests.RingCopyRegressionTests testInterleavedWrapOversizeAndMonoCopiesPreserveEveryBit]' passed (0.038 seconds).
+2026-11-28T06:20:42.1607700Z Test Case '-[AirSyncCoreTests.RingCopyRegressionTests testPlanarWrapOversizeAndNilRightCopiesPreserveEveryBit]' started.
+2026-11-28T06:20:42.1608520Z Test Case '-[AirSyncCoreTests.RingCopyRegressionTests testPlanarWrapOversizeAndNilRightCopiesPreserveEveryBit]' passed (0.016 seconds).
+2026-11-28T06:20:42.1609280Z Test Case '-[AirSyncCoreTests.RingCopyRegressionTests testSilenceWrapAndOversizeWritesClearBothChannels]' started.
+2026-11-28T06:20:42.1610010Z Test Case '-[AirSyncCoreTests.RingCopyRegressionTests testSilenceWrapAndOversizeWritesClearBothChannels]' passed (0.006 seconds).
+2026-11-28T06:20:42.1610550Z Test Suite 'RingCopyRegressionTests' passed at 2026-11-28 06:20:37.411.
+2026-11-28T06:20:42.1611000Z 	 Executed 3 tests, with 0 failures (0 unexpected) in 0.060 (0.061) seconds
+2026-11-28T06:20:42.1611530Z Test Suite 'RouteSafetyTests' started at 2026-11-28 06:20:37.411.
+2026-11-28T06:20:42.1612030Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testAnotherSelectedReceiverInvalidatesAStableGenericHALUID]' started.
+2026-11-28T06:20:42.1612780Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testAnotherSelectedReceiverInvalidatesAStableGenericHALUID]' passed (0.000 seconds).
+2026-11-28T06:20:42.1613510Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testBonjourFallbackIdentityIncludesServiceDomain]' started.
+2026-11-28T06:20:42.1614190Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testBonjourFallbackIdentityIncludesServiceDomain]' passed (0.002 seconds).
+2026-11-28T06:20:42.1614890Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testCancellationDuringPauseStopsBeforeAnotherAttempt]' started.
+2026-11-28T06:20:42.1615640Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testCancellationDuringPauseStopsBeforeAnotherAttempt]' passed (0.000 seconds).
+2026-11-28T06:20:42.1616330Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testCancelledRequestDoesNotReopenDismissedSystemUI]' started.
+2026-11-28T06:20:42.1617040Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testCancelledRequestDoesNotReopenDismissedSystemUI]' passed (0.000 seconds).
+2026-11-28T06:20:42.1617770Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testConfirmationRequiresConsecutiveCurrentUIDSamples]' started.
+2026-11-28T06:20:42.1618440Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testConfirmationRequiresConsecutiveCurrentUIDSamples]' passed (0.000 seconds).
+2026-11-28T06:20:42.1619130Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testDiscoveryMergesInterfacesButKeepsSameNameDevices]' started.
+2026-11-28T06:20:42.1619790Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testDiscoveryMergesInterfacesButKeepsSameNameDevices]' passed (0.000 seconds).
+2026-11-28T06:20:42.1620520Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testDismissedPickerRecoveryNavigatesWithoutRepeatingReceiverSelection]' started.
+2026-11-28T06:20:42.1621300Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testDismissedPickerRecoveryNavigatesWithoutRepeatingReceiverSelection]' passed (0.000 seconds).
+2026-11-28T06:20:42.1622010Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testExpiredStageDoesNotMakeFinalConfirmationCall]' started.
+2026-11-28T06:20:42.1622640Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testExpiredStageDoesNotMakeFinalConfirmationCall]' passed (0.000 seconds).
+2026-11-28T06:20:42.1623270Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testIndeterminateNativeActionIsNeverPressedTwice]' started.
+2026-11-28T06:20:42.1623900Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testIndeterminateNativeActionIsNeverPressedTwice]' passed (0.000 seconds).
+2026-11-28T06:20:42.1624490Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testInvalidTimeoutCannotRunAnyOperation]' started.
+2026-11-28T06:20:42.1625060Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testInvalidTimeoutCannotRunAnyOperation]' passed (0.000 seconds).
+2026-11-28T06:20:42.1625670Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testLateAndCancelledConfirmationResultsAreDiscarded]' started.
+2026-11-28T06:20:42.1626320Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testLateAndCancelledConfirmationResultsAreDiscarded]' passed (0.000 seconds).
+2026-11-28T06:20:42.1627070Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testMixedAndFractionalAXValuesNeverProveSelection]' started.
+2026-11-28T06:20:42.1627810Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testMixedAndFractionalAXValuesNeverProveSelection]' passed (0.000 seconds).
+2026-11-28T06:20:42.1628460Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testNamesNeverMatchSubstringsOrDifferentRoomNumbers]' started.
+2026-11-28T06:20:42.1629110Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testNamesNeverMatchSubstringsOrDifferentRoomNumbers]' passed (0.001 seconds).
+2026-11-28T06:20:42.1629800Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testNewRequestCancelledWhileDrainingCannotNavigateOrClearBarrier]' started.
+2026-11-28T06:20:42.1630700Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testNewRequestCancelledWhileDrainingCannotNavigateOrClearBarrier]' passed (0.000 seconds).
+2026-11-28T06:20:42.1631420Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testNewRequestCancelsOldAndOldCompletionCannotClearNew]' started.
+2026-11-28T06:20:42.1632090Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testNewRequestCancelsOldAndOldCompletionCannotClearNew]' passed (0.000 seconds).
+2026-11-28T06:20:42.1632770Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testTargetRechecksLiveDiscoveryAfterDisconnectAndRename]' started.
+2026-11-28T06:20:42.1633450Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testTargetRechecksLiveDiscoveryAfterDisconnectAndRename]' passed (0.000 seconds).
+2026-11-28T06:20:42.1634120Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testTargetRejectsDuplicateNamesEvenWithPreferredHALUID]' started.
+2026-11-28T06:20:42.1634870Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testTargetRejectsDuplicateNamesEvenWithPreferredHALUID]' passed (0.000 seconds).
+2026-11-28T06:20:42.1635580Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testTargetRequiresCurrentPhysicalIdentityAndHomePodClassification]' started.
+2026-11-28T06:20:42.1636330Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testTargetRequiresCurrentPhysicalIdentityAndHomePodClassification]' passed (0.000 seconds).
+2026-11-28T06:20:42.1637070Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testWrongOrUnavailableReceiverKeepsTheNativeWriteBarrierClosed]' started.
+2026-11-28T06:20:42.1637800Z Test Case '-[AirSyncCoreTests.RouteSafetyTests testWrongOrUnavailableReceiverKeepsTheNativeWriteBarrierClosed]' passed (0.000 seconds).
+2026-11-28T06:20:42.1638350Z Test Suite 'RouteSafetyTests' passed at 2026-11-28 06:20:37.419.
+2026-11-28T06:20:42.1638680Z 	 Executed 19 tests, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+2026-11-28T06:20:42.1639050Z Test Suite 'AirSyncPackageTests.xctest' passed at 2026-11-28 06:20:37.419.
+2026-11-28T06:20:42.1639470Z 	 Executed 109 tests, with 1 test skipped and 0 failures (0 unexpected) in 6.293 (6.299) seconds
+2026-11-28T06:20:42.1639890Z Test Suite 'Selected tests' passed at 2026-11-28 06:20:37.419.
+2026-11-28T06:20:42.1640260Z 	 Executed 109 tests, with 1 test skipped and 0 failures (0 unexpected) in 6.293 (6.303) seconds
+2026-11-28T06:20:42.1641310Z ◇ Test run started.
+2026-11-28T06:20:42.1641510Z ↳ Testing Library Version: 124.4
+2026-11-28T06:20:42.1641740Z ↳ Target Platform: arm64e-apple-macos14.0
+2026-11-28T06:20:42.1642000Z ✔ Test run with 0 tests passed after 0.001 seconds.
+2026-11-28T06:20:42.1847320Z ##[group]Run git worktree add --detach "$RUNNER_TEMP/airsync-reference" f04cb8cb53035995ec64c7791c2d2a0699d41c4a
+2026-11-28T06:20:42.1848520Z [36;1mgit worktree add --detach "$RUNNER_TEMP/airsync-reference" f04cb8cb53035995ec64c7791c2d2a0699d41c4a[0m
+2026-11-28T06:20:42.1849210Z [36;1mswift build -c release --package-path "$RUNNER_TEMP/airsync-reference" --product airsync[0m
+2026-11-28T06:20:42.1849800Z [36;1m# Only the measurement harness is shared; historical production code is unchanged.[0m
+2026-11-28T06:20:42.1850420Z [36;1mcp Tests/AirSyncCoreTests/RTCallbackBenchmarkTests.swift "$RUNNER_TEMP/airsync-reference/Tests/AirSyncCoreTests/"[0m
+2026-11-28T06:20:42.1851120Z [36;1mswift test -c release --package-path "$RUNNER_TEMP/airsync-reference" --filter RTCallbackBenchmarkTests[0m
+2026-11-28T06:20:42.1891410Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-28T06:20:42.1891650Z ##[endgroup]
+2026-11-28T06:20:42.2537430Z Preparing worktree (detached HEAD f04cb8c)
+2026-11-28T06:20:42.2772520Z HEAD is now at f04cb8c Reduce startup HAL work and bound AirPlay route retries
+2026-11-28T06:20:43.4677910Z Building for production...
+2026-11-28T06:20:43.4704100Z [0/5] Write sources
+2026-11-28T06:20:43.6165200Z [2/5] Write swift-version--79AA4F9932D1E87A.txt
+2026-11-28T06:20:57.3216020Z [4/6] Compiling AirSyncCore AcousticCalibrator.swift
+2026-11-28T06:20:59.1971960Z [5/7] Compiling airsync main.swift
+2026-11-28T06:20:59.2004400Z [5/7] Write Objects.LinkFileList
+2026-11-28T06:20:59.7208430Z [6/7] Linking airsync
+2026-11-28T06:20:59.7262390Z Build of product 'airsync' complete! (16.32s)
+2026-11-28T06:21:00.4152220Z [0/1] Planning build
+2026-11-28T06:21:00.4186570Z Building for production...
+2026-11-28T06:21:00.4205630Z [0/16] Write sources
+2026-11-28T06:21:00.4209840Z [1/16] /Users/runner/work/_temp/airsync-reference/.build/arm64-apple-macosx/release/AirSyncPackageTests.derived/runner.swift
+2026-11-28T06:21:00.4210580Z [1/16] Write sources
+2026-11-28T06:21:00.5697660Z [6/16] Write swift-version--79AA4F9932D1E87A.txt
+2026-11-28T06:21:09.2383260Z [8/17] Compiling AirSyncCore AcousticCalibrator.swift
+2026-11-28T06:21:11.1197860Z [9/21] Compiling airsync main.swift
+2026-11-28T06:21:11.5576860Z [10/22] Compiling acoustic_bench main.swift
+2026-11-28T06:21:11.9199520Z [11/23] Compiling route_probe main.swift
+2026-11-28T06:21:11.9210810Z [11/23] Write Objects.LinkFileList
+2026-11-28T06:21:12.4570900Z [14/23] Linking route-probe
+2026-11-28T06:21:13.0130790Z [15/23] Linking airsync
+2026-11-28T06:21:13.5598000Z [16/23] Linking acoustic-bench
+2026-11-28T06:21:15.3239060Z [18/23] Compiling AirSyncMenuBar AirSyncMenuBarApp.swift
+2026-11-28T06:21:15.3271320Z [18/23] Write Objects.LinkFileList
+2026-11-28T06:21:16.1287610Z [19/23] Linking AirSyncMenuBar
+2026-11-28T06:21:19.6213860Z [21/23] Compiling AirSyncCoreTests DSPUnitTests.swift
+2026-11-28T06:21:21.6338080Z [22/24] Compiling AirSyncPackageTests runner.swift
+2026-11-28T06:21:21.6368450Z [22/24] Write Objects.LinkFileList
+2026-11-28T06:21:22.1386820Z [23/24] Linking AirSyncPackageTests
+2026-11-28T06:21:22.1420540Z Build complete! (21.78s)
+2026-11-28T06:21:22.3213650Z Test Suite 'Selected tests' started at 2026-11-28 06:21:22.279.
+2026-11-28T06:21:22.3215660Z Test Suite 'AirSyncPackageTests.xctest' started at 2026-11-28 06:21:22.280.
+2026-11-28T06:21:22.3216500Z Test Suite 'RTCallbackBenchmarkTests' started at 2026-11-28 06:21:22.280.
+2026-11-28T06:21:22.3217160Z Test Case '-[AirSyncCoreTests.RTCallbackBenchmarkTests testP1BCallbackWorkload]' started.
+2026-11-28T06:21:22.3219050Z /Users/runner/work/_temp/airsync-reference/Tests/AirSyncCoreTests/RTCallbackBenchmarkTests.swift:128: -[AirSyncCoreTests.RTCallbackBenchmarkTests testP1BCallbackWorkload] : Test skipped - Run separately in the interleaved historical/candidate RT microbenchmark
+2026-11-28T06:21:22.3220800Z Test Case '-[AirSyncCoreTests.RTCallbackBenchmarkTests testP1BCallbackWorkload]' skipped (0.001 seconds).
+2026-11-28T06:21:22.3222460Z Test Suite 'RTCallbackBenchmarkTests' passed at 2026-11-28 06:21:22.281.
+2026-11-28T06:21:22.3223400Z 	 Executed 1 test, with 1 test skipped and 0 failures (0 unexpected) in 0.001 (0.001) seconds
+2026-11-28T06:21:22.3224270Z Test Suite 'AirSyncPackageTests.xctest' passed at 2026-11-28 06:21:22.281.
+2026-11-28T06:21:22.3225040Z 	 Executed 1 test, with 1 test skipped and 0 failures (0 unexpected) in 0.001 (0.001) seconds
+2026-11-28T06:21:22.3228470Z Test Suite 'Selected tests' passed at 2026-11-28 06:21:22.282.
+2026-11-28T06:21:22.3229360Z 	 Executed 1 test, with 1 test skipped and 0 failures (0 unexpected) in 0.001 (0.003) seconds
+2026-11-28T06:21:22.3232180Z ◇ Test run started.
+2026-11-28T06:21:22.3232960Z ↳ Testing Library Version: 124.4
+2026-11-28T06:21:22.3235190Z ↳ Target Platform: arm64e-apple-macos14.0
+2026-11-28T06:21:22.3235790Z ✔ Test run with 0 tests passed after 0.001 seconds.
+2026-11-28T06:21:22.3358380Z ##[group]Run python3 tools/compare-dsp-performance.py \
+2026-11-28T06:21:22.3359300Z [36;1mpython3 tools/compare-dsp-performance.py \[0m
+2026-11-28T06:21:22.3359820Z [36;1m  --baseline "$RUNNER_TEMP/airsync-reference/.build/release/airsync" \[0m
+2026-11-28T06:21:22.3360210Z [36;1m  --candidate .build/release/airsync --runs 7 \[0m
+2026-11-28T06:21:22.3360650Z [36;1m  --baseline-sha f04cb8cb53035995ec64c7791c2d2a0699d41c4a \[0m
+2026-11-28T06:21:22.3361110Z [36;1m  --candidate-sha "$(git rev-parse HEAD)" \[0m
+2026-11-28T06:21:22.3361530Z [36;1m  --output build/ci-evidence/dsp-performance.json[0m
+2026-11-28T06:21:22.3394550Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-28T06:21:22.3394960Z ##[endgroup]
+2026-11-28T06:21:55.5468020Z {
+2026-11-28T06:21:55.5468570Z   "evidenceTag": "SIMULATED",
+2026-11-28T06:21:55.5469060Z   "environment": "macOS-15.8.2-arm64-arm-64bit-Mach-O",
+2026-11-28T06:21:55.5469820Z   "baselineSHA": "f04cb8cb53035995ec64c7791c2d2a0699d41c4a",
+2026-11-28T06:21:55.5470400Z   "candidateSHA": "de981f4a575e2b697ab60fa043e57575f8a86416",
+2026-11-28T06:21:55.5470910Z   "measuredRunsPerBinary": 7,
+2026-11-28T06:21:55.5471400Z   "warmupRunsPerBinary": 1,
+2026-11-28T06:21:55.5471880Z   "comparisonWorkload": {
+2026-11-28T06:21:55.5472230Z     "jitterMode": "legacy",
+2026-11-28T06:21:55.5472620Z     "consumerJitterBoundsMs": [
+2026-11-28T06:21:55.5473050Z       -0.15,
+2026-11-28T06:21:55.5473270Z       0
+2026-11-28T06:21:55.5474400Z     ],
+2026-11-28T06:21:55.5474600Z     "producerJitterBoundsMs": [
+2026-11-28T06:21:55.5474920Z       -0.05,
+2026-11-28T06:21:55.5475270Z       0
+2026-11-28T06:21:55.5475470Z     ],
+2026-11-28T06:21:55.5475810Z     "historicalJitterLabelWasIncorrect": true
+2026-11-28T06:21:55.5476110Z   },
+2026-11-28T06:21:55.5476340Z   "metrics": {
+2026-11-28T06:21:55.5476560Z     "wallSeconds": {
+2026-11-28T06:21:55.5476870Z       "baselineMedian": 1.0923133330000496,
+2026-11-28T06:21:55.5477230Z       "candidateMedian": 0.9950448330000086,
+2026-11-28T06:21:55.5477650Z       "baselineP95": 1.1561850998999943,
+2026-11-28T06:21:55.5477920Z       "candidateP95": 1.0622832125000172,
+2026-11-28T06:21:55.5478250Z       "pairedMedianRatio": 0.9335476386214385,
+2026-11-28T06:21:55.5478600Z       "pairedRatios": [
+2026-11-28T06:21:55.5478840Z         0.8414124401612825,
+2026-11-28T06:21:55.5479110Z         0.9521769160538252,
+2026-11-28T06:21:55.5479340Z         0.9964233403713014,
+2026-11-28T06:21:55.5479720Z         0.9031793922959401,
+2026-11-28T06:21:55.5479960Z         0.9335476386214385,
+2026-11-28T06:21:55.5480280Z         0.9094853089567285,
+2026-11-28T06:21:55.5480720Z         0.9445863598291421
+2026-11-28T06:21:55.5480970Z       ]
+2026-11-28T06:21:55.5481220Z     },
+2026-11-28T06:21:55.5481450Z     "cpuSeconds": {
+2026-11-28T06:21:55.5481660Z       "baselineMedian": 1.089414000000001,
+2026-11-28T06:21:55.5481970Z       "candidateMedian": 0.9930309999999997,
+2026-11-28T06:21:55.5482210Z       "baselineP95": 1.1209555999999996,
+2026-11-28T06:21:55.5482560Z       "candidateP95": 1.0591038999999995,
+2026-11-28T06:21:55.5482870Z       "pairedMedianRatio": 0.9333161564598449,
+2026-11-28T06:21:55.5483330Z       "pairedRatios": [
+2026-11-28T06:21:55.5483590Z         0.8758939579125199,
+2026-11-28T06:21:55.5483900Z         0.9517078453546982,
+2026-11-28T06:21:55.5484150Z         0.995176075979097,
+2026-11-28T06:21:55.5484500Z         0.9052696325995966,
+2026-11-28T06:21:55.5484850Z         0.9333161564598449,
+2026-11-28T06:21:55.5485080Z         0.915091048949251,
+2026-11-28T06:21:55.5485410Z         0.9446256224301882
+2026-11-28T06:21:55.5485720Z       ]
+2026-11-28T06:21:55.5485970Z     }
+2026-11-28T06:21:55.5486150Z   },
+2026-11-28T06:21:55.5486480Z   "separateBipolarVerification": {
+2026-11-28T06:21:55.5486730Z     "wallSeconds": 1.007754958000021,
+2026-11-28T06:21:55.5487090Z     "cpuSeconds": 1.0062849999999985,
+2026-11-28T06:21:55.5487370Z     "simulation": {
+2026-11-28T06:21:55.5487750Z       "clockDriftPPM": 50,
+2026-11-28T06:21:55.5488750Z       "consumerJitterMaxMs": 0.1499995133606716,
+2026-11-28T06:21:55.5489160Z       "consumerJitterMinMs": -0.14999860085081274,
+2026-11-28T06:21:55.5489410Z       "disconnectReconnectCyclesPassed": 12,
+2026-11-28T06:21:55.5489800Z       "evidenceTag": "SIMULATED",
+2026-11-28T06:21:55.5490090Z       "fillErrorMaxMs": 0.2857243643343139,
+2026-11-28T06:21:55.5490310Z       "fillErrorP50Ms": 0.0751644520950189,
+2026-11-28T06:21:55.5490510Z       "fillErrorP95Ms": 0.16292944635069753,
+2026-11-28T06:21:55.5490860Z       "halDriftBypassVerified": true,
+2026-11-28T06:21:55.5491150Z       "jitterMode": "bipolar",
+2026-11-28T06:21:55.5491510Z       "jitterPeakMs": 0.15,
+2026-11-28T06:21:55.5491850Z       "maxAppliedPitchShiftPPM": 223.0294373746222,
+2026-11-28T06:21:55.5492160Z       "overruns": 0,
+2026-11-28T06:21:55.5492490Z       "producerJitterMaxMs": 0.04999999145511538,
+2026-11-28T06:21:55.5492820Z       "producerJitterMinMs": -0.049999982770532365,
+2026-11-28T06:21:55.5493190Z       "sampleRate": 48000,
+2026-11-28T06:21:55.5493470Z       "simulatedDurationSeconds": 3600,
+2026-11-28T06:21:55.5493870Z       "steadyStatePitchShiftPPM": 50.387053548206495,
+2026-11-28T06:21:55.5494170Z       "targetDelayMs": 25,
+2026-11-28T06:21:55.5494520Z       "underruns": 0
+2026-11-28T06:21:55.5494720Z     }
+2026-11-28T06:21:55.5494980Z   },
+2026-11-28T06:21:55.5495270Z   "callbackPerformance": {
+2026-11-28T06:21:55.5495560Z     "evidenceTag": "SIMULATED_CALLBACK",
+2026-11-28T06:21:55.5495960Z     "workloadID": "p1b-callback-v1",
+2026-11-28T06:21:55.5496500Z     "sharedTestSHA256": "93324976bcb0656d7578ac25ab5b57f9d4cb5fd40d83e73c695278d4848dcb73",
+2026-11-28T06:21:55.5497020Z     "measuredRunsPerBinary": 7,
+2026-11-28T06:21:55.5497300Z     "warmupBlocksPerRun": 4096,
+2026-11-28T06:21:55.5497590Z     "metrics": {
+2026-11-28T06:21:55.5497790Z       "wallSeconds": {
+2026-11-28T06:21:55.5498060Z         "baselineMedian": 0.341481542,
+2026-11-28T06:21:55.5498330Z         "candidateMedian": 0.325388167,
+2026-11-28T06:21:55.5498670Z         "baselineP95": 0.3736999042,
+2026-11-28T06:21:55.5499070Z         "candidateP95": 0.3481286956,
+2026-11-28T06:21:55.5499390Z         "pairedMedianRatio": 0.9568034633193011,
+2026-11-28T06:21:55.5499730Z         "pairedRatios": [
+2026-11-28T06:21:55.5500000Z           0.983498854009756,
+2026-11-28T06:21:55.5500340Z           0.9568034633193011,
+2026-11-28T06:21:55.5500560Z           0.9817723178724547,
+2026-11-28T06:21:55.5500860Z           0.9569834072526171,
+2026-11-28T06:21:55.5501180Z           0.953501282662145,
+2026-11-28T06:21:55.5501490Z           0.8639733634313688,
+2026-11-28T06:21:55.5501730Z           0.9198111026218418
+2026-11-28T06:21:55.5502060Z         ]
+2026-11-28T06:21:55.5502390Z       },
+2026-11-28T06:21:55.5502590Z       "cpuSeconds": {
+2026-11-28T06:21:55.5502920Z         "baselineMedian": 0.341469,
+2026-11-28T06:21:55.5503210Z         "candidateMedian": 0.32538900000000004,
+2026-11-28T06:21:55.5503590Z         "baselineP95": 0.3678721,
+2026-11-28T06:21:55.5503830Z         "candidateP95": 0.34750489999999995,
+2026-11-28T06:21:55.5504150Z         "pairedMedianRatio": 0.9567618324340714,
+2026-11-28T06:21:55.5504450Z         "pairedRatios": [
+2026-11-28T06:21:55.5504730Z           0.9816968472492394,
+2026-11-28T06:21:55.5504970Z           0.9571362597474417,
+2026-11-28T06:21:55.5505250Z           0.9817670125252951,
+2026-11-28T06:21:55.5505610Z           0.9567618324340714,
+2026-11-28T06:21:55.5505840Z           0.9538194474989078,
+2026-11-28T06:21:55.5506110Z           0.8829031302990338,
+2026-11-28T06:21:55.5506340Z           0.9202665798819917
+2026-11-28T06:21:55.5506610Z         ]
+2026-11-28T06:21:55.5506770Z       }
+2026-11-28T06:21:55.5507100Z     },
+2026-11-28T06:21:55.5507280Z     "samples": {
+2026-11-28T06:21:55.5507560Z       "baseline": [
+2026-11-28T06:21:55.5507760Z         {
+2026-11-28T06:21:55.5508020Z           "clockDriftPPM": 9.18,
+2026-11-28T06:21:55.5508300Z           "consumerBlocks": 60000,
+2026-11-28T06:21:55.5508630Z           "consumerCallbacks": 60000,
+2026-11-28T06:21:55.5509210Z           "consumerFrames": 512,
+2026-11-28T06:21:55.5509480Z           "cpuSeconds": 0.359337,
+2026-11-28T06:21:55.5509820Z           "evidenceTag": "SIMULATED_CALLBACK",
+2026-11-28T06:21:55.5510120Z           "finalCorrectionPPM": 9.179892887845043,
+2026-11-28T06:21:55.5510470Z           "finalFillMs": 25.0000062334462,
+2026-11-28T06:21:55.5510750Z           "gain": 0.8,
+2026-11-28T06:21:55.5511030Z           "initialDelayMs": 300,
+2026-11-28T06:21:55.5511310Z           "maximumStereoError": 0,
+2026-11-28T06:21:55.5511700Z           "nonSilentProducerCallbacks": 240002,
+2026-11-28T06:21:55.5512070Z           "outputChecksum": 1.6003101995022462,
+2026-11-28T06:21:55.5512350Z           "overruns": 0,
+2026-11-28T06:21:55.5512670Z           "producerCallbacks": 240002,
+2026-11-28T06:21:55.5512940Z           "producerFrames": 128,
+2026-11-28T06:21:55.5513280Z           "sampleRate": 48000,
+2026-11-28T06:21:55.5513540Z           "scheduledProducerCallbacks": 240002,
+2026-11-28T06:21:55.5513890Z           "tailRMS": 0.07071093572576796,
+2026-11-28T06:21:55.5514150Z           "underruns": 0,
+2026-11-28T06:21:55.5514430Z           "wallSeconds": 0.359578541,
+2026-11-28T06:21:55.5514730Z           "workloadID": "p1b-callback-v1"
+2026-11-28T06:21:55.5515030Z         },
+2026-11-28T06:21:55.5515190Z         {
+2026-11-28T06:21:55.5515460Z           "clockDriftPPM": 9.18,
+2026-11-28T06:21:55.5515740Z           "consumerBlocks": 60000,
+2026-11-28T06:21:55.5516040Z           "consumerCallbacks": 60000,
+2026-11-28T06:21:55.5516450Z           "consumerFrames": 512,
+2026-11-28T06:21:55.5516760Z           "cpuSeconds": 0.339961,
+2026-11-28T06:21:55.5517050Z           "evidenceTag": "SIMULATED_CALLBACK",
+2026-11-28T06:21:55.5517390Z           "finalCorrectionPPM": 9.179892887845043,
+2026-11-28T06:21:55.5517680Z           "finalFillMs": 25.0000062334462,
+2026-11-28T06:21:55.5518010Z           "gain": 0.8,
+2026-11-28T06:21:55.5518280Z           "initialDelayMs": 300,
+2026-11-28T06:21:55.5518570Z           "maximumStereoError": 0,
+2026-11-28T06:21:55.5518940Z           "nonSilentProducerCallbacks": 240002,
+2026-11-28T06:21:55.5519260Z           "outputChecksum": 1.6003101995022462,
+2026-11-28T06:21:55.5519580Z           "overruns": 0,
+2026-11-28T06:21:55.5519820Z           "producerCallbacks": 240002,
+2026-11-28T06:21:55.5520140Z           "producerFrames": 128,
+2026-11-28T06:21:55.5520390Z           "sampleRate": 48000,
+2026-11-28T06:21:55.5520720Z           "scheduledProducerCallbacks": 240002,
+2026-11-28T06:21:55.5521030Z           "tailRMS": 0.07071093572576796,
+2026-11-28T06:21:55.5521360Z           "underruns": 0,
+2026-11-28T06:21:55.5521680Z           "wallSeconds": 0.340078375,
+2026-11-28T06:21:55.5521920Z           "workloadID": "p1b-callback-v1"
+2026-11-28T06:21:55.5522230Z         },
+2026-11-28T06:21:55.5522450Z         {
+2026-11-28T06:21:55.5522740Z           "clockDriftPPM": 9.18,
+2026-11-28T06:21:55.5523020Z           "consumerBlocks": 60000,
+2026-11-28T06:21:55.5523300Z           "consumerCallbacks": 60000,
+2026-11-28T06:21:55.5523590Z           "consumerFrames": 512,
+2026-11-28T06:21:55.5523950Z           "cpuSeconds": 0.341469,
+2026-11-28T06:21:55.5524230Z           "evidenceTag": "SIMULATED_CALLBACK",
+2026-11-28T06:21:55.5524670Z           "finalCorrectionPPM": 9.179892887845043,
+2026-11-28T06:21:55.5525020Z           "finalFillMs": 25.0000062334462,
+2026-11-28T06:21:55.5525270Z           "gain": 0.8,
+2026-11-28T06:21:55.5525570Z           "initialDelayMs": 300,
+2026-11-28T06:21:55.5525830Z           "maximumStereoError": 0,
+2026-11-28T06:21:55.5526210Z           "nonSilentProducerCallbacks": 240002,
+2026-11-28T06:21:55.5526510Z           "outputChecksum": 1.6003101995022462,
+2026-11-28T06:21:55.5526880Z           "overruns": 0,
+2026-11-28T06:21:55.5527120Z           "producerCallbacks": 240002,
+2026-11-28T06:21:55.5527460Z           "producerFrames": 128,
+2026-11-28T06:21:55.5528110Z           "sampleRate": 48000,
+2026-11-28T06:21:55.5528550Z           "scheduledProducerCallbacks": 240002,
+2026-11-28T06:21:55.5529190Z           "tailRMS": 0.07071093572576796,
+2026-11-28T06:21:55.5529500Z           "underruns": 0,
+2026-11-28T06:21:55.5529890Z           "wallSeconds": 0.341481542,
+2026-11-28T06:21:55.5530230Z           "workloadID": "p1b-callback-v1"
+2026-11-28T06:21:55.5530550Z         },
+2026-11-28T06:21:55.5530760Z         {
+2026-11-28T06:21:55.5531070Z           "clockDriftPPM": 9.18,
+2026-11-28T06:21:55.5531360Z           "consumerBlocks": 60000,
+2026-11-28T06:21:55.5531730Z           "consumerCallbacks": 60000,
+2026-11-28T06:21:55.5532030Z           "consumerFrames": 512,
+2026-11-28T06:21:55.5532310Z           "cpuSeconds": 0.339723,
+2026-11-28T06:21:55.5532650Z           "evidenceTag": "SIMULATED_CALLBACK",
+2026-11-28T06:21:55.5533100Z           "finalCorrectionPPM": 9.179892887845043,
+2026-11-28T06:21:55.5533780Z           "finalFillMs": 25.0000062334462,
+2026-11-28T06:21:55.5534060Z           "gain": 0.8,
+2026-11-28T06:21:55.5534450Z           "initialDelayMs": 300,
+2026-11-28T06:21:55.5534840Z           "maximumStereoError": 0,
+2026-11-28T06:21:55.5535330Z           "nonSilentProducerCallbacks": 240002,
+2026-11-28T06:21:55.5535700Z           "outputChecksum": 1.6003101995022462,
+2026-11-28T06:21:55.5536070Z           "overruns": 0,
+2026-11-28T06:21:55.5536430Z           "producerCallbacks": 240002,
+2026-11-28T06:21:55.5536800Z           "producerFrames": 128,
+2026-11-28T06:21:55.5537190Z           "sampleRate": 48000,
+2026-11-28T06:21:55.5537510Z           "scheduledProducerCallbacks": 240002,
+2026-11-28T06:21:55.5538030Z           "tailRMS": 0.07071093572576796,
+2026-11-28T06:21:55.5538320Z           "underruns": 0,
+2026-11-28T06:21:55.5538650Z           "wallSeconds": 0.339722583,
+2026-11-28T06:21:55.5539000Z           "workloadID": "p1b-callback-v1"
+2026-11-28T06:21:55.5539290Z         },
+2026-11-28T06:21:55.5539510Z         {
+2026-11-28T06:21:55.5539720Z           "clockDriftPPM": 9.18,
+2026-11-28T06:21:55.5540080Z           "consumerBlocks": 60000,
+2026-11-28T06:21:55.5540400Z           "consumerCallbacks": 60000,
+2026-11-28T06:21:55.5540780Z           "consumerFrames": 512,
+2026-11-28T06:21:55.5541060Z           "cpuSeconds": 0.341031,
+2026-11-28T06:21:55.5541390Z           "evidenceTag": "SIMULATED_CALLBACK",
+2026-11-28T06:21:55.5541750Z           "finalCorrectionPPM": 9.179892887845043,
+2026-11-28T06:21:55.5542080Z           "finalFillMs": 25.0000062334462,
+2026-11-28T06:21:55.5542390Z           "gain": 0.8,
+2026-11-28T06:21:55.5542640Z           "initialDelayMs": 300,
+2026-11-28T06:21:55.5542950Z           "maximumStereoError": 0,
+2026-11-28T06:21:55.5543340Z           "nonSilentProducerCallbacks": 240002,
+2026-11-28T06:21:55.5543810Z           "outputChecksum": 1.6003101995022462,
+2026-11-28T06:21:55.5544060Z           "overruns": 0,
+2026-11-28T06:21:55.5544300Z           "producerCallbacks": 240002,
+2026-11-28T06:21:55.5557440Z           "producerFrames": 128,
+2026-11-28T06:21:55.5557690Z           "sampleRate": 48000,
+2026-11-28T06:21:55.5557930Z           "scheduledProducerCallbacks": 240002,
+2026-11-28T06:21:55.5558200Z           "tailRMS": 0.07071093572576796,
+2026-11-28T06:21:55.5558420Z           "underruns": 0,
+2026-11-28T06:21:55.5558610Z           "wallSeconds": 0.341148292,
+2026-11-28T06:21:55.5558810Z           "workloadID": "p1b-callback-v1"
+2026-11-28T06:21:55.5559000Z         },
+2026-11-28T06:21:55.5559130Z         {
+2026-11-28T06:21:55.5559270Z           "clockDriftPPM": 9.18,
+2026-11-28T06:21:55.5559460Z           "consumerBlocks": 60000,
+2026-11-28T06:21:55.5559670Z           "consumerCallbacks": 60000,
+2026-11-28T06:21:55.5559870Z           "consumerFrames": 512,
+2026-11-28T06:21:55.5560070Z           "cpuSeconds": 0.37152999999999997,
+2026-11-28T06:21:55.5560290Z           "evidenceTag": "SIMULATED_CALLBACK",
+2026-11-28T06:21:55.5560540Z           "finalCorrectionPPM": 9.179892887845043,
+2026-11-28T06:21:55.5560770Z           "finalFillMs": 25.0000062334462,
+2026-11-28T06:21:55.5560960Z           "gain": 0.8,
+2026-11-28T06:21:55.5561130Z           "initialDelayMs": 300,
+2026-11-28T06:21:55.5561490Z           "maximumStereoError": 0,
+2026-11-28T06:21:55.5561700Z           "nonSilentProducerCallbacks": 240002,
+2026-11-28T06:21:55.5561920Z           "outputChecksum": 1.6003101995022462,
+2026-11-28T06:21:55.5562110Z           "overruns": 0,
+2026-11-28T06:21:55.5562280Z           "producerCallbacks": 240002,
+2026-11-28T06:21:55.5562530Z           "producerFrames": 128,
+2026-11-28T06:21:55.5562710Z           "sampleRate": 48000,
+2026-11-28T06:21:55.5562900Z           "scheduledProducerCallbacks": 240002,
+2026-11-28T06:21:55.5563120Z           "tailRMS": 0.07071093572576796,
+2026-11-28T06:21:55.5563300Z           "underruns": 0,
+2026-11-28T06:21:55.5563470Z           "wallSeconds": 0.379751917,
+2026-11-28T06:21:55.5563660Z           "workloadID": "p1b-callback-v1"
+2026-11-28T06:21:55.5563840Z         },
+2026-11-28T06:21:55.5563950Z         {
+2026-11-28T06:21:55.5564080Z           "clockDriftPPM": 9.18,
+2026-11-28T06:21:55.5564270Z           "consumerBlocks": 60000,
+2026-11-28T06:21:55.5564460Z           "consumerCallbacks": 60000,
+2026-11-28T06:21:55.5564640Z           "consumerFrames": 512,
+2026-11-28T06:21:55.5564820Z           "cpuSeconds": 0.353365,
+2026-11-28T06:21:55.5565020Z           "evidenceTag": "SIMULATED_CALLBACK",
+2026-11-28T06:21:55.5565240Z           "finalCorrectionPPM": 9.179892887845043,
+2026-11-28T06:21:55.5565450Z           "finalFillMs": 25.0000062334462,
+2026-11-28T06:21:55.5565630Z           "gain": 0.8,
+2026-11-28T06:21:55.5565790Z           "initialDelayMs": 300,
+2026-11-28T06:21:55.5566050Z           "maximumStereoError": 0,
+2026-11-28T06:21:55.5566260Z           "nonSilentProducerCallbacks": 240002,
+2026-11-28T06:21:55.5566480Z           "outputChecksum": 1.6003101995022462,
+2026-11-28T06:21:55.5566670Z           "overruns": 0,
+2026-11-28T06:21:55.5566830Z           "producerCallbacks": 240002,
+2026-11-28T06:21:55.5567080Z           "producerFrames": 128,
+2026-11-28T06:21:55.5567260Z           "sampleRate": 48000,
+2026-11-28T06:21:55.5567460Z           "scheduledProducerCallbacks": 240002,
+2026-11-28T06:21:55.5567670Z           "tailRMS": 0.07071093572576796,
+2026-11-28T06:21:55.5567860Z           "underruns": 0,
+2026-11-28T06:21:55.5568020Z           "wallSeconds": 0.353579709,
+2026-11-28T06:21:55.5568210Z           "workloadID": "p1b-callback-v1"
+2026-11-28T06:21:55.5568400Z         }
+2026-11-28T06:21:55.5568510Z       ],
+2026-11-28T06:21:55.5568630Z       "candidate": [
+2026-11-28T06:21:55.5568770Z         {
+2026-11-28T06:21:55.5568910Z           "clockDriftPPM": 9.18,
+2026-11-28T06:21:55.5569090Z           "consumerBlocks": 60000,
+2026-11-28T06:21:55.5569280Z           "consumerCallbacks": 60000,
+2026-11-28T06:21:55.5569470Z           "consumerFrames": 512,
+2026-11-28T06:21:55.5569660Z           "cpuSeconds": 0.35275999999999996,
+2026-11-28T06:21:55.5569870Z           "evidenceTag": "SIMULATED_CALLBACK",
+2026-11-28T06:21:55.5570090Z           "finalCorrectionPPM": 9.179892887845043,
+2026-11-28T06:21:55.5570300Z           "finalFillMs": 25.0000062334462,
+2026-11-28T06:21:55.5570490Z           "gain": 0.8,
+2026-11-28T06:21:55.5570640Z           "initialDelayMs": 300,
+2026-11-28T06:21:55.5570830Z           "maximumStereoError": 0,
+2026-11-28T06:21:55.5571040Z           "nonSilentProducerCallbacks": 240002,
+2026-11-28T06:21:55.5571270Z           "outputChecksum": 1.6003101995022462,
+2026-11-28T06:21:55.5571460Z           "overruns": 0,
+2026-11-28T06:21:55.5571630Z           "producerCallbacks": 240002,
+2026-11-28T06:21:55.5571820Z           "producerFrames": 128,
+2026-11-28T06:21:55.5572010Z           "sampleRate": 48000,
+2026-11-28T06:21:55.5572200Z           "scheduledProducerCallbacks": 240002,
+2026-11-28T06:21:55.5572410Z           "tailRMS": 0.07071093572576796,
+2026-11-28T06:21:55.5572600Z           "underruns": 0,
+2026-11-28T06:21:55.5572760Z           "wallSeconds": 0.353645083,
+2026-11-28T06:21:55.5572950Z           "workloadID": "p1b-callback-v1"
+2026-11-28T06:21:55.5573130Z         },
+2026-11-28T06:21:55.5573250Z         {
+2026-11-28T06:21:55.5573510Z           "clockDriftPPM": 9.18,
+2026-11-28T06:21:55.5573690Z           "consumerBlocks": 60000,
+2026-11-28T06:21:55.5573880Z           "consumerCallbacks": 60000,
+2026-11-28T06:21:55.5574070Z           "consumerFrames": 512,
+2026-11-28T06:21:55.5574250Z           "cpuSeconds": 0.32538900000000004,
+2026-11-28T06:21:55.5574460Z           "evidenceTag": "SIMULATED_CALLBACK",
+2026-11-28T06:21:55.5574680Z           "finalCorrectionPPM": 9.179892887845043,
+2026-11-28T06:21:55.5574890Z           "finalFillMs": 25.0000062334462,
+2026-11-28T06:21:55.5575080Z           "gain": 0.8,
+2026-11-28T06:21:55.5575230Z           "initialDelayMs": 300,
+2026-11-28T06:21:55.5575420Z           "maximumStereoError": 0,
+2026-11-28T06:21:55.5575620Z           "nonSilentProducerCallbacks": 240002,
+2026-11-28T06:21:55.5575840Z           "outputChecksum": 1.6003101995022462,
+2026-11-28T06:21:55.5576040Z           "overruns": 0,
+2026-11-28T06:21:55.5576200Z           "producerCallbacks": 240002,
+2026-11-28T06:21:55.5576400Z           "producerFrames": 128,
+2026-11-28T06:21:55.5576580Z           "sampleRate": 48000,
+2026-11-28T06:21:55.5576780Z           "scheduledProducerCallbacks": 240002,
+2026-11-28T06:21:55.5576990Z           "tailRMS": 0.07071093572576796,
+2026-11-28T06:21:55.5577180Z           "underruns": 0,
+2026-11-28T06:21:55.5577350Z           "wallSeconds": 0.325388167,
+2026-11-28T06:21:55.5577550Z           "workloadID": "p1b-callback-v1"
+2026-11-28T06:21:55.5577730Z         },
+2026-11-28T06:21:55.5577840Z         {
+2026-11-28T06:21:55.5578030Z           "clockDriftPPM": 9.18,
+2026-11-28T06:21:55.5578210Z           "consumerBlocks": 60000,
+2026-11-28T06:21:55.5578400Z           "consumerCallbacks": 60000,
+2026-11-28T06:21:55.5578590Z           "consumerFrames": 512,
+2026-11-28T06:21:55.5578760Z           "cpuSeconds": 0.335243,
+2026-11-28T06:21:55.5578950Z           "evidenceTag": "SIMULATED_CALLBACK",
+2026-11-28T06:21:55.5579170Z           "finalCorrectionPPM": 9.179892887845043,
+2026-11-28T06:21:55.5579390Z           "finalFillMs": 25.0000062334462,
+2026-11-28T06:21:55.5579580Z           "gain": 0.8,
+2026-11-28T06:21:55.5579730Z           "initialDelayMs": 300,
+2026-11-28T06:21:55.5579920Z           "maximumStereoError": 0,
+2026-11-28T06:21:55.5580120Z           "nonSilentProducerCallbacks": 240002,
+2026-11-28T06:21:55.5580340Z           "outputChecksum": 1.6003101995022462,
+2026-11-28T06:21:55.5580530Z           "overruns": 0,
+2026-11-28T06:21:55.5580700Z           "producerCallbacks": 240002,
+2026-11-28T06:21:55.5580890Z           "producerFrames": 128,
+2026-11-28T06:21:55.5581070Z           "sampleRate": 48000,
+2026-11-28T06:21:55.5581270Z           "scheduledProducerCallbacks": 240002,
+2026-11-28T06:21:55.5581480Z           "tailRMS": 0.07071093572576796,
+2026-11-28T06:21:55.5581660Z           "underruns": 0,
+2026-11-28T06:21:55.5581820Z           "wallSeconds": 0.335257125,
+2026-11-28T06:21:55.5582010Z           "workloadID": "p1b-callback-v1"
+2026-11-28T06:21:55.5582190Z         },
+2026-11-28T06:21:55.5582300Z         {
+2026-11-28T06:21:55.5582430Z           "clockDriftPPM": 9.18,
+2026-11-28T06:21:55.5582610Z           "consumerBlocks": 60000,
+2026-11-28T06:21:55.5582800Z           "consumerCallbacks": 60000,
+2026-11-28T06:21:55.5582990Z           "consumerFrames": 512,
+2026-11-28T06:21:55.5583170Z           "cpuSeconds": 0.32503400000000005,
+2026-11-28T06:21:55.5583380Z           "evidenceTag": "SIMULATED_CALLBACK",
+2026-11-28T06:21:55.5583600Z           "finalCorrectionPPM": 9.179892887845043,
+2026-11-28T06:21:55.5583820Z           "finalFillMs": 25.0000062334462,
+2026-11-28T06:21:55.5584000Z           "gain": 0.8,
+2026-11-28T06:21:55.5584150Z           "initialDelayMs": 300,
+2026-11-28T06:21:55.5584330Z           "maximumStereoError": 0,
+2026-11-28T06:21:55.5584530Z           "nonSilentProducerCallbacks": 240002,
+2026-11-28T06:21:55.5584750Z           "outputChecksum": 1.6003101995022462,
+2026-11-28T06:21:55.5584950Z           "overruns": 0,
+2026-11-28T06:21:55.5585120Z           "producerCallbacks": 240002,
+2026-11-28T06:21:55.5585400Z           "producerFrames": 128,
+2026-11-28T06:21:55.5585580Z           "sampleRate": 48000,
+2026-11-28T06:21:55.5585770Z           "scheduledProducerCallbacks": 240002,
+2026-11-28T06:21:55.5585990Z           "tailRMS": 0.07071093572576796,
+2026-11-28T06:21:55.5586220Z           "underruns": 0,
+2026-11-28T06:21:55.5586390Z           "wallSeconds": 0.325108875,
+2026-11-28T06:21:55.5586580Z           "workloadID": "p1b-callback-v1"
+2026-11-28T06:21:55.5586760Z         },
+2026-11-28T06:21:55.5586880Z         {
+2026-11-28T06:21:55.5587010Z           "clockDriftPPM": 9.18,
+2026-11-28T06:21:55.5587190Z           "consumerBlocks": 60000,
+2026-11-28T06:21:55.5587380Z           "consumerCallbacks": 60000,
+2026-11-28T06:21:55.5587570Z           "consumerFrames": 512,
+2026-11-28T06:21:55.5587740Z           "cpuSeconds": 0.325282,
+2026-11-28T06:21:55.5587930Z           "evidenceTag": "SIMULATED_CALLBACK",
+2026-11-28T06:21:55.5588150Z           "finalCorrectionPPM": 9.179892887845043,
+2026-11-28T06:21:55.5588360Z           "finalFillMs": 25.0000062334462,
+2026-11-28T06:21:55.5588550Z           "gain": 0.8,
+2026-11-28T06:21:55.5588700Z           "initialDelayMs": 300,
+2026-11-28T06:21:55.5588880Z           "maximumStereoError": 0,
+2026-11-28T06:21:55.5589090Z           "nonSilentProducerCallbacks": 240002,
+2026-11-28T06:21:55.5589300Z           "outputChecksum": 1.6003101995022462,
+2026-11-28T06:21:55.5589500Z           "overruns": 0,
+2026-11-28T06:21:55.5589660Z           "producerCallbacks": 240002,
+2026-11-28T06:21:55.5590220Z           "producerFrames": 128,
+2026-11-28T06:21:55.5590390Z           "sampleRate": 48000,
+2026-11-28T06:21:55.5590590Z           "scheduledProducerCallbacks": 240002,
+2026-11-28T06:21:55.5590810Z           "tailRMS": 0.07071093572576796,
+2026-11-28T06:21:55.5591000Z           "underruns": 0,
+2026-11-28T06:21:55.5591170Z           "wallSeconds": 0.325285334,
+2026-11-28T06:21:55.5591620Z           "workloadID": "p1b-callback-v1"
+2026-11-28T06:21:55.5591900Z         },
+2026-11-28T06:21:55.5592050Z         {
+2026-11-28T06:21:55.5592230Z           "clockDriftPPM": 9.18,
+2026-11-28T06:21:55.5592450Z           "consumerBlocks": 60000,
+2026-11-28T06:21:55.5592660Z           "consumerCallbacks": 60000,
+2026-11-28T06:21:55.5592850Z           "consumerFrames": 512,
+2026-11-28T06:21:55.5593030Z           "cpuSeconds": 0.328025,
+2026-11-28T06:21:55.5593220Z           "evidenceTag": "SIMULATED_CALLBACK",
+2026-11-28T06:21:55.5593460Z           "finalCorrectionPPM": 9.179892887845043,
+2026-11-28T06:21:55.5593680Z           "finalFillMs": 25.0000062334462,
+2026-11-28T06:21:55.5593860Z           "gain": 0.8,
+2026-11-28T06:21:55.5594020Z           "initialDelayMs": 300,
+2026-11-28T06:21:55.5594200Z           "maximumStereoError": 0,
+2026-11-28T06:21:55.5594400Z           "nonSilentProducerCallbacks": 240002,
+2026-11-28T06:21:55.5594630Z           "outputChecksum": 1.6003101995022462,
+2026-11-28T06:21:55.5594820Z           "overruns": 0,
+2026-11-28T06:21:55.5594990Z           "producerCallbacks": 240002,
+2026-11-28T06:21:55.5595180Z           "producerFrames": 128,
+2026-11-28T06:21:55.5595360Z           "sampleRate": 48000,
+2026-11-28T06:21:55.5595560Z           "scheduledProducerCallbacks": 240002,
+2026-11-28T06:21:55.5595770Z           "tailRMS": 0.07071093572576796,
+2026-11-28T06:21:55.5595950Z           "underruns": 0,
+2026-11-28T06:21:55.5596120Z           "wallSeconds": 0.328095541,
+2026-11-28T06:21:55.5596310Z           "workloadID": "p1b-callback-v1"
+2026-11-28T06:21:55.5596490Z         },
+2026-11-28T06:21:55.5596610Z         {
+2026-11-28T06:21:55.5596740Z           "clockDriftPPM": 9.18,
+2026-11-28T06:21:55.5596920Z           "consumerBlocks": 60000,
+2026-11-28T06:21:55.5597100Z           "consumerCallbacks": 60000,
+2026-11-28T06:21:55.5597290Z           "consumerFrames": 512,
+2026-11-28T06:21:55.5597470Z           "cpuSeconds": 0.32519,
+2026-11-28T06:21:55.5597650Z           "evidenceTag": "SIMULATED_CALLBACK",
+2026-11-28T06:21:55.5597870Z           "finalCorrectionPPM": 9.179892887845043,
+2026-11-28T06:21:55.5598260Z           "finalFillMs": 25.0000062334462,
+2026-11-28T06:21:55.5598450Z           "gain": 0.8,
+2026-11-28T06:21:55.5598610Z           "initialDelayMs": 300,
+2026-11-28T06:21:55.5598790Z           "maximumStereoError": 0,
+2026-11-28T06:21:55.5598990Z           "nonSilentProducerCallbacks": 240002,
+2026-11-28T06:21:55.5599210Z           "outputChecksum": 1.6003101995022462,
+2026-11-28T06:21:55.5599410Z           "overruns": 0,
+2026-11-28T06:21:55.5599580Z           "producerCallbacks": 240002,
+2026-11-28T06:21:55.5599770Z           "producerFrames": 128,
+2026-11-28T06:21:55.5599940Z           "sampleRate": 48000,
+2026-11-28T06:21:55.5600130Z           "scheduledProducerCallbacks": 240002,
+2026-11-28T06:21:55.5600340Z           "tailRMS": 0.07071093572576796,
+2026-11-28T06:21:55.5600520Z           "underruns": 0,
+2026-11-28T06:21:55.5600690Z           "wallSeconds": 0.325226542,
+2026-11-28T06:21:55.5600880Z           "workloadID": "p1b-callback-v1"
+2026-11-28T06:21:55.5601050Z         }
+2026-11-28T06:21:55.5601170Z       ]
+2026-11-28T06:21:55.5601280Z     },
+2026-11-28T06:21:55.5601640Z     "timedRegion": "production P1-B producer/consumer IOProcs with preallocated stereo ABLs and synthetic host timestamps",
+2026-11-28T06:21:55.5602040Z     "covered": [
+2026-11-28T06:21:55.5602180Z       "RT active gates",
+2026-11-28T06:21:55.5602350Z       "tap extraction/peak/copy",
+2026-11-28T06:21:55.5602530Z       "ring reservation/write/read",
+2026-11-28T06:21:55.5602720Z       "PI drift controller",
+2026-11-28T06:21:55.5602940Z       "cubic ASRC",
+2026-11-28T06:21:55.5603090Z       "fractional delay",
+2026-11-28T06:21:55.5603240Z       "gain smoothing",
+2026-11-28T06:21:55.5603390Z       "output copy"
+2026-11-28T06:21:55.5603520Z     ],
+2026-11-28T06:21:55.5603660Z     "sameRenderedSignal": true,
+2026-11-28T06:21:55.5603820Z     "passed": true
+2026-11-28T06:21:55.5603960Z   },
+2026-11-28T06:21:55.5604070Z   "limits": {
+2026-11-28T06:21:55.5604240Z     "cpuMedianRatio": 1.1,
+2026-11-28T06:21:55.5604420Z     "wallMedianRatio": 1.15,
+2026-11-28T06:21:55.5604620Z     "fillP95DeltaMs": 0.001
+2026-11-28T06:21:55.5604790Z   },
+2026-11-28T06:21:55.5609700Z   "passed": true,
+2026-11-28T06:21:55.5610050Z   "interpretation": "Passing means within the stated CI regression bounds, not proof of zero performance change.",
+2026-11-28T06:21:55.5610420Z   "notMeasured": [
+2026-11-28T06:21:55.5610580Z     "HomePod acoustic synchronization",
+2026-11-28T06:21:55.5610790Z     "live HAL/AX route-switch latency",
+2026-11-28T06:21:55.5611020Z     "concurrent driver scheduling/real-time deadlines",
+2026-11-28T06:21:55.5611240Z     "power usage",
+2026-11-28T06:21:55.5611390Z     "physical sleep/reconnect"
+2026-11-28T06:21:55.5611550Z   ]
+2026-11-28T06:21:55.5611670Z }
+2026-11-28T06:21:55.5656810Z ##[group]Run ./tools/build-app-bundle.sh
+2026-11-28T06:21:55.5657180Z [36;1m./tools/build-app-bundle.sh[0m
+2026-11-28T06:21:55.5657450Z [36;1mcodesign --verify --deep --strict build/AirSync.app[0m
+2026-11-28T06:21:55.5693070Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-28T06:21:55.5693330Z ##[endgroup]
+2026-11-28T06:21:55.6190830Z Building AirSyncMenuBar (release)...
+2026-11-28T06:21:56.4829420Z [0/1] Planning build
+2026-11-28T06:21:56.4862250Z Building for production...
+2026-11-28T06:21:56.6335990Z [0/2] Write swift-version--79AA4F9932D1E87A.txt
+2026-11-28T06:22:09.5619580Z [2/3] Compiling AirSyncCore AcousticCalibrator.swift
+2026-11-28T06:22:12.9567610Z [3/5] Compiling AirSyncMenuBar AirSyncMenuBarApp.swift
+2026-11-28T06:22:12.9602550Z [3/5] Write Objects.LinkFileList
+2026-11-28T06:22:13.6390190Z [4/5] Linking AirSyncMenuBar
+2026-11-28T06:22:13.6406480Z Build of product 'AirSyncMenuBar' complete! (17.22s)
+2026-11-28T06:22:18.4290950Z Signing bundle with identity: -
+2026-11-28T06:22:18.4384420Z /Users/runner/work/AirSync/AirSync/build/AirSync.app: replacing existing signature
+2026-11-28T06:22:18.4651650Z Built signed bundle at: /Users/runner/work/AirSync/AirSync/build/AirSync.app
+2026-11-28T06:22:18.5055920Z ##[group]Run actions/upload-artifact@v4
+2026-11-28T06:22:18.5056200Z with:
+2026-11-28T06:22:18.5056470Z   name: airsync-ci-evidence
+2026-11-28T06:22:18.5056710Z   path: build/ci-evidence/
+2026-11-28T06:22:18.5056990Z   if-no-files-found: warn
+2026-11-28T06:22:18.5057220Z   compression-level: 6
+2026-11-28T06:22:18.5057500Z   overwrite: false
+2026-11-28T06:22:18.5057750Z   include-hidden-files: false
+2026-11-28T06:22:18.5058030Z ##[endgroup]
+2026-11-28T06:22:18.9058160Z (node:7262) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-11-28T06:22:18.9060320Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-11-28T06:22:18.9128800Z With the provided path, there will be 8 files uploaded
+2026-11-28T06:22:18.9134570Z Artifact name is valid!
+2026-11-28T06:22:18.9135580Z Root directory input is valid!
+2026-11-28T06:22:19.2191590Z Beginning upload of artifact content to blob storage
+2026-11-28T06:22:19.2499720Z (node:7262) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+2026-11-28T06:22:19.4294880Z Uploaded bytes 17377
+2026-11-28T06:22:19.4724440Z Finished uploading artifact content to blob storage!
+2026-11-28T06:22:19.4726310Z SHA256 digest of uploaded artifact zip is 0eb03374e481aee41d980a680a55a315a32f042be1caee1d242fb30d94cc5dad
+2026-11-28T06:22:19.4727710Z Finalizing artifact upload
+2026-11-28T06:22:19.8295020Z Artifact airsync-ci-evidence.zip successfully finalized. Artifact ID 15251373613
+2026-11-28T06:22:19.8297040Z Artifact airsync-ci-evidence has been successfully uploaded! Final size is 17377 bytes. Artifact ID is 15251373613
+2026-11-28T06:22:19.8308750Z Artifact download URL: https://github.com/VailElla/AirSync/actions/runs/46116012148/artifacts/15251373613
+2026-11-28T06:22:19.8592940Z Post job cleanup.
+2026-11-28T06:22:19.9586650Z [command]/opt/homebrew/bin/git version
+2026-11-28T06:22:19.9668080Z git version 2.56.1
+2026-11-28T06:22:19.9686660Z Copying '/Users/runner/.gitconfig' to '/Users/runner/work/_temp/fced0e16-28f3-426f-b187-492a4d3b29a7/.gitconfig'
+2026-11-28T06:22:19.9693410Z Temporarily overriding HOME='/Users/runner/work/_temp/fced0e16-28f3-426f-b187-492a4d3b29a7' before making global git config changes
+2026-11-28T06:22:19.9694170Z Adding repository directory to the temporary git global config as a safe directory
+2026-11-28T06:22:19.9696580Z [command]/opt/homebrew/bin/git config --global --add safe.directory /Users/runner/work/AirSync/AirSync
+2026-11-28T06:22:19.9768130Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-28T06:22:19.9833920Z [command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-28T06:22:20.0641680Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-28T06:22:20.0701800Z [command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-28T06:22:20.1523650Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-28T06:22:20.1585670Z [command]/opt/homebrew/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-28T06:22:20.2594320Z Cleaning up orphan processes
+2026-11-28T06:22:21.4956120Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4, actions/upload-artifact@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/

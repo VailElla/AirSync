@@ -1,6 +1,12 @@
 # AGENTS.md — AirSync Handoff & Experimental Reproduction Guide
 
-## Current R&D Status (2026-11-28)
+## PR #1 review handoff (2026-11-28)
+
+Read [docs/PR1_AUDIT.md](docs/PR1_AUDIT.md) for the current identity, lifecycle, calibration and DSP changes and revision-specific evidence. The hardware milestones below were already recorded at `f04cb8cb53035995ec64c7791c2d2a0699d41c4a`; they are historical, not proof for the repaired revision. The original single-offset soak acceptance is insufficient to disambiguate signed arrival error, so its acoustic conclusions require revalidation using the current three-offset tool. Preserve the original raw files.
+
+Current-review physical HomePod routing, audio quality, acoustic synchronization, CPU/RSS, physical reconnect and sleep/wake remain `NOT_VERIFIED` until executed on a real Mac and HomePod. Report `MACOS_CI`, `SIMULATED` and `REAL_DEVICE` separately. Never substitute the first AirPlay device or a generic UID for confirmation of the selected physical receiver. Unknown pending AX actions block further automatic route writes until native-picker confirmation.
+
+## Historical R&D Status (2026-11-28)
 
 - **Repository:** `<repo-root>` (Swift 6 SPM package, macOS 27.2 Build `26B118`, Apple M4 Pro `Mac16,7`, HomePod 2 (`HomePod-2`) `AudioAccessory6,1` / OS `27.2.1`)
 - **Milestones Completed:**
@@ -19,25 +25,27 @@
 ## Quick Commands
 
 ```bash
-# 1. Build & run all 26 unit/regression tests (release)
+# 1. Build & run the complete unit/regression suite (release)
 swift test -c release
 
 # 2. Read-only environment + HAL + 12s dual-clock probe (no TCC needed)
 ./tools/probe-env.sh
 
 # 3. Accelerated 60-minute DSP & state-machine simulation (no TCC needed)
-.build/release/airsync --simulate-60m --json-out docs/evidence/m2-sim-60m.json
+.build/release/airsync --simulate-60m --json-out /tmp/airsync-current-simulation.json
 
 # 4. Build & install signed MenuBarExtra app bundle to /Applications/AirSync.app
 ./tools/build-app-bundle.sh --install
 
 # 5. Live dual-output with optional one-shot acoustic calibration
-.build/release/airsync --mode p1-ring --delay-ms auto --calibrate
+.build/release/airsync --list-homepods
+export AIRSYNC_HOMEPOD_ID="AA:BB:CC:DD:EE:FF" # replace with the selected device ID
+.build/release/airsync --homepod-device-id "$AIRSYNC_HOMEPOD_ID" --mode p1-ring --delay-ms auto --calibrate
 
 # 6. Reproducible continuous real-device soak with periodic acoustic checks
-caffeinate -i python3 tools/soak-driver.py --mode p1-ring --duration-sec 3660 \
+caffeinate -i python3 tools/soak-driver.py --homepod-device-id "$AIRSYNC_HOMEPOD_ID" --mode p1-ring --duration-sec 3660 \
     --probe-interval-sec 600 --calibrate \
-    --out-json docs/evidence/real-soak-60m-p1-ring.json \
+    --out-json /tmp/airsync-current-soak.json \
     --telemetry-jsonl /tmp/soak-60m.jsonl
 ```
 
@@ -47,5 +55,5 @@ caffeinate -i python3 tools/soak-driver.py --mode p1-ring --duration-sec 3660 \
 2. **Always run `AudioDeviceCreateIOProcID` / `AudioDeviceStart` off `@MainActor`** — macOS 27.2 blocks synchronously inside `AudioDeviceCreateIOProcID` while awaiting TCC approval.
 3. **Never double-apply drift compensation** — when `kAudioSubTapDriftCompensationKey` is `true` (`p1SingleAggregate`), software ASRC must remain bypassed (`halDriftCorrectionActive = true`).
 4. **Always scope `CATapDescription` to `homepodUID` (`stream = 0`, `isMixdown = false`)** when targeting HomePod — global taps capture `DefaultSystemOutputDevice` (`BuiltInSpeakerDevice`) and cause a `+350 ms` echo on macOS alert sounds.
-5. **Never switch `DefaultOutputDevice` away from `AirPlay` without a verified return path** — `AVOutputContext` system re-routing requires a private Apple entitlement; preserve user's live HomePod connection and always restore initial volume on exit.
+5. **Never switch `DefaultOutputDevice` away from `AirPlay` without a verified return path** — `AVOutputContext` system re-routing requires a private Apple entitlement; preserve the user's live HomePod connection. Restore volume only for the still-owned verified UID; never restore a captured value to whichever receiver happens to be default at exit.
 6. **Respect low-volume testing & TCC boundaries** — keep calibration chirp amplitude low (`0.20–0.30`), never open the microphone during normal playback, never bypass TCC/DRM, and never modify `com.apple.airplay` root preferences in production.

@@ -1,0 +1,323 @@
+Building for debugging...
+[0/27] Write sources
+[0/27] Write route-probe-entitlement.plist
+[0/27] Write airsync-entitlement.plist
+[0/27] Write sources
+[0/27] Write acoustic-bench-entitlement.plist
+[6/27] /Users/runner/work/AirSync/AirSync/.build/arm64-apple-macosx/debug/AirSyncPackageTests.derived/runner.swift
+[6/27] Write AirSyncMenuBar-entitlement.plist
+[6/27] Write sources
+[12/27] Write swift-version--79AA4F9932D1E87A.txt
+[14/41] Compiling AirSyncCore HALMonitor.swift
+[15/41] Compiling AirSyncCore HALProber.swift
+[16/41] Compiling AirSyncCore HALPropertyListenerRegistry.swift
+[17/41] Compiling AirSyncCore L10n.swift
+[18/41] Compiling AirSyncCore AirPlayRouteSwitcher.swift
+[19/41] Compiling AirSyncCore ClockBenchProber.swift
+[20/41] Emitting module AirSyncCore
+[21/41] Compiling AirSyncCore AcousticCalibrator.swift
+[22/41] Compiling AirSyncCore AcousticCorrelator.swift
+[23/41] Compiling AirSyncCore ClockDriftController.swift
+[24/41] Compiling AirSyncCore FractionalDelayLine.swift
+[25/41] Compiling AirSyncCore GainSmoother.swift
+[26/41] Compiling AirSyncCore LatencyEstimator.swift
+[27/41] Compiling AirSyncCore SPSCRingBuffer.swift
+[28/47] Compiling AirSyncCore DualOutputEngine.swift
+[29/47] Compiling AirSyncCore MultiOutputProber.swift
+[30/47] Compiling AirSyncCore TapProber.swift
+[31/47] Compiling AirSyncCore VolumeFollower.swift
+[32/47] Compiling AirSyncCore CalibrationProfileStore.swift
+[33/47] Compiling AirSyncCore SyncStateMachine.swift
+[34/53] Emitting module route_probe
+[35/53] Compiling route_probe main.swift
+[36/55] Emitting module acoustic_bench
+[37/55] Compiling acoustic_bench main.swift
+[38/63] Emitting module airsync
+[39/63] Compiling airsync main.swift
+[39/63] Write Objects.LinkFileList
+[42/63] Linking route-probe
+[43/63] Linking airsync
+[44/63] Applying route-probe
+[45/63] Applying airsync
+[46/63] Linking acoustic-bench
+[47/63] Applying acoustic-bench
+[49/63] Compiling AirSyncMenuBar AirSyncMenuBarApp.swift
+[50/63] Emitting module AirSyncMenuBar
+[50/63] Write Objects.LinkFileList
+[51/63] Linking AirSyncMenuBar
+[52/63] Applying AirSyncMenuBar
+[54/63] Emitting module AirSyncCoreTests
+[55/66] Compiling AirSyncCoreTests RTCallbackBenchmarkTests.swift
+[56/66] Compiling AirSyncCoreTests RingCopyRegressionTests.swift
+[57/66] Compiling AirSyncCoreTests RouteSafetyTests.swift
+[58/66] Compiling AirSyncCoreTests EngineLifecycleRegressionTests.swift
+[59/66] Compiling AirSyncCoreTests HALProberTests.swift
+[60/66] Compiling AirSyncCoreTests HALPropertyListenerRegistryTests.swift
+[61/66] Compiling AirSyncCoreTests AudioSafetyRegressionTests.swift
+[62/66] Compiling AirSyncCoreTests CalibrationProfileTests.swift
+[63/66] Compiling AirSyncCoreTests DSPUnitTests.swift
+[64/66] Compiling AirSyncCoreTests DiagnosticProbeTests.swift
+[65/68] Compiling AirSyncPackageTests runner.swift
+[66/68] Emitting module AirSyncPackageTests
+[66/68] Write Objects.LinkFileList
+[67/68] Linking AirSyncPackageTests
+Build complete! (24.83s)
+Test Suite 'Selected tests' started at 2026-11-28 06:20:31.115.
+Test Suite 'AirSyncPackageTests.xctest' started at 2026-11-28 06:20:31.120.
+Test Suite 'AudioSafetyRegressionTests' started at 2026-11-28 06:20:31.120.
+Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testConcurrentOverrunCannotTearStereoFrames]' started.
+Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testConcurrentOverrunCannotTearStereoFrames]' passed (2.993 seconds).
+Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testCorrelatorRejectsNonFiniteParametersWithoutTrapping]' started.
+Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testCorrelatorRejectsNonFiniteParametersWithoutTrapping]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testExternalMuteDoesNotOverwriteLocalVolumeBalance]' started.
+Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testExternalMuteDoesNotOverwriteLocalVolumeBalance]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testExternalVolumeStepDoesNotUnmuteIndependentLocalMute]' started.
+Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testExternalVolumeStepDoesNotUnmuteIndependentLocalMute]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testIdleControllerRejectsWritesDuringEngineOwnership]' started.
+Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testIdleControllerRejectsWritesDuringEngineOwnership]' passed (0.050 seconds).
+Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testIndependentHomePodZeroVolumeDoesNotMuteLocalPath]' started.
+Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testIndependentHomePodZeroVolumeDoesNotMuteLocalPath]' passed (0.001 seconds).
+Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testIndependentPrimaryMuteSurvivesEchoGuardExpiry]' started.
+Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testIndependentPrimaryMuteSurvivesEchoGuardExpiry]' passed (0.001 seconds).
+Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testInvalidAcousticInputsFailBeforeMicrophoneAccess]' started.
+Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testInvalidAcousticInputsFailBeforeMicrophoneAccess]' passed (0.012 seconds).
+Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testKeyboardVolumeZeroAndBackMirrorsSilenceTransition]' started.
+Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testKeyboardVolumeZeroAndBackMirrorsSilenceTransition]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testNonFiniteASRCRatioFallsBackToExactRate]' started.
+Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testNonFiniteASRCRatioFallsBackToExactRate]' passed (0.001 seconds).
+Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testNonFiniteDelayGainAndDriftConfigurationStayFinite]' started.
+Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testNonFiniteDelayGainAndDriftConfigurationStayFinite]' passed (0.002 seconds).
+Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testOversizedReadNeverReturnsOverwrittenRingHistory]' started.
+Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testOversizedReadNeverReturnsOverwrittenRingHistory]' passed (0.004 seconds).
+Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testUnavailableHardwareIsNotAnUnmuteEvent]' started.
+Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testUnavailableHardwareIsNotAnUnmuteEvent]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testUnchangedHALNotificationsPreserveIndependentControls]' started.
+Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testUnchangedHALNotificationsPreserveIndependentControls]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testWAVEncoderSanitizesNonFiniteSamples]' started.
+Test Case '-[AirSyncCoreTests.AudioSafetyRegressionTests testWAVEncoderSanitizesNonFiniteSamples]' passed (0.000 seconds).
+Test Suite 'AudioSafetyRegressionTests' passed at 2026-11-28 06:20:34.188.
+	 Executed 15 tests, with 0 failures (0 unexpected) in 3.066 (3.068) seconds
+Test Suite 'CalibrationProfileTests' started at 2026-11-28 06:20:34.188.
+Test Case '-[AirSyncCoreTests.CalibrationProfileTests testCalibrationIsIsolatedByPhysicalReceiverPairModeAndFormat]' started.
+Test Case '-[AirSyncCoreTests.CalibrationProfileTests testCalibrationIsIsolatedByPhysicalReceiverPairModeAndFormat]' passed (0.003 seconds).
+Test Case '-[AirSyncCoreTests.CalibrationProfileTests testCorruptAndLegacyUnscopedPreferencesNeverApply]' started.
+Test Case '-[AirSyncCoreTests.CalibrationProfileTests testCorruptAndLegacyUnscopedPreferencesNeverApply]' passed (0.002 seconds).
+Test Case '-[AirSyncCoreTests.CalibrationProfileTests testExpiryFutureTimestampAndInvalidOffsetsAreRejected]' started.
+Test Case '-[AirSyncCoreTests.CalibrationProfileTests testExpiryFutureTimestampAndInvalidOffsetsAreRejected]' passed (0.002 seconds).
+Test Case '-[AirSyncCoreTests.CalibrationProfileTests testInvalidationRemovesPairVariantsAndPreservesOtherReceivers]' started.
+Test Case '-[AirSyncCoreTests.CalibrationProfileTests testInvalidationRemovesPairVariantsAndPreservesOtherReceivers]' passed (0.003 seconds).
+Test Case '-[AirSyncCoreTests.CalibrationProfileTests testLateAcknowledgementCannotResurrectAnInvalidatedProfileAcrossFormats]' started.
+Test Case '-[AirSyncCoreTests.CalibrationProfileTests testLateAcknowledgementCannotResurrectAnInvalidatedProfileAcrossFormats]' passed (0.003 seconds).
+Test Case '-[AirSyncCoreTests.CalibrationProfileTests testManualTrimIsScopedAndInvalidatedWithCalibration]' started.
+Test Case '-[AirSyncCoreTests.CalibrationProfileTests testManualTrimIsScopedAndInvalidatedWithCalibration]' passed (0.002 seconds).
+Test Suite 'CalibrationProfileTests' passed at 2026-11-28 06:20:34.202.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.014 (0.015) seconds
+Test Suite 'DSPUnitTests' started at 2026-11-28 06:20:34.202.
+Test Case '-[AirSyncCoreTests.DSPUnitTests testAcousticCalibratorRejectsStationaryEchoAliasingAndNoisyBurstSpread]' started.
+Test Case '-[AirSyncCoreTests.DSPUnitTests testAcousticCalibratorRejectsStationaryEchoAliasingAndNoisyBurstSpread]' passed (0.001 seconds).
+Test Case '-[AirSyncCoreTests.DSPUnitTests testAcousticCalibratorTwoOffsetSolverAndWAVEncoder]' started.
+Test Case '-[AirSyncCoreTests.DSPUnitTests testAcousticCalibratorTwoOffsetSolverAndWAVEncoder]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.DSPUnitTests testAcousticCorrelatorDualPeakAndProbeOffsetCalibration]' started.
+Test Case '-[AirSyncCoreTests.DSPUnitTests testAcousticCorrelatorDualPeakAndProbeOffsetCalibration]' passed (0.069 seconds).
+Test Case '-[AirSyncCoreTests.DSPUnitTests testClockDriftHALBypassGuard]' started.
+Test Case '-[AirSyncCoreTests.DSPUnitTests testClockDriftHALBypassGuard]' passed (0.001 seconds).
+Test Case '-[AirSyncCoreTests.DSPUnitTests testDualOutputEngineSignedDelayAndAutoAlignmentNoDoubleTrimOrRingSub]' started.
+Test Case '-[AirSyncCoreTests.DSPUnitTests testDualOutputEngineSignedDelayAndAutoAlignmentNoDoubleTrimOrRingSub]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.DSPUnitTests testFractionalDelayLineClickFreeLargeJumpAndClamping]' started.
+Test Case '-[AirSyncCoreTests.DSPUnitTests testFractionalDelayLineClickFreeLargeJumpAndClamping]' passed (0.014 seconds).
+Test Case '-[AirSyncCoreTests.DSPUnitTests testFractionalDelayLineIntegerAndSubSampleAccuracy]' started.
+Test Case '-[AirSyncCoreTests.DSPUnitTests testFractionalDelayLineIntegerAndSubSampleAccuracy]' passed (0.042 seconds).
+Test Case '-[AirSyncCoreTests.DSPUnitTests testFractionalDelayLineSubSampleBelowOneNoGhostEcho]' started.
+Test Case '-[AirSyncCoreTests.DSPUnitTests testFractionalDelayLineSubSampleBelowOneNoGhostEcho]' passed (0.001 seconds).
+Test Case '-[AirSyncCoreTests.DSPUnitTests testGainSmootherFadeInAndMute]' started.
+Test Case '-[AirSyncCoreTests.DSPUnitTests testGainSmootherFadeInAndMute]' passed (0.003 seconds).
+Test Case '-[AirSyncCoreTests.DSPUnitTests testLatencyEstimatorMacOS27NoDoubleCountAndLocalSlowerRejection]' started.
+Test Case '-[AirSyncCoreTests.DSPUnitTests testLatencyEstimatorMacOS27NoDoubleCountAndLocalSlowerRejection]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.DSPUnitTests testP1RingConcurrentProducerConsumerNoScratchCorruption]' started.
+Test Case '-[AirSyncCoreTests.DSPUnitTests testP1RingConcurrentProducerConsumerNoScratchCorruption]' passed (1.937 seconds).
+Test Case '-[AirSyncCoreTests.DSPUnitTests testP1RingConsumerNonMonotonicHostTimeGuard]' started.
+Test Case '-[AirSyncCoreTests.DSPUnitTests testP1RingConsumerNonMonotonicHostTimeGuard]' passed (0.016 seconds).
+Test Case '-[AirSyncCoreTests.DSPUnitTests testP1RingConsumerStartupGatePreventsUnderrunsBeforeProducerStarts]' started.
+Test Case '-[AirSyncCoreTests.DSPUnitTests testP1RingConsumerStartupGatePreventsUnderrunsBeforeProducerStarts]' passed (0.017 seconds).
+Test Case '-[AirSyncCoreTests.DSPUnitTests testP1RingConsumerZeroHostTimeGuardAndResampledUnderrunClamp]' started.
+Test Case '-[AirSyncCoreTests.DSPUnitTests testP1RingConsumerZeroHostTimeGuardAndResampledUnderrunClamp]' passed (0.006 seconds).
+Test Case '-[AirSyncCoreTests.DSPUnitTests testP2MutedFanOutDelaysHomePodWhenLocalSlowerAndSupportsPlanarSpan]' started.
+Test Case '-[AirSyncCoreTests.DSPUnitTests testP2MutedFanOutDelaysHomePodWhenLocalSlowerAndSupportsPlanarSpan]' passed (0.018 seconds).
+Test Case '-[AirSyncCoreTests.DSPUnitTests testRingBufferCubicASRCSineContinuity]' started.
+Test Case '-[AirSyncCoreTests.DSPUnitTests testRingBufferCubicASRCSineContinuity]' passed (0.022 seconds).
+Test Case '-[AirSyncCoreTests.DSPUnitTests testRingBufferEmptyAndZeroLength]' started.
+Test Case '-[AirSyncCoreTests.DSPUnitTests testRingBufferEmptyAndZeroLength]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.DSPUnitTests testRingBufferOverrunRecoveryAndMonoDuplication]' started.
+Test Case '-[AirSyncCoreTests.DSPUnitTests testRingBufferOverrunRecoveryAndMonoDuplication]' passed (0.001 seconds).
+Test Case '-[AirSyncCoreTests.DSPUnitTests testRingBufferWrapAroundAndIndependentReaders]' started.
+Test Case '-[AirSyncCoreTests.DSPUnitTests testRingBufferWrapAroundAndIndependentReaders]' passed (0.025 seconds).
+Test Case '-[AirSyncCoreTests.DSPUnitTests testSyncStateMachine15DisconnectReconnectCyclesAndTCCAndSleep]' started.
+Test Case '-[AirSyncCoreTests.DSPUnitTests testSyncStateMachine15DisconnectReconnectCyclesAndTCCAndSleep]' passed (0.001 seconds).
+Test Case '-[AirSyncCoreTests.DSPUnitTests testSyncStateMachineInteractiveCalibrationSuccessAndFailure]' started.
+Test Case '-[AirSyncCoreTests.DSPUnitTests testSyncStateMachineInteractiveCalibrationSuccessAndFailure]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.DSPUnitTests testSyncStateMachineLocalDeviceReconnectFailurePreservesHomePodAndHandlesChangedOrAbsentHomePod]' started.
+Test Case '-[AirSyncCoreTests.DSPUnitTests testSyncStateMachineLocalDeviceReconnectFailurePreservesHomePodAndHandlesChangedOrAbsentHomePod]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.DSPUnitTests testSyncStateMachineReconnectWithIOProcCreatingAndSleepFromFallback]' started.
+Test Case '-[AirSyncCoreTests.DSPUnitTests testSyncStateMachineReconnectWithIOProcCreatingAndSleepFromFallback]' passed (0.001 seconds).
+Test Case '-[AirSyncCoreTests.DSPUnitTests testSyncStateMachineTransientReconnectFailureRecovery]' started.
+Test Case '-[AirSyncCoreTests.DSPUnitTests testSyncStateMachineTransientReconnectFailureRecovery]' passed (0.000 seconds).
+Test Suite 'DSPUnitTests' passed at 2026-11-28 06:20:36.381.
+	 Executed 24 tests, with 0 failures (0 unexpected) in 2.177 (2.178) seconds
+Test Suite 'DiagnosticProbeTests' started at 2026-11-28 06:20:36.381.
+Test Case '-[AirSyncCoreTests.DiagnosticProbeTests testCaptureGateRequiresOldCallbackToDrainAndRejectsLateEntry]' started.
+Test Case '-[AirSyncCoreTests.DiagnosticProbeTests testCaptureGateRequiresOldCallbackToDrainAndRejectsLateEntry]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.DiagnosticProbeTests testDurationsRejectNonfiniteValuesBeforeAllocationOrSleep]' started.
+Test Case '-[AirSyncCoreTests.DiagnosticProbeTests testDurationsRejectNonfiniteValuesBeforeAllocationOrSleep]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.DiagnosticProbeTests testProbeFloatFormatsRejectUnsafeInterpretations]' started.
+Test Case '-[AirSyncCoreTests.DiagnosticProbeTests testProbeFloatFormatsRejectUnsafeInterpretations]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.DiagnosticProbeTests testRelativeClockDriftNormalizesDifferentNominalRates]' started.
+Test Case '-[AirSyncCoreTests.DiagnosticProbeTests testRelativeClockDriftNormalizesDifferentNominalRates]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.DiagnosticProbeTests testRetainedClientDataOnlyReleasesAfterConfirmedUnregistration]' started.
+Test Case '-[AirSyncCoreTests.DiagnosticProbeTests testRetainedClientDataOnlyReleasesAfterConfirmedUnregistration]' passed (0.000 seconds).
+Test Suite 'DiagnosticProbeTests' passed at 2026-11-28 06:20:36.382.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.001 (0.002) seconds
+Test Suite 'EngineLifecycleRegressionTests' started at 2026-11-28 06:20:36.382.
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testActualRingCallbacksExposeUnsafeLargeBlocksAndPhaseCombinations]' started.
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testActualRingCallbacksExposeUnsafeLargeBlocksAndPhaseCombinations]' passed (0.934 seconds).
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testAlignmentRejectsNonfiniteAndTotalRangeViolationsWithoutClamping]' started.
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testAlignmentRejectsNonfiniteAndTotalRangeViolationsWithoutClamping]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testAtomicAlignmentAcceptsValidFinalPairWithoutInvalidIntermediateState]' started.
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testAtomicAlignmentAcceptsValidFinalPairWithoutInvalidIntermediateState]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testCanceledGenerationCannotBeRevivedByNewStart]' started.
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testCanceledGenerationCannotBeRevivedByNewStart]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testEffectiveDelayMustBePhysicallyRealizableWithoutSilentClamp]' started.
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testEffectiveDelayMustBePhysicallyRealizableWithoutSilentClamp]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testFallbackRecognizesDeadOwnedDefaultButPreservesExternalSelectionAndReusedIDs]' started.
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testFallbackRecognizesDeadOwnedDefaultButPreservesExternalSelectionAndReusedIDs]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testFloatIORejectsIntegerAndBigEndianBuffersBeforeStartingIOProc]' started.
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testFloatIORejectsIntegerAndBigEndianBuffersBeforeStartingIOProc]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testFormatChangeCancelsCalibrationAndUsesReconnectLifecycle]' started.
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testFormatChangeCancelsCalibrationAndUsesReconnectLifecycle]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testIndependentPipelineAndCalibrationGenerationsRejectOldCleanup]' started.
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testIndependentPipelineAndCalibrationGenerationsRejectOldCleanup]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testInvalidCalibrationCannotChangeActiveStateOrInjectNaN]' started.
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testInvalidCalibrationCannotChangeActiveStateOrInjectNaN]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testLateConsumerCallbackAfterTeardownEmitsSilence]' started.
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testLateConsumerCallbackAfterTeardownEmitsSilence]' passed (0.003 seconds).
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testMonitorCannotAdvertiseHealthWithoutRequiredDefaultRouteListener]' started.
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testMonitorCannotAdvertiseHealthWithoutRequiredDefaultRouteListener]' passed (0.003 seconds).
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testMonitorRemovalFailureDoesNotRegisterDuplicateListenersAcrossGenerations]' started.
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testMonitorRemovalFailureDoesNotRegisterDuplicateListenersAcrossGenerations]' passed (0.001 seconds).
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testMonitorSerializesConcurrentRestartAndStopWithoutDuplicates]' started.
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testMonitorSerializesConcurrentRestartAndStopWithoutDuplicates]' passed (0.003 seconds).
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testNominalSampleRateAcceptsContinuousRangesAndRejectsNonfiniteRates]' started.
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testNominalSampleRateAcceptsContinuousRangesAndRejectsNonfiniteRates]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testRingCallbackBudgetIncludesBothIndependentBlocksAndInterpolationMargin]' started.
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testRingCallbackBudgetIncludesBothIndependentBlocksAndInterpolationMargin]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testRouteMonitorIncludesStreamReplacementSafetyOffsetAndGlobalBufferSize]' started.
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testRouteMonitorIncludesStreamReplacementSafetyOffsetAndGlobalBufferSize]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testRuntimeOversizedOrUnsupportedOutputStopsBeforeReadingAndAlwaysSilences]' started.
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testRuntimeOversizedOrUnsupportedOutputStopsBeforeReadingAndAlwaysSilences]' passed (0.009 seconds).
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testRuntimeUnexpectedProducerLayoutCannotWriteCorruptedSamples]' started.
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testRuntimeUnexpectedProducerLayoutCannotWriteCorruptedSamples]' passed (0.003 seconds).
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testStereoLayoutValidationRejectsAmbiguousMultibufferInterleaving]' started.
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testStereoLayoutValidationRejectsAmbiguousMultibufferInterleaving]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testStoppedAndSleepingSessionsRejectLateStartupAndCalibration]' started.
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testStoppedAndSleepingSessionsRejectLateStartupAndCalibration]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testStoppedEngineAlwaysAcknowledgesAlignmentRequestsWithoutConfiguration]' started.
+Test Case '-[AirSyncCoreTests.EngineLifecycleRegressionTests testStoppedEngineAlwaysAcknowledgesAlignmentRequestsWithoutConfiguration]' passed (0.000 seconds).
+Test Suite 'EngineLifecycleRegressionTests' passed at 2026-11-28 06:20:37.343.
+	 Executed 22 tests, with 0 failures (0 unexpected) in 0.959 (0.960) seconds
+Test Suite 'HALProberTests' started at 2026-11-28 06:20:37.343.
+Test Case '-[AirSyncCoreTests.HALProberTests testBonjourAirPlayClassificationAndTargetNameMatching]' started.
+Test Case '-[AirSyncCoreTests.HALProberTests testBonjourAirPlayClassificationAndTargetNameMatching]' passed (0.001 seconds).
+Test Case '-[AirSyncCoreTests.HALProberTests testDualOutputConfigDefaultsBackwardsCompatible]' started.
+Test Case '-[AirSyncCoreTests.HALProberTests testDualOutputConfigDefaultsBackwardsCompatible]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.HALProberTests testFourCCPrintableAndHex]' started.
+Test Case '-[AirSyncCoreTests.HALProberTests testFourCCPrintableAndHex]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.HALProberTests testLocalizationAutoDetectionAndAllLanguagesPopulated]' started.
+Test Case '-[AirSyncCoreTests.HALProberTests testLocalizationAutoDetectionAndAllLanguagesPopulated]' passed (0.002 seconds).
+Test Case '-[AirSyncCoreTests.HALProberTests testMissingRouteRowStopsAtDiscoveryTimeout]' started.
+Test Case '-[AirSyncCoreTests.HALProberTests testMissingRouteRowStopsAtDiscoveryTimeout]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.HALProberTests testRouteStageDoesNotRestartDeadlineAfterSuccessfulPress]' started.
+Test Case '-[AirSyncCoreTests.HALProberTests testRouteStageDoesNotRestartDeadlineAfterSuccessfulPress]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.HALProberTests testRouteStageWaitsForConfirmationWithoutPressingAgain]' started.
+Test Case '-[AirSyncCoreTests.HALProberTests testRouteStageWaitsForConfirmationWithoutPressingAgain]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.HALProberTests testRoutingMonitorKeepsDeviceNotificationsAndLeavesVolumeToFollower]' started.
+Test Case '-[AirSyncCoreTests.HALProberTests testRoutingMonitorKeepsDeviceNotificationsAndLeavesVolumeToFollower]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.HALProberTests testVolumeSyncMathEqualAndBalanceOffsetRoundTrip]' started.
+Test Case '-[AirSyncCoreTests.HALProberTests testVolumeSyncMathEqualAndBalanceOffsetRoundTrip]' passed (0.000 seconds).
+Test Suite 'HALProberTests' passed at 2026-11-28 06:20:37.347.
+	 Executed 9 tests, with 0 failures (0 unexpected) in 0.004 (0.005) seconds
+Test Suite 'HALPropertyListenerRegistryTests' started at 2026-11-28 06:20:37.347.
+Test Case '-[AirSyncCoreTests.HALPropertyListenerRegistryTests testDestroyedHALObjectDoesNotRemainQuarantined]' started.
+Test Case '-[AirSyncCoreTests.HALPropertyListenerRegistryTests testDestroyedHALObjectDoesNotRemainQuarantined]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.HALPropertyListenerRegistryTests testDuplicateOwnerCannotRegisterTwiceButIndependentLiveObserversCan]' started.
+Test Case '-[AirSyncCoreTests.HALPropertyListenerRegistryTests testDuplicateOwnerCannotRegisterTwiceButIndependentLiveObserversCan]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.HALPropertyListenerRegistryTests testFailedRemovalSurvivesOwnerLifetimeAndBlocksCrossOwnerDuplicates]' started.
+Test Case '-[AirSyncCoreTests.HALPropertyListenerRegistryTests testFailedRemovalSurvivesOwnerLifetimeAndBlocksCrossOwnerDuplicates]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.HALPropertyListenerRegistryTests testPendingRemovalCanRecoverWithoutOriginalController]' started.
+Test Case '-[AirSyncCoreTests.HALPropertyListenerRegistryTests testPendingRemovalCanRecoverWithoutOriginalController]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.HALPropertyListenerRegistryTests testTransientRemovalRetriesExactRegistrationAndReleasesIt]' started.
+Test Case '-[AirSyncCoreTests.HALPropertyListenerRegistryTests testTransientRemovalRetriesExactRegistrationAndReleasesIt]' passed (0.000 seconds).
+Test Suite 'HALPropertyListenerRegistryTests' passed at 2026-11-28 06:20:37.349.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'RTCallbackBenchmarkTests' started at 2026-11-28 06:20:37.349.
+Test Case '-[AirSyncCoreTests.RTCallbackBenchmarkTests testP1BCallbackWorkload]' started.
+/Users/runner/work/AirSync/AirSync/Tests/AirSyncCoreTests/RTCallbackBenchmarkTests.swift:128: -[AirSyncCoreTests.RTCallbackBenchmarkTests testP1BCallbackWorkload] : Test skipped - Run separately in the interleaved historical/candidate RT microbenchmark
+Test Case '-[AirSyncCoreTests.RTCallbackBenchmarkTests testP1BCallbackWorkload]' skipped (0.001 seconds).
+Test Suite 'RTCallbackBenchmarkTests' passed at 2026-11-28 06:20:37.350.
+	 Executed 1 test, with 1 test skipped and 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'RingCopyRegressionTests' started at 2026-11-28 06:20:37.350.
+Test Case '-[AirSyncCoreTests.RingCopyRegressionTests testInterleavedWrapOversizeAndMonoCopiesPreserveEveryBit]' started.
+Test Case '-[AirSyncCoreTests.RingCopyRegressionTests testInterleavedWrapOversizeAndMonoCopiesPreserveEveryBit]' passed (0.038 seconds).
+Test Case '-[AirSyncCoreTests.RingCopyRegressionTests testPlanarWrapOversizeAndNilRightCopiesPreserveEveryBit]' started.
+Test Case '-[AirSyncCoreTests.RingCopyRegressionTests testPlanarWrapOversizeAndNilRightCopiesPreserveEveryBit]' passed (0.016 seconds).
+Test Case '-[AirSyncCoreTests.RingCopyRegressionTests testSilenceWrapAndOversizeWritesClearBothChannels]' started.
+Test Case '-[AirSyncCoreTests.RingCopyRegressionTests testSilenceWrapAndOversizeWritesClearBothChannels]' passed (0.006 seconds).
+Test Suite 'RingCopyRegressionTests' passed at 2026-11-28 06:20:37.411.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.060 (0.061) seconds
+Test Suite 'RouteSafetyTests' started at 2026-11-28 06:20:37.411.
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testAnotherSelectedReceiverInvalidatesAStableGenericHALUID]' started.
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testAnotherSelectedReceiverInvalidatesAStableGenericHALUID]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testBonjourFallbackIdentityIncludesServiceDomain]' started.
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testBonjourFallbackIdentityIncludesServiceDomain]' passed (0.002 seconds).
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testCancellationDuringPauseStopsBeforeAnotherAttempt]' started.
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testCancellationDuringPauseStopsBeforeAnotherAttempt]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testCancelledRequestDoesNotReopenDismissedSystemUI]' started.
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testCancelledRequestDoesNotReopenDismissedSystemUI]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testConfirmationRequiresConsecutiveCurrentUIDSamples]' started.
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testConfirmationRequiresConsecutiveCurrentUIDSamples]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testDiscoveryMergesInterfacesButKeepsSameNameDevices]' started.
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testDiscoveryMergesInterfacesButKeepsSameNameDevices]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testDismissedPickerRecoveryNavigatesWithoutRepeatingReceiverSelection]' started.
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testDismissedPickerRecoveryNavigatesWithoutRepeatingReceiverSelection]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testExpiredStageDoesNotMakeFinalConfirmationCall]' started.
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testExpiredStageDoesNotMakeFinalConfirmationCall]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testIndeterminateNativeActionIsNeverPressedTwice]' started.
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testIndeterminateNativeActionIsNeverPressedTwice]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testInvalidTimeoutCannotRunAnyOperation]' started.
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testInvalidTimeoutCannotRunAnyOperation]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testLateAndCancelledConfirmationResultsAreDiscarded]' started.
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testLateAndCancelledConfirmationResultsAreDiscarded]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testMixedAndFractionalAXValuesNeverProveSelection]' started.
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testMixedAndFractionalAXValuesNeverProveSelection]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testNamesNeverMatchSubstringsOrDifferentRoomNumbers]' started.
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testNamesNeverMatchSubstringsOrDifferentRoomNumbers]' passed (0.001 seconds).
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testNewRequestCancelledWhileDrainingCannotNavigateOrClearBarrier]' started.
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testNewRequestCancelledWhileDrainingCannotNavigateOrClearBarrier]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testNewRequestCancelsOldAndOldCompletionCannotClearNew]' started.
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testNewRequestCancelsOldAndOldCompletionCannotClearNew]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testTargetRechecksLiveDiscoveryAfterDisconnectAndRename]' started.
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testTargetRechecksLiveDiscoveryAfterDisconnectAndRename]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testTargetRejectsDuplicateNamesEvenWithPreferredHALUID]' started.
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testTargetRejectsDuplicateNamesEvenWithPreferredHALUID]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testTargetRequiresCurrentPhysicalIdentityAndHomePodClassification]' started.
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testTargetRequiresCurrentPhysicalIdentityAndHomePodClassification]' passed (0.000 seconds).
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testWrongOrUnavailableReceiverKeepsTheNativeWriteBarrierClosed]' started.
+Test Case '-[AirSyncCoreTests.RouteSafetyTests testWrongOrUnavailableReceiverKeepsTheNativeWriteBarrierClosed]' passed (0.000 seconds).
+Test Suite 'RouteSafetyTests' passed at 2026-11-28 06:20:37.419.
+	 Executed 19 tests, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'AirSyncPackageTests.xctest' passed at 2026-11-28 06:20:37.419.
+	 Executed 109 tests, with 1 test skipped and 0 failures (0 unexpected) in 6.293 (6.299) seconds
+Test Suite 'Selected tests' passed at 2026-11-28 06:20:37.419.
+	 Executed 109 tests, with 1 test skipped and 0 failures (0 unexpected) in 6.293 (6.303) seconds
+◇ Test run started.
+↳ Testing Library Version: 124.4
+↳ Target Platform: arm64e-apple-macos14.0
+✔ Test run with 0 tests passed after 0.001 seconds.

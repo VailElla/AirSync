@@ -28,10 +28,13 @@ public struct P1TapProbeResult: Codable, Sendable {
     public let airplayDuringRunning: Bool
     public let suspectedTCCDenied: Bool
     public let notes: String
+    public var failures: [String] = []
 }
 
 private final class TapProbeState: @unchecked Sendable {
     let lock = NSLock()
+    let gate = DiagnosticCaptureGate()
+    var invalidSamples = false
     var callbacks = 0
     var nonSilentCallbacks = 0
     var peakAbs: Float = 0
@@ -62,17 +65,23 @@ private func tapProbeIOProc(
         }
     }
 
+    guard state.gate.enter() else { return noErr }
+    defer { state.gate.leave() }
+
     let inABL = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: inInputData))
     var localPeak: Float = 0
     var localSumSq: Double = 0
     var localCount = 0
+    var invalidSamples = false
 
     for b in inABL {
         guard let mData = b.mData, b.mDataByteSize > 0 else { continue }
+        if b.mDataByteSize % 4 != 0 || b.mNumberChannels == 0 { invalidSamples = true; continue }
         let n = Int(b.mDataByteSize) / MemoryLayout<Float>.size
         let samples = mData.assumingMemoryBound(to: Float.self)
         for i in 0..<n {
             let v = samples[i]
+            guard v.isFinite else { invalidSamples = true; continue }
             let av = abs(v)
             if av > localPeak { localPeak = av }
             localSumSq += Double(v) * Double(v)
@@ -81,6 +90,7 @@ private func tapProbeIOProc(
     }
 
     state.lock.lock()
+    state.invalidSamples = state.invalidSamples || invalidSamples
     state.callbacks += 1
     if localPeak > 1e-6 {
         state.nonSilentCallbacks += 1
@@ -107,200 +117,141 @@ public enum TapProber {
         return (sr, slat, running)
     }
 
-    /// Probes Core Audio Process Tap (non-muted global excluding self) backed by either
-    /// BuiltInSpeakerDevice (P1-i single-aggregate local output), AirPlay, or tap-only (nil sub-device).
+    /// Captures the explicit AirPlay HAL endpoint by default. The opt-in global
+    /// experiment remains available for comparing alert/mixdown behavior.
     public static func probeTap(
         mode: String,
         backingSubDeviceUID: String?,
         airplayUID: String,
-        durationSeconds: Double = 2.0
-    ) -> P1TapProbeResult {
+        durationSeconds: Double = 2.0,
+        globalCapture: Bool = false
+    ) throws -> P1TapProbeResult {
+        try DiagnosticProbeSupport.requireWorkerThread()
+        try DiagnosticProbeSupport.validateDuration(durationSeconds)
+        guard HALProber.findLiveOutputDevice(uid: airplayUID) != nil else {
+            throw DiagnosticProbeError.unavailable("Selected AirPlay HAL endpoint is unavailable")
+        }
+        if let uid = backingSubDeviceUID, HALProber.findLiveOutputDevice(uid: uid) == nil {
+            throw DiagnosticProbeError.unavailable("Backing output endpoint is unavailable: \(uid)")
+        }
         let before = readAirPlayQuick(airplayUID)
         let myProcID = HALProber.processObjectID(forPID: getpid())
-
-        let desc: CATapDescription
-        if let myProcID {
-            desc = CATapDescription(stereoGlobalTapButExcludeProcesses: [myProcID])
-        } else {
-            desc = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
-        }
+        let desc = CATapDescription(stereoGlobalTapButExcludeProcesses: myProcID.map { [$0] } ?? [])
         desc.name = "AirSync Tap Probe"
         desc.uuid = UUID()
         desc.isPrivate = true
-        desc.isMixdown = true
+        desc.isMixdown = globalCapture
+        if !globalCapture { desc.deviceUID = airplayUID; desc.stream = 0 }
         desc.muteBehavior = .unmuted
 
-        fputs("[TapProber] \(mode): creating process tap (exclude=\(myProcID.map(String.init) ?? "none"))...\n", stderr)
         var tapID = AudioObjectID(kAudioObjectUnknown)
-        let tapSt = AudioHardwareCreateProcessTap(desc, &tapID)
-        fputs("[TapProber] \(mode): AudioHardwareCreateProcessTap -> \(HALProber.statusString(tapSt)), tapID=\(tapID)\n", stderr)
-        guard tapSt == noErr, tapID != kAudioObjectUnknown else {
-            let during = readAirPlayQuick(airplayUID)
-            return P1TapProbeResult(
-                mode: mode,
-                backingSubDeviceUID: backingSubDeviceUID,
-                muteBehavior: "unmuted",
-                selfProcessObjectID: myProcID,
-                tapCreateStatus: tapSt,
-                tapCreateStatusString: HALProber.statusString(tapSt),
-                tapFormat: nil,
-                aggCreateStatus: nil,
-                aggCreateStatusString: nil,
-                ioProcStartStatus: nil,
-                ioProcStartStatusString: nil,
-                callbacks: 0,
-                nonSilentCallbacks: 0,
-                peakAbsSample: 0,
-                rmsDBFS: -120.0,
-                inputBufferCount: 0,
-                inputChannelsFirstBuffer: 0,
-                outputBufferCount: 0,
-                airplayBeforeSR: before.sr,
-                airplayBeforeStreamLat: before.slat,
-                airplayDuringSR: during.sr,
-                airplayDuringStreamLat: during.slat,
-                airplayDuringRunning: during.running,
-                suspectedTCCDenied: false,
-                notes: "AudioHardwareCreateProcessTap failed"
-            )
-        }
-        defer {
-            AudioHardwareDestroyProcessTap(tapID)
-        }
-
-        let tapFmt = HALProber.getASBD(tapID, selector: kAudioTapPropertyFormat)
-        fputs("[TapProber] \(mode): tapFmt=\(tapFmt.map { "\($0.formatID) \(Int($0.sampleRate))Hz \($0.channelsPerFrame)ch \($0.bitsPerChannel)b nonInt=\($0.isNonInterleaved)" } ?? "nil")\n", stderr)
-
-        var aggDesc: [String: Any] = [
-            kAudioAggregateDeviceNameKey as String: "AirSync Tap Probe Agg",
-            kAudioAggregateDeviceUIDKey as String: "com.airsync.probe.tap.\(UUID().uuidString)",
-            kAudioAggregateDeviceIsPrivateKey as String: true,
-            kAudioAggregateDeviceIsStackedKey as String: false,
-            kAudioAggregateDeviceTapAutoStartKey as String: true,
-            kAudioAggregateDeviceTapListKey as String: [[
-                kAudioSubTapUIDKey as String: desc.uuid.uuidString,
-                kAudioSubTapDriftCompensationKey as String: true,
-            ]],
-        ]
-        if let subUID = backingSubDeviceUID {
-            aggDesc[kAudioAggregateDeviceMainSubDeviceKey as String] = subUID
-            aggDesc[kAudioAggregateDeviceSubDeviceListKey as String] = [
-                [kAudioSubDeviceUIDKey as String: subUID]
-            ]
-        }
-
         var aggID = AudioObjectID(kAudioObjectUnknown)
-        fputs("[TapProber] \(mode): creating aggregate (sub=\(backingSubDeviceUID ?? "none"))...\n", stderr)
-        let aggSt = AudioHardwareCreateAggregateDevice(aggDesc as CFDictionary, &aggID)
-        fputs("[TapProber] \(mode): AudioHardwareCreateAggregateDevice -> \(HALProber.statusString(aggSt)), aggID=\(aggID)\n", stderr)
-        guard aggSt == noErr, aggID != kAudioObjectUnknown else {
-            let during = readAirPlayQuick(airplayUID)
-            return P1TapProbeResult(
-                mode: mode,
-                backingSubDeviceUID: backingSubDeviceUID,
-                muteBehavior: "unmuted",
-                selfProcessObjectID: myProcID,
-                tapCreateStatus: tapSt,
-                tapCreateStatusString: HALProber.statusString(tapSt),
-                tapFormat: tapFmt,
-                aggCreateStatus: aggSt,
-                aggCreateStatusString: HALProber.statusString(aggSt),
-                ioProcStartStatus: nil,
-                ioProcStartStatusString: nil,
-                callbacks: 0,
-                nonSilentCallbacks: 0,
-                peakAbsSample: 0,
-                rmsDBFS: -120.0,
-                inputBufferCount: 0,
-                inputChannelsFirstBuffer: 0,
-                outputBufferCount: 0,
-                airplayBeforeSR: before.sr,
-                airplayBeforeStreamLat: before.slat,
-                airplayDuringSR: during.sr,
-                airplayDuringStreamLat: during.slat,
-                airplayDuringRunning: during.running,
-                suspectedTCCDenied: false,
-                notes: "AudioHardwareCreateAggregateDevice failed"
-            )
-        }
-        defer {
-            AudioHardwareDestroyAggregateDevice(aggID)
-        }
-
-        let aggInfo = HALProber.probeDevice(aggID, defaults: (0, 0, 0))
-        fputs("[TapProber] \(mode): aggInfo inCh=\(aggInfo.inputChannels) outCh=\(aggInfo.outputChannels) sr=\(Int(aggInfo.nominalSampleRate)) buf=\(aggInfo.bufferFrameSizeOutput ?? 0)\n", stderr)
-
-        let state = TapProbeState()
-        let ptr = Unmanaged.passUnretained(state).toOpaque()
         var procID: AudioDeviceIOProcID?
-        fputs("[TapProber] \(mode): calling AudioDeviceCreateIOProcID...\n", stderr)
-        let createProcSt = AudioDeviceCreateIOProcID(aggID, tapProbeIOProc, ptr, &procID)
-        fputs("[TapProber] \(mode): AudioDeviceCreateIOProcID -> \(HALProber.statusString(createProcSt))\n", stderr)
-        var startSt: OSStatus = createProcSt
-        var during = before
-
-        if createProcSt == noErr, let validProc = procID {
-            fputs("[TapProber] \(mode): calling AudioDeviceStart(aggID=\(aggID))...\n", stderr)
-            startSt = AudioDeviceStart(aggID, validProc)
-            fputs("[TapProber] \(mode): AudioDeviceStart -> \(HALProber.statusString(startSt))\n", stderr)
-            if startSt == noErr {
-                Thread.sleep(forTimeInterval: durationSeconds)
-                during = readAirPlayQuick(airplayUID)
-                AudioDeviceStop(aggID, validProc)
+        var lease: DiagnosticCallbackLease<TapProbeState>?
+        let state = TapProbeState()
+        var failures: [String] = []
+        var quiescent = true
+        var cleanedUp = false
+        func cleanup() {
+            guard !cleanedUp else { return }
+            cleanedUp = true
+            quiescent = state.gate.deactivateAndWait()
+            let ioStatus = DiagnosticProbeSupport.destroyIOProc(device: aggID, proc: procID)
+            lease?.finish(unregistered: ioStatus == noErr && quiescent)
+            if ioStatus != noErr { failures.append("IOProc cleanup failed: \(HALProber.statusString(ioStatus)); inactive context retained") }
+            if !quiescent { failures.append("Tap callback did not drain within one second; context retained") }
+            if aggID != kAudioObjectUnknown {
+                let status = AudioHardwareDestroyAggregateDevice(aggID)
+                if !DiagnosticProbeSupport.resourceIsGone(status) { failures.append("Aggregate cleanup failed: \(HALProber.statusString(status))") }
             }
-            AudioDeviceDestroyIOProcID(aggID, validProc)
+            if tapID != kAudioObjectUnknown {
+                let status = AudioHardwareDestroyProcessTap(tapID)
+                if !DiagnosticProbeSupport.resourceIsGone(status) { failures.append("Tap cleanup failed: \(HALProber.statusString(status))") }
+            }
         }
+        defer { cleanup() }
 
-        state.lock.lock()
-        let cbs = state.callbacks
-        let nonSilent = state.nonSilentCallbacks
-        let peak = state.peakAbs
-        let rms = state.sampleCount > 0 ? sqrt(state.sumSquares / Double(state.sampleCount)) : 0.0
-        let dbfs = rms > 1e-10 ? 20.0 * log10(rms) : -120.0
-        let inBufs = state.inputBufferCount
-        let inCh = state.inputChannelsFirst
-        let outBufs = state.outputBufferCount
-        state.lock.unlock()
+        let tapStatus = AudioHardwareCreateProcessTap(desc, &tapID)
+        var tapFormat: ASBDInfo?
+        var aggregateStatus: OSStatus?
+        var startStatus: OSStatus?
+        var during = before
+        var aggregateInfo: HALDeviceInfo?
+        if tapStatus == noErr, tapID != kAudioObjectUnknown {
+            tapFormat = HALProber.getASBD(tapID, selector: kAudioTapPropertyFormat)
+            if tapFormat.map(DiagnosticProbeSupport.supportsFloatIO) == true {
+                var aggregateDescription: [String: Any] = [
+                    kAudioAggregateDeviceNameKey as String: "AirSync Tap Probe Agg",
+                    kAudioAggregateDeviceUIDKey as String: "com.airsync.probe.tap.\(UUID().uuidString)",
+                    kAudioAggregateDeviceIsPrivateKey as String: true,
+                    kAudioAggregateDeviceIsStackedKey as String: false,
+                    kAudioAggregateDeviceTapAutoStartKey as String: true,
+                    kAudioAggregateDeviceTapListKey as String: [[
+                        kAudioSubTapUIDKey as String: desc.uuid.uuidString,
+                        kAudioSubTapDriftCompensationKey as String: true,
+                    ]],
+                ]
+                if let uid = backingSubDeviceUID {
+                    aggregateDescription[kAudioAggregateDeviceMainSubDeviceKey as String] = uid
+                    aggregateDescription[kAudioAggregateDeviceSubDeviceListKey as String] = [[kAudioSubDeviceUIDKey as String: uid]]
+                }
+                aggregateStatus = AudioHardwareCreateAggregateDevice(aggregateDescription as CFDictionary, &aggID)
+                if aggregateStatus == noErr, aggID != kAudioObjectUnknown {
+                    Thread.sleep(forTimeInterval: 0.15)
+                    let info = HALProber.probeDevice(aggID, defaults: (0, 0, 0))
+                    aggregateInfo = info
+                    if !info.streamsInput.isEmpty && info.streamsInput.allSatisfy({ $0.virtualFormat.map(DiagnosticProbeSupport.supportsFloatIO) == true }) {
+                        lease = DiagnosticCallbackLease(state)
+                        startStatus = AudioDeviceCreateIOProcID(aggID, tapProbeIOProc, lease!.pointer, &procID)
+                        if startStatus == noErr, let procID {
+                            startStatus = AudioDeviceStart(aggID, procID)
+                            if startStatus == noErr {
+                                Thread.sleep(forTimeInterval: durationSeconds)
+                                during = readAirPlayQuick(airplayUID)
+                                let after = HALProber.probeDevice(aggID, defaults: (0, 0, 0))
+                                if after.streamsInput != info.streamsInput { failures.append("Tap input format changed during capture") }
+                            } else { failures.append("AudioDeviceStart failed") }
+                        } else { failures.append("AudioDeviceCreateIOProcID failed or returned no IOProc") }
+                    } else { failures.append("Aggregate input must expose native Float32 PCM") }
+                } else { failures.append("AudioHardwareCreateAggregateDevice failed or returned no device") }
+            } else { failures.append("Process Tap must expose native Float32 PCM") }
+        } else { failures.append("AudioHardwareCreateProcessTap failed or returned no tap") }
+        cleanup()
 
-        let suspectedTCC = (startSt == noErr && cbs > 20 && nonSilent == 0)
-        var notes: [String] = []
-        if during.slat == before.slat && Int(during.sr) == Int(before.sr) {
-            notes.append("AirPlay HAL untouched (\(during.slat)f @ \(Int(during.sr))Hz)")
+        var callbacks = 0, nonSilent = 0, inputBuffers = 0, inputChannels = 0, outputBuffers = 0
+        var peak: Float = 0
+        var dbfs = -120.0
+        if quiescent {
+            state.lock.lock()
+            callbacks = state.callbacks; nonSilent = state.nonSilentCallbacks
+            inputBuffers = state.inputBufferCount; inputChannels = state.inputChannelsFirst
+            outputBuffers = state.outputBufferCount; peak = state.peakAbs
+            let rms = state.sampleCount > 0 ? sqrt(state.sumSquares / Double(state.sampleCount)) : 0
+            dbfs = rms > 1e-10 ? 20 * log10(rms) : -120
+            if state.invalidSamples { failures.append("Invalid Float32 samples or buffer layout") }
+            state.lock.unlock()
+        }
+        if callbacks == 0 { failures.append("No tap callbacks observed") }
+        if nonSilent == 0 { failures.append("Capture is inconclusive: no non-silent input (source silence or TCC denial)") }
+        if aggregateInfo?.inputChannels == 0 || inputBuffers == 0 { failures.append("No input channels observed") }
+        var notes = [globalCapture ? "Explicit global mixdown experiment" : "Device-scoped tap: \(airplayUID); HAL UID does not prove physical receiver identity"]
+        if during.slat == before.slat && during.sr == before.sr {
+            notes.append("Observed AirPlay HAL rate/latency unchanged (\(during.slat)f @ \(during.sr)Hz)")
         } else {
-            notes.append("AIRPLAY_CHANGED: sr \(Int(before.sr))->\(Int(during.sr)), lat \(before.slat)->\(during.slat)")
+            notes.append("AIRPLAY_CHANGED: sr \(before.sr)->\(during.sr), lat \(before.slat)->\(during.slat)")
         }
-        if suspectedTCC {
-            notes.append("All callbacks silent (either TCC System Audio Recording not granted to this host or source silent)")
-        } else if nonSilent > 0 {
-            notes.append("NON-SILENT AUDIO CAPTURED! TCC granted and Process Tap live.")
-        }
-
         return P1TapProbeResult(
-            mode: mode,
-            backingSubDeviceUID: backingSubDeviceUID,
-            muteBehavior: "unmuted",
-            selfProcessObjectID: myProcID,
-            tapCreateStatus: tapSt,
-            tapCreateStatusString: HALProber.statusString(tapSt),
-            tapFormat: tapFmt,
-            aggCreateStatus: aggSt,
-            aggCreateStatusString: HALProber.statusString(aggSt),
-            ioProcStartStatus: startSt,
-            ioProcStartStatusString: HALProber.statusString(startSt),
-            callbacks: cbs,
-            nonSilentCallbacks: nonSilent,
-            peakAbsSample: peak,
-            rmsDBFS: dbfs,
-            inputBufferCount: inBufs,
-            inputChannelsFirstBuffer: inCh,
-            outputBufferCount: outBufs,
-            airplayBeforeSR: before.sr,
-            airplayBeforeStreamLat: before.slat,
-            airplayDuringSR: during.sr,
-            airplayDuringStreamLat: during.slat,
-            airplayDuringRunning: during.running,
-            suspectedTCCDenied: suspectedTCC,
-            notes: notes.joined(separator: "; ")
+            mode: mode, backingSubDeviceUID: backingSubDeviceUID, muteBehavior: "unmuted",
+            selfProcessObjectID: myProcID, tapCreateStatus: tapStatus,
+            tapCreateStatusString: HALProber.statusString(tapStatus), tapFormat: tapFormat,
+            aggCreateStatus: aggregateStatus, aggCreateStatusString: aggregateStatus.map(HALProber.statusString),
+            ioProcStartStatus: startStatus, ioProcStartStatusString: startStatus.map(HALProber.statusString),
+            callbacks: callbacks, nonSilentCallbacks: nonSilent, peakAbsSample: peak, rmsDBFS: dbfs,
+            inputBufferCount: inputBuffers, inputChannelsFirstBuffer: inputChannels, outputBufferCount: outputBuffers,
+            airplayBeforeSR: before.sr, airplayBeforeStreamLat: before.slat,
+            airplayDuringSR: during.sr, airplayDuringStreamLat: during.slat, airplayDuringRunning: during.running,
+            suspectedTCCDenied: startStatus == noErr && callbacks > 20 && nonSilent == 0,
+            notes: notes.joined(separator: "; "), failures: failures
         )
     }
 }

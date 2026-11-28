@@ -1,5 +1,7 @@
 # Research Log & Architecture Decisions (`docs/RESEARCH.md`)
 
+> Historical research record from before the PR #1 safety review. Device measurements below have not been rerun for the repaired revision. See [PR1_AUDIT.md](PR1_AUDIT.md) for current behavior and [VALIDATION.md](VALIDATION.md#pr-1-revision-boundary) for the limitations found in the original single-offset soak method. The native HomePod path and P1-B architecture remain unchanged.
+
 **Date:** 2026-11-28  
 **Host Environment:** MacBook Pro (`Mac16,7`, Apple M4 Pro, 48 GB RAM), macOS `27.2` (`26B118`), Xcode `26.4.1` (`17E202`), Swift `6.3.1`  
 **HomePod Hardware:** `HomePod-2` (`AudioAccessory6,1` — HomePod 2nd generation), HomePod OS `27.2.1`, AirPlay `srcvers=1005.13.2`

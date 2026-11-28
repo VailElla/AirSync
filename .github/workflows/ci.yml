@@ -6,17 +6,84 @@ on:
   pull_request:
     branches: [ main ]
 
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: airsync-ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-and-test:
     runs-on: macos-15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Show Swift version
         run: swift --version
 
       - name: Build release targets
-        run: swift build -c release
+        run: |
+          mkdir -p build/ci-evidence
+          swift build -c release 2>&1 | tee build/ci-evidence/release-build.log
 
       - name: Run unit and regression tests
-        run: swift test -c release
+        run: swift test -c release 2>&1 | tee build/ci-evidence/release-tests.log
+
+      - name: Verify evidence gates and CLI rejection paths
+        run: |
+          python3 -m unittest discover -s Tests/ToolingTests -v 2>&1 | tee build/ci-evidence/tooling-tests.log
+          if .build/release/airsync --gain nan; then exit 1; fi
+          if .build/release/airsync --duration -1; then exit 1; fi
+          if .build/release/airsync --mode; then exit 1; fi
+          if .build/release/acoustic-bench --amplitude abc; then exit 1; fi
+          if .build/release/acoustic-bench --min-sep-ms 1e300; then exit 1; fi
+          if .build/release/acoustic-bench --reps 0; then exit 1; fi
+          if .build/release/route-probe --probe-clocks --duration nan; then exit 1; fi
+          if .build/release/route-probe --watch inf; then exit 1; fi
+          if .build/release/route-probe --json-out /nonexistent-directory/report.json; then exit 1; fi
+          .build/release/airsync --help > build/ci-evidence/airsync-help.txt
+          .build/release/route-probe --help > build/ci-evidence/route-probe-help.txt
+          .build/release/route-probe --outputs-only --json > build/ci-evidence/hal-readonly.json
+
+      - name: Run debug regressions with thread sanitizer
+        # The single-threaded two-hour drift simulation runs in Release and in the
+        # interleaved benchmark. TSAN focuses on concurrency/lifecycle and the remaining DSP tests.
+        run: swift test --sanitize=thread --skip DSPUnitTests.testClockDrift60MinPositiveAndNegativeDrift 2>&1 | tee build/ci-evidence/thread-sanitizer.log
+
+      - name: Build historical performance reference
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/airsync-reference" f04cb8cb53035995ec64c7791c2d2a0699d41c4a
+          swift build -c release --package-path "$RUNNER_TEMP/airsync-reference" --product airsync
+          # Only the measurement harness is shared; historical production code is unchanged.
+          cp Tests/AirSyncCoreTests/RTCallbackBenchmarkTests.swift "$RUNNER_TEMP/airsync-reference/Tests/AirSyncCoreTests/"
+          swift test -c release --package-path "$RUNNER_TEMP/airsync-reference" --filter RTCallbackBenchmarkTests
+
+      - name: Compare interleaved simulation and production callback performance
+        run: |
+          python3 tools/compare-dsp-performance.py \
+            --baseline "$RUNNER_TEMP/airsync-reference/.build/release/airsync" \
+            --candidate .build/release/airsync --runs 7 \
+            --baseline-sha f04cb8cb53035995ec64c7791c2d2a0699d41c4a \
+            --candidate-sha "$(git rev-parse HEAD)" \
+            --output build/ci-evidence/dsp-performance.json
+
+      - name: Check app bundle and signature
+        run: |
+          ./tools/build-app-bundle.sh
+          codesign --verify --deep --strict build/AirSync.app
+
+      - name: Upload verification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: airsync-ci-evidence
+          path: build/ci-evidence/

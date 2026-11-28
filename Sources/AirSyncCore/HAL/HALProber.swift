@@ -145,6 +145,7 @@ public struct HALDeviceInfo: Codable, Sendable, Equatable {
     /// Does NOT claim acoustic proof; must be cross-checked acoustically.
     public var inferredAirPlayEngine: String? {
         guard transportRaw == kAudioDeviceTransportTypeAirPlay else { return nil }
+        guard nominalSampleRate.isFinite, nominalSampleRate > 0, nominalSampleRate < 1_000_000 else { return "unconfirmed (invalid sample rate)" }
         let sr = Int(nominalSampleRate.rounded())
         let slat = primaryOutputStreamLatency ?? 0
         if sr == 48000 && slat > 0 && slat <= 24000 {
@@ -213,6 +214,7 @@ public enum HALProber {
         var size: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size) == noErr,
               size > 0 else { return [] }
+        guard size <= 1_048_576, Int(size) % MemoryLayout<AudioDeviceID>.stride == 0 else { return [] }
         let count = Int(size) / MemoryLayout<AudioDeviceID>.size
         var ids = [AudioDeviceID](repeating: 0, count: count)
         guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &ids) == noErr else {
@@ -298,40 +300,54 @@ public enum HALProber {
     ) -> (total: Int, buffers: [Int]) {
         var addr = address(kAudioDevicePropertyStreamConfiguration, scope: scope)
         var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(deviceID, &addr, 0, nil, &size) == noErr, size > 0 else {
+        guard AudioObjectGetPropertyDataSize(deviceID, &addr, 0, nil, &size) == noErr,
+              Int(size) >= MemoryLayout<UInt32>.size, size <= 1_048_576 else {
             return (0, [])
         }
+        let allocatedSize = size
         let raw = UnsafeMutableRawPointer.allocate(byteCount: Int(size), alignment: MemoryLayout<AudioBufferList>.alignment)
         defer { raw.deallocate() }
         guard AudioObjectGetPropertyData(deviceID, &addr, 0, nil, &size, raw) == noErr else {
             return (0, [])
         }
+        guard size <= allocatedSize, Int(size) >= MemoryLayout<UInt32>.size else { return (0, []) }
+        let numberOfBuffers = Int(raw.load(as: UInt32.self))
+        let headerSize = MemoryLayout<AudioBufferList>.size - MemoryLayout<AudioBuffer>.size
+        guard numberOfBuffers > 0, Int(size) >= headerSize,
+              numberOfBuffers <= (Int(size) - headerSize) / MemoryLayout<AudioBuffer>.stride else { return (0, []) }
         let ablPtr = raw.assumingMemoryBound(to: AudioBufferList.self)
         let buffers = UnsafeMutableAudioBufferListPointer(ablPtr)
         let counts = buffers.map { Int($0.mNumberChannels) }
         return (counts.reduce(0, +), counts)
     }
 
-    public static func availableSampleRates(_ deviceID: AudioDeviceID) -> [Double] {
+    private static func availableSampleRateRanges(_ deviceID: AudioDeviceID) -> [AudioValueRange] {
         var addr = address(kAudioDevicePropertyAvailableNominalSampleRates)
         var size: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(deviceID, &addr, 0, nil, &size) == noErr, size > 0 else {
             return []
         }
+        guard size <= 1_048_576, Int(size) % MemoryLayout<AudioValueRange>.stride == 0 else { return [] }
         let count = Int(size) / MemoryLayout<AudioValueRange>.stride
         var ranges = [AudioValueRange](repeating: AudioValueRange(), count: count)
         guard AudioObjectGetPropertyData(deviceID, &addr, 0, nil, &size, &ranges) == noErr else {
             return []
         }
         let actualCount = min(count, Int(size) / MemoryLayout<AudioValueRange>.stride)
-        var rates: [Double] = []
-        for r in ranges.prefix(actualCount) {
-            rates.append(r.mMinimum)
-            if r.mMaximum != r.mMinimum {
-                rates.append(r.mMaximum)
-            }
+        return Array(ranges.prefix(actualCount))
+    }
+
+    public static func availableSampleRates(_ deviceID: AudioDeviceID) -> [Double] {
+        let rates = availableSampleRateRanges(deviceID).flatMap { [$0.mMinimum, $0.mMaximum] }
+        return Array(Set(rates.filter { $0.isFinite && $0 > 0 })).sorted()
+    }
+
+    static func sampleRate(_ rate: Double, isSupportedBy ranges: [AudioValueRange]) -> Bool {
+        guard rate.isFinite, rate > 0 else { return false }
+        return ranges.isEmpty || ranges.contains {
+            $0.mMinimum.isFinite && $0.mMaximum.isFinite
+                && rate >= $0.mMinimum - 1 && rate <= $0.mMaximum + 1
         }
-        return Array(Set(rates)).sorted()
     }
 
     public static func bufferFrameSizeRange(_ deviceID: AudioDeviceID, scope: AudioObjectPropertyScope) -> (Double?, Double?) {
@@ -351,6 +367,7 @@ public enum HALProber {
         guard AudioObjectGetPropertyDataSize(deviceID, &addr, 0, nil, &size) == noErr, size > 0 else {
             return []
         }
+        guard size <= 1_048_576, Int(size) % MemoryLayout<AudioStreamID>.stride == 0 else { return [] }
         let count = Int(size) / MemoryLayout<AudioStreamID>.size
         var streamIDs = [AudioStreamID](repeating: 0, count: count)
         guard AudioObjectGetPropertyData(deviceID, &addr, 0, nil, &size, &streamIDs) == noErr else {
@@ -392,7 +409,7 @@ public enum HALProber {
     public static func probePropertyAccess(_ deviceID: AudioDeviceID) -> [PropertyAccessReport] {
         let probes: [(String, AudioObjectPropertySelector, AudioObjectPropertyScope, String)] = [
             ("NominalSampleRate", kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, "global"),
-            ("BufferFrameSize", kAudioDevicePropertyBufferFrameSize, kAudioDevicePropertyScopeOutput, "output"),
+            ("BufferFrameSize", kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeGlobal, "global"),
             ("Latency", kAudioDevicePropertyLatency, kAudioDevicePropertyScopeOutput, "output"),
             ("SafetyOffset", kAudioDevicePropertySafetyOffset, kAudioDevicePropertyScopeOutput, "output"),
             ("ClockDomain", kAudioDevicePropertyClockDomain, kAudioObjectPropertyScopeGlobal, "global"),
@@ -440,8 +457,8 @@ public enum HALProber {
         let outCh = channelCounts(deviceID, scope: kAudioDevicePropertyScopeOutput)
         let sr = getFloat64(deviceID, selector: kAudioDevicePropertyNominalSampleRate).0 ?? 0
         let availSR = availableSampleRates(deviceID)
-        let bfs = getUInt32(deviceID, selector: kAudioDevicePropertyBufferFrameSize, scope: kAudioDevicePropertyScopeOutput).0
-        let (bfsMin, bfsMax) = bufferFrameSizeRange(deviceID, scope: kAudioDevicePropertyScopeOutput)
+        let bfs = getUInt32(deviceID, selector: kAudioDevicePropertyBufferFrameSize, scope: kAudioObjectPropertyScopeGlobal).0
+        let (bfsMin, bfsMax) = bufferFrameSizeRange(deviceID, scope: kAudioObjectPropertyScopeGlobal)
         let lat = getUInt32(deviceID, selector: kAudioDevicePropertyLatency, scope: kAudioDevicePropertyScopeOutput).0
         let safe = getUInt32(deviceID, selector: kAudioDevicePropertySafetyOffset, scope: kAudioDevicePropertyScopeOutput).0
         let clockDom = getUInt32(deviceID, selector: kAudioDevicePropertyClockDomain).0
@@ -517,12 +534,9 @@ public enum HALProber {
     }
 
     public static func findDevice(uid: String) -> AudioDeviceID? {
-        for devID in allDeviceIDs() {
-            if getString(devID, selector: kAudioDevicePropertyDeviceUID).0 == uid {
-                return devID
-            }
-        }
-        return nil
+        guard !uid.isEmpty else { return nil }
+        let matches = allDeviceIDs().filter { getString($0, selector: kAudioDevicePropertyDeviceUID).0 == uid }
+        return matches.count == 1 ? matches[0] : nil
     }
 
     public static func primaryOutputStreamLatency(from streams: [HALStreamInfo]) -> UInt32? {
@@ -536,8 +550,8 @@ public enum HALProber {
 
     public static func setNominalSampleRate(_ deviceID: AudioDeviceID, rate: Double) -> OSStatus {
         guard rate > 0, rate.isFinite else { return kAudioHardwareIllegalOperationError }
-        let supported = availableSampleRates(deviceID)
-        guard supported.isEmpty || supported.contains(where: { abs($0 - rate) <= 1.0 }) else {
+        let supported = availableSampleRateRanges(deviceID)
+        guard sampleRate(rate, isSupportedBy: supported) else {
             return kAudioDeviceUnsupportedFormatError
         }
         var addr = address(kAudioDevicePropertyNominalSampleRate)
@@ -558,10 +572,11 @@ public enum HALProber {
     }
 
     public static func findLiveOutputDevice(uid: String) -> AudioDeviceID? {
-        guard let devID = findDevice(uid: uid), isLiveOutputDevice(devID) else {
-            return nil
+        guard !uid.isEmpty else { return nil }
+        let matches = allDeviceIDs().filter {
+            getString($0, selector: kAudioDevicePropertyDeviceUID).0 == uid && isLiveOutputDevice($0)
         }
-        return devID
+        return matches.count == 1 ? matches[0] : nil
     }
 
     public static func findFirstDevice(transport: UInt32, outputsOnly: Bool = true) -> AudioDeviceID? {
@@ -599,6 +614,7 @@ public enum HALProber {
         var size: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size) == noErr,
               size > 0 else { return [] }
+        guard size <= 1_048_576, Int(size) % MemoryLayout<AudioObjectID>.stride == 0 else { return [] }
         let count = Int(size) / MemoryLayout<AudioObjectID>.size
         var ids = [AudioObjectID](repeating: 0, count: count)
         guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &ids) == noErr else {

@@ -10,14 +10,16 @@
 
 > **Purely Native Design:** No custom AirPlay sender, no kernel/HAL audio driver installation, no SIP disabling, and no private AirPlay preference tampering. Built strictly with public Apple frameworks (`CoreAudio`, Core Audio Process Tap `CATapDescription`, `Network`, `SwiftUI`, `ServiceManagement`, and optional `AXUIElement`).
 
+> **PR #1 verification status:** The current identity, cancellation, calibration, HAL and DSP changes are documented in [the review report](docs/PR1_AUDIT.md). macOS CI and simulated results are reported separately from physical HomePod measurements. Existing `real-*.json` files describe the historical revision; the repaired revision still needs current-device acceptance. The old single-offset soak method cannot by itself establish signed alignment and has been replaced with three-offset checks.
+
 ---
 
 ## Key Features
 
 - **Acoustically Time-Aligned Dual Playback (`P1-B` / `P1-A` / `P2`)**
-  - Keeps HomePod on Apple's native macOS 27.2 48 kHz buffered realtime engine (`128f` / `2.67 ms`) with near-zero added HomePod latency (`+0.007 ms` P50 verified in a 61-minute live soak).
+  - Keeps HomePod on Apple's native output path; the historical macOS 27.2 setup reported a 48 kHz buffered realtime engine (`128f` / `2.67 ms`).
   - Bridges audio to Mac speakers via a **HomePod device-scoped Core Audio Process Tap** (`stream = 0`, excluding own PID) so macOS system alert sounds play once with **zero delayed echo**.
-  - Lock-free seqlock SPSC ring buffer + slow PI + cubic Hermite ASRC eliminates independent clock drift (`-0.076 ms/hr` measured over 61 minutes, `0` underruns, `0` overruns, `|res| P50 = 0.44 ms`, `P95 = 2.57 ms`).
+  - A nonblocking SPSC ring buffer, protected callback reservations, slow PI control and cubic Hermite ASRC compensate independent clock drift. Current simulated and physical evidence have separate acceptance gates.
   - Tracks macOS 27.2 adaptive `kAudioStreamPropertyLatency` shifts (`15,600f ↔ 17,760f`) automatically with click-free raised-cosine crossfades.
 - **Synchronized & Independent System Volume Control**
   - Live **Master (Synced)**, **HomePod**, and **Mac** hardware volume sliders and independent mute controls (works both while syncing and while idle).
@@ -25,10 +27,10 @@
   - One-click **Match** button aligns Mac and HomePod volumes instantly.
 - **Proactive HomePod / Mac Speaker Switching**
   - Automatically discovers nearby HomePods on your LAN via Bonjour (`_airplay._tcp`, `NWBrowser`).
-  - One-click switching between HomePod and Mac: uses instant CoreAudio HAL switching whenever available, and automatically activates dormant HomePods via macOS Control Center / Sound Settings (using standard user-approved Accessibility permission) when needed.
+  - Binds the selected HomePod to its Bonjour device ID and confirms the exact selected row in the native output picker. A generic AirPlay HAL UID alone does not identify a receiver. Ambiguous same-name targets are rejected; Accessibility permission is required for automatic physical-target confirmation.
   - Clicking **Switch to HomePod & Start** routes output to HomePod first and automatically starts dual-output sync once connected.
 - **Optional One-Click Acoustic Mic Calibration**
-  - Built-in two-offset chirp correlator measures exact physical speaker-to-mic arrival offset in ~5 seconds, persists your calibrated offset per mode, and closes the microphone immediately afterward (never opens the mic during normal playback).
+  - An on-demand two-offset chirp correlator measures speaker-to-mic arrival offset and closes the microphone during cleanup. Calibration and manual trim are scoped to the physical HomePod, both device UIDs, mode and audio format, expire after 30 days, and are invalidated on disconnect, sleep or format change. Unknown legacy global values are not reused.
 - **Automatic System Language Detection (i18n)**
   - Automatically detects your macOS system language across **English**, **简体中文**, **繁體中文**, **日本語**, and **한국어** (including localized macOS system TCC permission dialogs via `.lproj/InfoPlist.strings`), with an in-app language switcher (`Follow System` default).
 
@@ -60,14 +62,14 @@ Fallback route **P2** (`--mode p2`, muted tap + non-stacked `BuiltIn + AirPlay` 
 
 ## Requirements
 
-- **macOS 15.0+** (extensively verified on macOS 27.2 Build `26B118`, Apple Silicon M4 Pro)
+- **macOS 15.0+** (historical device measurements used macOS 27.2 Build `26B118`, Apple Silicon M4 Pro; see the revision-specific verification status above)
 - **Xcode 16+ / Swift 6.0+**
 - **HomePod / HomePod mini** on the same Wi-Fi network
 - **macOS Permissions** (requested transparently via standard macOS prompts — AirSync never bypasses TCC):
   - **System Audio Recording** *(required for dual-output sync)*: captures local system audio for the Mac bridge.
   - **Local Network** *(recommended)*: discovers nearby HomePod names via Bonjour `_airplay._tcp`.
-  - **Accessibility** *(optional)*: enables one-click waking/switching to dormant HomePods not yet mounted in CoreAudio HAL.
-  - **Microphone** *(optional)*: used strictly during manual **Mic Calibrate** (~5 s) and never during normal playback.
+  - **Accessibility** *(required for automatic target confirmation)*: reads and operates the native output picker to verify the chosen physical HomePod, including already mounted generic AirPlay routes.
+  - **Microphone** *(optional)*: used strictly during explicit **Mic Calibrate** or acoustic test commands and never during normal playback. Permission prompts can extend calibration time.
 
 ---
 
@@ -103,17 +105,21 @@ open /Applications/AirSync.app
 ### 2. Dual-Output CLI (`airsync`)
 
 ```bash
+# List physical HomePod IDs, then select the intended device explicitly
+.build/release/airsync --list-homepods
+export AIRSYNC_HOMEPOD_ID="AA:BB:CC:DD:EE:FF" # replace with the selected device ID
+
 # Recommended P1-B (decoupled lock-free SPSC ring + slow PI + cubic Hermite ASRC)
-.build/release/airsync --mode p1-ring --delay-ms auto --calibrate
+.build/release/airsync --homepod-device-id "$AIRSYNC_HOMEPOD_ID" --mode p1-ring --delay-ms auto --calibrate
 
 # Alternative P1-A (single-aggregate with HAL drift correction; software ASRC disabled)
-.build/release/airsync --mode p1-single --delay-ms auto
+.build/release/airsync --homepod-device-id "$AIRSYNC_HOMEPOD_ID" --mode p1-single --delay-ms auto
 
 # Fine acoustic trim (ms), custom local gain & JSONL telemetry
-.build/release/airsync --mode p1-ring --delay-ms auto --trim-ms -0.5 --gain 0.85 --telemetry-jsonl /tmp/airsync.jsonl
+.build/release/airsync --homepod-device-id "$AIRSYNC_HOMEPOD_ID" --mode p1-ring --delay-ms auto --trim-ms -0.5 --gain 0.85 --telemetry-jsonl /tmp/airsync.jsonl
 
 # Fallback P2 (muted tap + dual-slot aggregate; supports delaying HomePod if L_local > L_homepod)
-.build/release/airsync --mode p2 --delay-ms auto
+.build/release/airsync --homepod-device-id "$AIRSYNC_HOMEPOD_ID" --mode p2 --delay-ms auto
 
 # Accelerated 60-minute DSP drift / jitter / reconnect simulation
 .build/release/airsync --simulate-60m --json-out /tmp/m2-sim-60m.json
@@ -127,7 +133,7 @@ open /Applications/AirSync.app
 .build/release/acoustic-bench --target airplay --reps 5 --amplitude 0.30
 
 # Reproducible continuous real-device soak with periodic non-restarting acoustic checks
-caffeinate -i python3 tools/soak-driver.py --mode p1-ring --duration-sec 3660 \
+caffeinate -i python3 tools/soak-driver.py --homepod-device-id "$AIRSYNC_HOMEPOD_ID" --mode p1-ring --duration-sec 3660 \
     --probe-interval-sec 600 --calibrate \
     --out-json /tmp/soak-60m.json --telemetry-jsonl /tmp/soak-60m.jsonl
 ```
@@ -136,16 +142,15 @@ caffeinate -i python3 tools/soak-driver.py --mode p1-ring --duration-sec 3660 \
 
 ## Validation Summary
 
-Full real-hardware evidence and architecture research are documented in [docs/RESEARCH.md](docs/RESEARCH.md) and [docs/VALIDATION.md](docs/VALIDATION.md):
+Revision-specific evidence and reproduction steps are maintained in [docs/PR1_AUDIT.md](docs/PR1_AUDIT.md). Historical device measurements and architecture research remain in [docs/VALIDATION.md](docs/VALIDATION.md) and [docs/RESEARCH.md](docs/RESEARCH.md).
 
-| Metric | Verified Result (`REAL_DEVICE`) |
+| Evidence class | Scope |
 |---|---|
-| 61-Minute Uninterrupted P1-B Soak (`3,660.6 s`) | **`0` underruns**, **`0` overruns**, `344,243` callbacks |
-| Acoustic Arrival Error (`n = 40`, 8 checkpoints) | **`\|res\| P50 = 0.439 ms`**, **`P95 = 2.569 ms`** (`≤ 5 ms`), `Max = 2.704 ms` |
-| Long-Term Drift Slope | **`-0.076 ms/hr`** (`>430×` suppression vs `+33.0 ms/hr` uncompensated) |
-| Extra HomePod Latency Delta | **`+0.007 ms` P50** / **`+0.29 ms` P95** |
-| System Alert Double-Echo | **Eliminated** (`3/3` single peak at `58.31 ms` via device-scoped tap) |
-| Unit & Regression Tests (`swift test -c release`) | **All passing** (`DSP`, `ClockDrift`, `SyncStateMachine`, `VolumeSyncMath`, `Bonjour`/`L10n`) |
+| `MACOS_CI` | Release build/tests, Thread Sanitizer, bundle signature, interleaved simulation timing; see the exact commit and Actions run in the review report. |
+| `SIMULATED` | Routing identity/cancellation models, lifecycle and concurrent DSP regression tests, deterministic drift/jitter workloads, evidence-gate negative cases. |
+| `REAL_DEVICE` | Historical recordings only; current-revision routing, acoustic alignment, CPU/RSS, reconnect and sleep/wake remain `NOT_VERIFIED`. |
+
+The soak tool now requires fresh continuous telemetry, advancing input/output callbacks, all requested trials, confirmed 80/120/160 ms probe offsets, signed residual consistency and an independent third-offset check. Missing or failed evidence returns a nonzero status. Historical single-offset summaries cannot substitute for this validation.
 
 ---
 

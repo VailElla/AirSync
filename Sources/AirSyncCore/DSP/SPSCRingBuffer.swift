@@ -1,6 +1,15 @@
 import Foundation
 import Synchronization
 
+/// One immutable list node per reader. Nodes live until the ring is released, so the producer
+/// can inspect reservations without retaining, allocating, or taking a lock on its audio thread.
+fileprivate final class RingReadReservation {
+    let firstProtectedFrame = Atomic<UInt64>(UInt64.max)
+    let next: UnsafeMutableRawPointer?
+
+    init(next: UnsafeMutableRawPointer?) { self.next = next }
+}
+
 /// Lock-free Single-Producer, Multi-Independent-Reader stereo planar Float32 ring buffer.
 ///
 /// Real-time safety contract:
@@ -14,6 +23,12 @@ public final class SPSCRingBuffer: @unchecked Sendable {
     private let left: UnsafeMutablePointer<Float>
     private let right: UnsafeMutablePointer<Float>
     private let writePos = Atomic<UInt64>(0)
+    private let writeReservationEnd = Atomic<UInt64>(0)
+    private let reservationHead = Atomic<UnsafeMutableRawPointer?>(nil)
+    private let registrationLock = NSLock()
+    private var reservations: [RingReadReservation] = []
+    private let producerOverruns = Atomic<UInt64>(0)
+    private let producerDrops = Atomic<UInt64>(0)
     // Lock-free seqlock for consistent (writePos, writeTimeSeconds) pair for sawtooth-free continuous fill.
     private let timeSeq = Atomic<UInt64>(0)
     private let stampedWritePos = Atomic<UInt64>(0)
@@ -22,6 +37,7 @@ public final class SPSCRingBuffer: @unchecked Sendable {
     /// Independent reader state — one per output consumer path (each has its own cursor & counters).
     public final class ReaderCursor: @unchecked Sendable {
         fileprivate let ring: SPSCRingBuffer
+        private let reservation: RingReadReservation
         fileprivate let readPos = Atomic<UInt64>(0)
         fileprivate var fracPos: Double = 0.0
         private let fracPosBits = Atomic<UInt64>(0)
@@ -29,14 +45,32 @@ public final class SPSCRingBuffer: @unchecked Sendable {
         private let _overrunCount = Atomic<UInt64>(0)
         private let _droppedFrames = Atomic<UInt64>(0)
 
-        fileprivate init(ring: SPSCRingBuffer, initialReadPos: UInt64) {
+        fileprivate init(ring: SPSCRingBuffer, initialReadPos: UInt64, reservation: RingReadReservation) {
             self.ring = ring
+            self.reservation = reservation
             self.readPos.store(initialReadPos, ordering: .relaxed)
         }
 
         public var underrunCount: UInt64 { _underrunCount.load(ordering: .relaxed) }
-        public var overrunCount: UInt64 { _overrunCount.load(ordering: .relaxed) }
-        public var droppedFrames: UInt64 { _droppedFrames.load(ordering: .relaxed) }
+        public var overrunCount: UInt64 {
+            _overrunCount.load(ordering: .relaxed) &+ ring.producerOverruns.load(ordering: .relaxed)
+        }
+        public var droppedFrames: UInt64 {
+            _droppedFrames.load(ordering: .relaxed) &+ ring.producerDrops.load(ordering: .relaxed)
+        }
+
+        /// Sequential consistency is deliberate: either the producer sees this reservation,
+        /// or this reader sees its in-flight overwrite. A timing margin alone cannot guarantee
+        /// safety if an audio callback is descheduled while copying samples.
+        private func beginRead(at position: UInt64) -> Bool {
+            reservation.firstProtectedFrame.store(position, ordering: .sequentiallyConsistent)
+            let end = ring.writeReservationEnd.load(ordering: .sequentiallyConsistent)
+            return end <= position || end - position <= UInt64(ring.capacityFrames)
+        }
+
+        private func endRead() {
+            reservation.firstProtectedFrame.store(UInt64.max, ordering: .sequentiallyConsistent)
+        }
 
         /// Current buffered frame count available to this reader (fractional part included).
         public var fillFrames: Double {
@@ -52,7 +86,8 @@ public final class SPSCRingBuffer: @unchecked Sendable {
         public func continuousFillFrames(atHostTimeSeconds nowSeconds: Double, nominalSampleRate: Double) -> Double {
             let r = readPos.load(ordering: .acquiring)
             let frac = Double(bitPattern: fracPosBits.load(ordering: .relaxed))
-            guard let (w, wTime) = ring.latestStampedWrite(), wTime > 0, nominalSampleRate > 0 else {
+            guard nowSeconds.isFinite, nominalSampleRate.isFinite,
+                  let (w, wTime) = ring.latestStampedWrite(), wTime > 0, nominalSampleRate > 0 else {
                 return fillFrames
             }
             // Signed clamp handles concurrent producer callbacks whose hostTime is slightly ahead of consumer's.
@@ -92,12 +127,12 @@ public final class SPSCRingBuffer: @unchecked Sendable {
             var r = readPos.load(ordering: .relaxed)
             // Keep generous headroom so concurrent producer writes cannot lap active read slots.
             let safetyMargin = min(ring.capacityFrames / 4, max(frameCount * 2 + 16, 2048))
-            let maxSafeSpan = UInt64(max(frameCount + 4, ring.capacityFrames - safetyMargin))
+            let maxSafeSpan = UInt64(ring.capacityFrames - safetyMargin)
 
             // Overrun check: writer got too close to lapping this reader
             if w > r && (w - r) > maxSafeSpan {
-                let maxKeep = max(frameCount, ring.capacityFrames - safetyMargin - 8)
-                let keep = UInt64(max(frameCount, min(targetRecoverFill ?? (ring.capacityFrames / 2), maxKeep)))
+                let maxKeep = max(4, ring.capacityFrames - safetyMargin - 8)
+                let keep = UInt64(min(maxKeep, max(frameCount, targetRecoverFill ?? (ring.capacityFrames / 2))))
                 let newR = w >= keep ? (w - keep) : 0
                 let dropped = newR > r ? (newR - r) : 0
                 r = newR
@@ -109,6 +144,14 @@ public final class SPSCRingBuffer: @unchecked Sendable {
 
             let avail = w >= r ? Int(w - r) : 0
             let toRead = min(frameCount, avail)
+            fracPos = 0
+            fracPosBits.store(0, ordering: .relaxed)
+            defer { endRead() }
+            guard beginRead(at: r) else {
+                memset(dst, 0, frameCount * 2 * MemoryLayout<Float>.size)
+                _overrunCount.wrappingAdd(1, ordering: .relaxed)
+                return 0
+            }
             let m = ring.mask
             let lBuf = ring.left
             let rBuf = ring.right
@@ -142,12 +185,12 @@ public final class SPSCRingBuffer: @unchecked Sendable {
             targetRecoverFill: Int? = nil
         ) -> Int {
             guard frameCount > 0 else { return 0 }
-            let ratio = max(0.5, min(2.0, rateRatio))
+            let ratio = max(0.5, min(2.0, rateRatio.isFinite ? rateRatio : 1.0))
             let w = ring.writePos.load(ordering: .acquiring)
             var r = readPos.load(ordering: .relaxed)
             // Keep generous headroom (including look-behind for cubic kernel) so concurrent producer cannot lap reader.
             let safetyMargin = min(ring.capacityFrames / 4, max(Int(ceil(Double(frameCount) * ratio)) * 2 + 32, 2048))
-            let maxSafeSpan = UInt64(max(frameCount + 16, ring.capacityFrames - safetyMargin))
+            let maxSafeSpan = UInt64(ring.capacityFrames - safetyMargin)
 
             // Overrun recovery (leave look-behind margin for cubic kernel)
             if w > r && (w - r) > maxSafeSpan {
@@ -165,6 +208,13 @@ public final class SPSCRingBuffer: @unchecked Sendable {
 
             // Need at least 3 frames ahead of integer readPos + fracPos for cubic interpolation (indices -1, 0, +1, +2).
             let avail = w >= r ? Int(w - r) : 0
+            defer { endRead() }
+            // Cubic interpolation also reads the sample immediately preceding readPos.
+            guard beginRead(at: r > 0 ? r - 1 : 0) else {
+                memset(dst, 0, frameCount * 2 * MemoryLayout<Float>.size)
+                _overrunCount.wrappingAdd(1, ordering: .relaxed)
+                return 0
+            }
             if avail < 4 {
                 memset(dst, 0, frameCount * 2 * MemoryLayout<Float>.size)
                 _underrunCount.wrappingAdd(1, ordering: .relaxed)
@@ -267,10 +317,40 @@ public final class SPSCRingBuffer: @unchecked Sendable {
 
     /// Creates an independent reader cursor starting `initialPreFillFrames` behind current writePos.
     public func makeReader(initialPreFillFrames: Int = 0) -> ReaderCursor {
+        registrationLock.lock()
+        defer { registrationLock.unlock() }
         let w = writePos.load(ordering: .acquiring)
         let pre = UInt64(max(0, min(initialPreFillFrames, capacityFrames - 8)))
         let startR = w >= pre ? (w - pre) : 0
-        return ReaderCursor(ring: self, initialReadPos: startR)
+        let reservation = RingReadReservation(next: reservationHead.load(ordering: .sequentiallyConsistent))
+        reservations.append(reservation)
+        reservationHead.store(Unmanaged.passUnretained(reservation).toOpaque(), ordering: .sequentiallyConsistent)
+        return ReaderCursor(ring: self, initialReadPos: startR, reservation: reservation)
+    }
+
+    /// Reserves a producer write without waiting for any reader. Only an overlapping, currently
+    /// executing read can limit a write; inactive/lagging readers retain normal overrun recovery.
+    private func reserveWrite(at position: UInt64, requestedFrames: Int) -> Int {
+        let requestedEnd = position &+ UInt64(requestedFrames)
+        writeReservationEnd.store(requestedEnd, ordering: .sequentiallyConsistent)
+        var allowed = requestedFrames
+        var node = reservationHead.load(ordering: .sequentiallyConsistent)
+        while let pointer = node {
+            let reservation = Unmanaged<RingReadReservation>.fromOpaque(pointer).takeUnretainedValue()
+            let first = reservation.firstProtectedFrame.load(ordering: .sequentiallyConsistent)
+            if first != UInt64.max {
+                let safeEnd = first &+ UInt64(capacityFrames)
+                let remaining = safeEnd > position ? safeEnd - position : 0
+                allowed = min(allowed, Int(min(remaining, UInt64(requestedFrames))))
+            }
+            node = reservation.next
+        }
+        if allowed < requestedFrames {
+            producerOverruns.wrappingAdd(1, ordering: .relaxed)
+            producerDrops.wrappingAdd(UInt64(requestedFrames - allowed), ordering: .relaxed)
+            writeReservationEnd.store(position &+ UInt64(allowed), ordering: .sequentiallyConsistent)
+        }
+        return allowed
     }
 
     /// Lock-free seqlock read of consistent `(writePos, writeHostTimeSeconds)` with full ARM64 acquire fences.
@@ -291,7 +371,7 @@ public final class SPSCRingBuffer: @unchecked Sendable {
     }
 
     private func recordWriteTimestamp(newWritePos: UInt64, hostTimeSeconds: Double?) {
-        guard let t = hostTimeSeconds, t > 0 else { return }
+        guard let t = hostTimeSeconds, t.isFinite, t > 0 else { return }
         let s = timeSeq.load(ordering: .relaxed)
         timeSeq.store(s &+ 1, ordering: .relaxed) // odd = write in progress
         // Release fence ensures odd state is visible before payload writes become visible.
@@ -311,20 +391,20 @@ public final class SPSCRingBuffer: @unchecked Sendable {
     ) {
         guard frameCount > 0, channels >= 1 else { return }
         let w = writePos.load(ordering: .relaxed)
-        let m = mask
-        if channels >= 2 {
-            for i in 0..<frameCount {
-                let idx = Int((w &+ UInt64(i)) & m)
-                left[idx] = src[i * channels]
-                right[idx] = src[i * channels + 1]
-            }
-        } else {
-            for i in 0..<frameCount {
-                let idx = Int((w &+ UInt64(i)) & m)
-                let v = src[i]
-                left[idx] = v
-                right[idx] = v
-            }
+        let frameCount = reserveWrite(at: w, requestedFrames: frameCount)
+        guard frameCount > 0 else { return }
+        // Only the final capacity-sized window survives an oversized write. Keep
+        // the original logical advance/reservation, but avoid repeatedly writing
+        // slots that the same call would immediately overwrite.
+        let skipped = max(0, frameCount - capacityFrames)
+        let count = frameCount - skipped
+        let start = Int((w &+ UInt64(skipped)) & mask)
+        let firstCount = min(count, capacityFrames - start)
+        let source = src.advanced(by: skipped * channels)
+        writeInterleavedSpan(from: source, channels: channels, destination: start, count: firstCount)
+        if firstCount < count {
+            writeInterleavedSpan(from: source.advanced(by: firstCount * channels), channels: channels,
+                                 destination: 0, count: count - firstCount)
         }
         let nextW = w &+ UInt64(frameCount)
         writePos.store(nextW, ordering: .releasing)
@@ -340,20 +420,19 @@ public final class SPSCRingBuffer: @unchecked Sendable {
     ) {
         guard frameCount > 0 else { return }
         let w = writePos.load(ordering: .relaxed)
-        let m = mask
-        if let srcR {
-            for i in 0..<frameCount {
-                let idx = Int((w &+ UInt64(i)) & m)
-                left[idx] = srcL[i]
-                right[idx] = srcR[i]
-            }
-        } else {
-            for i in 0..<frameCount {
-                let idx = Int((w &+ UInt64(i)) & m)
-                let v = srcL[i]
-                left[idx] = v
-                right[idx] = v
-            }
+        let frameCount = reserveWrite(at: w, requestedFrames: frameCount)
+        guard frameCount > 0 else { return }
+        let skipped = max(0, frameCount - capacityFrames)
+        let count = frameCount - skipped
+        let start = Int((w &+ UInt64(skipped)) & mask)
+        let firstCount = min(count, capacityFrames - start)
+        let sourceL = srcL.advanced(by: skipped)
+        let sourceR = (srcR ?? srcL).advanced(by: skipped)
+        left.advanced(by: start).update(from: sourceL, count: firstCount)
+        right.advanced(by: start).update(from: sourceR, count: firstCount)
+        if firstCount < count {
+            left.update(from: sourceL.advanced(by: firstCount), count: count - firstCount)
+            right.update(from: sourceR.advanced(by: firstCount), count: count - firstCount)
         }
         let nextW = w &+ UInt64(frameCount)
         writePos.store(nextW, ordering: .releasing)
@@ -364,12 +443,41 @@ public final class SPSCRingBuffer: @unchecked Sendable {
     public func writeSilence(frameCount: Int) {
         guard frameCount > 0 else { return }
         let w = writePos.load(ordering: .relaxed)
-        let m = mask
-        for i in 0..<frameCount {
-            let idx = Int((w &+ UInt64(i)) & m)
-            left[idx] = 0
-            right[idx] = 0
+        let frameCount = reserveWrite(at: w, requestedFrames: frameCount)
+        guard frameCount > 0 else { return }
+        let skipped = max(0, frameCount - capacityFrames)
+        let count = frameCount - skipped
+        let start = Int((w &+ UInt64(skipped)) & mask)
+        let firstCount = min(count, capacityFrames - start)
+        memset(left.advanced(by: start), 0, firstCount * MemoryLayout<Float>.size)
+        memset(right.advanced(by: start), 0, firstCount * MemoryLayout<Float>.size)
+        if firstCount < count {
+            memset(left, 0, (count - firstCount) * MemoryLayout<Float>.size)
+            memset(right, 0, (count - firstCount) * MemoryLayout<Float>.size)
         }
         writePos.store(w &+ UInt64(frameCount), ordering: .releasing)
+    }
+
+    /// A contiguous destination span needs no per-frame wrap mask. The common
+    /// stereo stride is explicit so the compiler can vectorize deinterleaving.
+    @inline(__always)
+    private func writeInterleavedSpan(from src: UnsafePointer<Float>, channels: Int,
+                                      destination: Int, count: Int) {
+        let dstL = left.advanced(by: destination)
+        let dstR = right.advanced(by: destination)
+        if channels == 2 {
+            for index in 0..<count {
+                dstL[index] = src[index * 2]
+                dstR[index] = src[index * 2 + 1]
+            }
+        } else if channels == 1 {
+            dstL.update(from: src, count: count)
+            dstR.update(from: src, count: count)
+        } else {
+            for index in 0..<count {
+                dstL[index] = src[index * channels]
+                dstR[index] = src[index * channels + 1]
+            }
+        }
     }
 }

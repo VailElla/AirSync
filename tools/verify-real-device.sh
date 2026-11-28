@@ -5,53 +5,52 @@ set -euo pipefail
 # Requires running in an interactive terminal session where the user can approve:
 #   1. System Settings > Privacy & Security > Microphone (for acoustic-bench)
 #   2. System Settings > Privacy & Security > System Audio Recording (for Process Tap / airsync)
+#   3. System Settings > Privacy & Security > Accessibility (for exact HomePod confirmation)
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-echo "=== Saving initial system volume state ==="
-INIT_VOL="$(osascript -e 'output volume of (get volume settings)')"
-INIT_MUTE="$(osascript -e 'output muted of (get volume settings)')"
-echo "Initial volume=${INIT_VOL}, muted=${INIT_MUTE}"
+if [[ -z "${AIRSYNC_HOMEPOD_ID:-}" ]]; then
+    echo 'Set AIRSYNC_HOMEPOD_ID to the intended ID shown by airsync --list-homepods.' >&2
+    exit 2
+fi
+swift build -c release
+.build/release/airsync --homepod-device-id "$AIRSYNC_HOMEPOD_ID" --verify-homepod
+OUT_DIR="${AIRSYNC_EVIDENCE_DIR:-$ROOT/build/real-device-$(date +%Y%m%d-%H%M%S)}"
+mkdir -p "$OUT_DIR"
+.build/release/route-probe --json --outputs-only > "$OUT_DIR/hal-before.json"
 
+# These probes do not change master volume. Never restore through the current default
+# receiver, which may have changed since the test began. Keep before/after evidence.
 cleanup() {
-    echo "=== Restoring initial system volume state (${INIT_VOL}, muted=${INIT_MUTE}) ==="
-    if [[ "${INIT_MUTE}" == "false" ]]; then
-        osascript -e "set volume output muted false" >/dev/null 2>&1 || true
-        sleep 0.15
-        osascript -e "set volume output volume ${INIT_VOL}" >/dev/null 2>&1 || true
-    else
-        osascript -e "set volume output volume ${INIT_VOL}" >/dev/null 2>&1 || true
-        sleep 0.15
-        osascript -e "set volume output muted true" >/dev/null 2>&1 || true
-    fi
+    .build/release/route-probe --json --outputs-only > "$OUT_DIR/hal-after.json" || true
 }
 trap cleanup EXIT
-
-swift build -c release
 
 echo ""
 echo "=== Step 1: Acoustic Baseline — MacBook Pro Built-in Speakers (Warm) ==="
 .build/release/acoustic-bench --target builtin --reps 5 --gap 1.0 --record-sec 0.8 --amplitude 0.25 \
-    --json-out docs/evidence/real-acoustic-builtin-warm.json
+    --json-out "$OUT_DIR/acoustic-builtin-warm.json"
+
+# Standalone endpoint probes cannot continuously prove physical receiver identity
+# after --verify-homepod has exited. Keep them available as explicit diagnostics,
+# but exclude them from selected-HomePod acceptance.
+if [[ "${AIRSYNC_ENDPOINT_DIAGNOSTICS:-0}" == "1" ]]; then
+    echo ""
+    echo "=== Optional current AirPlay endpoint diagnostics (physical target NOT_VERIFIED) ==="
+    .build/release/acoustic-bench --target airplay --reps 5 --gap 1.5 --record-sec 1.2 --amplitude 0.30 \
+        --json-out "$OUT_DIR/endpoint-warm-NOT_VERIFIED.json"
+    .build/release/acoustic-bench --target airplay --cold --reps 3 --gap 6.0 --record-sec 1.5 --amplitude 0.30 \
+        --json-out "$OUT_DIR/endpoint-cold-NOT_VERIFIED.json"
+fi
 
 echo ""
-echo "=== Step 2: Acoustic Baseline — HomePod AirPlay Default Output (Warm) ==="
-.build/release/acoustic-bench --target airplay --reps 5 --gap 1.5 --record-sec 1.2 --amplitude 0.30 \
-    --json-out docs/evidence/real-acoustic-homepod-warm.json
+echo "=== Step 2: P1 Process Tap Diagnostic (current endpoint; play music for non-silence) ==="
+.build/release/route-probe --probe-p1 --json-out "$OUT_DIR/p1-tap.json"
 
 echo ""
-echo "=== Step 3: Acoustic Baseline — HomePod AirPlay Cold-Start (6s idle gap) ==="
-.build/release/acoustic-bench --target airplay --cold --reps 3 --gap 6.0 --record-sec 1.5 --amplitude 0.30 \
-    --json-out docs/evidence/real-acoustic-homepod-cold.json
-
-echo ""
-echo "=== Step 4: P1 Process Tap Probe (verifies TCC + non-silent capture + AirPlay engine intact) ==="
-.build/release/route-probe --probe-p1 --json-out docs/evidence/real-m1-p1-tap.json
-
-echo ""
-echo "=== Step 5: Dual-Output Live P1 Alignment Check (+80ms probe-offset method) ==="
-echo "To measure live dual-output residual error with zero acoustic comb-filtering:"
-echo "  Terminal 1: .build/release/airsync --mode p1-single --delay-ms auto --trim-ms +80"
-echo "  Terminal 2: .build/release/acoustic-bench --target default --max-peaks 2 --reps 10 --amplitude 0.30"
-echo "  True residual error = (peak2_ms - peak1_ms) - 80.0 ms; then apply --trim-ms (-error) and re-verify!"
+echo "=== Step 3: Selected HomePod Continuous P1 Alignment Check (80/120/160ms cross-check) ==="
+caffeinate -i python3 tools/soak-driver.py --homepod-device-id "$AIRSYNC_HOMEPOD_ID" \
+    --mode p1-ring --duration-sec "${AIRSYNC_SOAK_DURATION_SEC:-3660}" --calibrate \
+    --out-json "$OUT_DIR/soak.json" --telemetry-jsonl "$OUT_DIR/telemetry.jsonl"
+echo "Evidence directory: $OUT_DIR"

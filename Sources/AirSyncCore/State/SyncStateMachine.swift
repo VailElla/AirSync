@@ -76,6 +76,7 @@ public struct SyncStateMachine: Sendable {
             localUID = locUID
             initialDefaultOutputUID = initDef
             hasEverReceivedAudio = false
+            lastCalibratedDelayMs = nil
             pendingReconnectRecalibration = false
             wasFallbackBeforeSleep = false
             isLocalDeviceMissing = false
@@ -97,6 +98,7 @@ public struct SyncStateMachine: Sendable {
             return []
 
         case .pipelineStarted:
+            guard state == .starting || state == .awaitingTCC || state == .tccDenied || state == .reconnecting else { return [] }
             let wasReconnecting = (state == .reconnecting) || pendingReconnectRecalibration
             pendingReconnectRecalibration = false
             wasFallbackBeforeSleep = false
@@ -112,6 +114,7 @@ public struct SyncStateMachine: Sendable {
             return actions
 
         case .audioSignalDetected:
+            guard state == .active || state == .calibrating || state == .awaitingTCC || state == .tccDenied else { return [] }
             hasEverReceivedAudio = true
             if state == .awaitingTCC || state == .tccDenied {
                 state = .active
@@ -129,7 +132,7 @@ public struct SyncStateMachine: Sendable {
             return []
 
         case .homepodDisconnected:
-            guard state == .active || state == .calibrating || state == .starting || state == .awaitingTCC || state == .reconnecting || (isErrorState && !isLocalDeviceMissing) else {
+            guard state == .active || state == .calibrating || state == .starting || state == .awaitingTCC || state == .tccDenied || state == .reconnecting || (isErrorState && !isLocalDeviceMissing) else {
                 return []
             }
             pendingReconnectRecalibration = false
@@ -145,7 +148,7 @@ public struct SyncStateMachine: Sendable {
             return actions
 
         case .homepodReappeared(let newUID):
-            guard state == .fallbackLocalOnly || state == .homepodDisconnected || state == .sleeping || (isErrorState && !isLocalDeviceMissing) else {
+            guard state == .fallbackLocalOnly || state == .homepodDisconnected || (isErrorState && !isLocalDeviceMissing) else {
                 return []
             }
             homepodUID = newUID
@@ -163,7 +166,7 @@ public struct SyncStateMachine: Sendable {
             return actions
 
         case .localDeviceDisconnected:
-            guard state == .active || state == .calibrating || state == .starting || state == .awaitingTCC || state == .reconnecting else {
+            guard state == .active || state == .calibrating || state == .starting || state == .awaitingTCC || state == .tccDenied || state == .reconnecting else {
                 return []
             }
             pendingReconnectRecalibration = false
@@ -176,7 +179,7 @@ public struct SyncStateMachine: Sendable {
             ]
 
         case .localDeviceReappeared:
-            if case .error = state, let hp = homepodUID, let loc = localUID {
+            if case .error = state, isLocalDeviceMissing, let hp = homepodUID, let loc = localUID {
                 isLocalDeviceMissing = false
                 reconnectingFromLocalMissing = true
                 pendingReconnectRecalibration = true
@@ -218,7 +221,10 @@ public struct SyncStateMachine: Sendable {
             }
 
         case .sampleRateChanged(let newRate):
-            guard state == .active else { return [] }
+            guard (state == .active || state == .calibrating || state == .tccDenied), newRate.isFinite, newRate > 0, newRate <= 768_000 else { return [] }
+            state = .reconnecting
+            pendingReconnectRecalibration = true
+            lastCalibratedDelayMs = nil
             return [
                 .log("Sample rate changed to \(Int(newRate)) Hz; warm-restarting pipeline"),
                 .warmRestartPipeline(reason: "sampleRateChanged(\(Int(newRate)))"),
@@ -230,6 +236,7 @@ public struct SyncStateMachine: Sendable {
             return [.runAcousticCalibration]
 
         case .calibrationFinished(let offsetMs):
+            guard state == .calibrating, offsetMs.isFinite, abs(offsetMs) <= 3000 else { return [] }
             calibrationCount += 1
             lastCalibratedDelayMs = offsetMs
             if state == .calibrating || state == .active {
@@ -241,6 +248,7 @@ public struct SyncStateMachine: Sendable {
             ]
 
         case .calibrationFailed(let reason):
+            guard state == .calibrating else { return [] }
             if state == .calibrating {
                 state = .active
             }
@@ -283,6 +291,7 @@ public struct SyncStateMachine: Sendable {
             }
 
         case .pipelineFailed(let msg):
+            guard state != .idle && state != .sleeping else { return [] }
             if reconnectingFromLocalMissing {
                 reconnectingFromLocalMissing = false
                 pendingReconnectRecalibration = false

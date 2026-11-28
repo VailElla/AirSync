@@ -2,6 +2,7 @@ import AirSyncCore
 import AVFoundation
 import CoreAudio
 import Foundation
+import Synchronization
 
 // Mach timebase helper
 private let machTimebase: mach_timebase_info_data_t = {
@@ -45,7 +46,7 @@ struct BenchReport: Codable {
     let summaryPrimarySubmitMs: SummaryStats?
     let summaryPrimaryScheduledMs: SummaryStats?
     let summaryDualPeakDeltaMs: SummaryStats?
-    let summaryResidualErrorMs: SummaryStats?
+    let summarySingleOffsetSeparationDeviationMs: SummaryStats?
 }
 
 struct SummaryStats: Codable {
@@ -89,6 +90,7 @@ final class ProbeState: @unchecked Sendable {
     var submitHostTime: UInt64 = 0
     var scheduledOutputHostTime: UInt64 = 0
     var outputCallbacksSeen = 0
+    var timestampsValid = true
 
     init(chirp: [Float], sampleRate: Double, recordSeconds: Double) {
         self.chirp = chirp
@@ -105,6 +107,7 @@ final class ProbeState: @unchecked Sendable {
         submitHostTime = 0
         scheduledOutputHostTime = 0
         playOffset = 0
+        timestampsValid = true
         recordingActive = true
         playActive = true
         lock.unlock()
@@ -118,7 +121,7 @@ final class ProbeState: @unchecked Sendable {
     }
 }
 
-private func inputIOProc(
+private nonisolated func inputIOProc(
     _ inDevice: AudioObjectID,
     _ inNow: UnsafePointer<AudioTimeStamp>,
     _ inInputData: UnsafePointer<AudioBufferList>,
@@ -139,7 +142,8 @@ private func inputIOProc(
     state.lock.lock()
     if state.recordingActive && state.recordedCount < state.maxRecordSamples {
         if state.recordedCount == 0 {
-            let validInHT = (inInputTime.pointee.mFlags.contains(.hostTimeValid))
+            let validInHT = inInputTime.pointee.mFlags.contains(.hostTimeValid) && inInputTime.pointee.mHostTime > 0
+            state.timestampsValid = state.timestampsValid && validInHT
             state.recordStartHostTime = validInHT ? inInputTime.pointee.mHostTime : inNow.pointee.mHostTime
             state.recordStartNowHostTime = inNow.pointee.mHostTime
         }
@@ -160,7 +164,7 @@ private func inputIOProc(
     return noErr
 }
 
-private func outputIOProc(
+private nonisolated func outputIOProc(
     _ inDevice: AudioObjectID,
     _ inNow: UnsafePointer<AudioTimeStamp>,
     _ inInputData: UnsafePointer<AudioBufferList>,
@@ -185,12 +189,15 @@ private func outputIOProc(
         }
     }
 
+    guard firstBuf.mData != nil, frameCount > 0 else { return noErr }
     state.lock.lock()
     state.outputCallbacksSeen += 1
     if state.playActive {
         if state.playOffset == 0 {
             state.submitHostTime = inNow.pointee.mHostTime
-            let validOutHT = inOutputTime.pointee.mFlags.contains(.hostTimeValid)
+            let validOutHT = inOutputTime.pointee.mFlags.contains(.hostTimeValid) && inOutputTime.pointee.mHostTime > 0
+            state.timestampsValid = state.timestampsValid && validOutHT
+                && inNow.pointee.mFlags.contains(.hostTimeValid) && inNow.pointee.mHostTime > 0
             state.scheduledOutputHostTime = validOutHT ? inOutputTime.pointee.mHostTime : inNow.pointee.mHostTime
         }
         let remaining = state.chirp.count - state.playOffset
@@ -231,11 +238,109 @@ private func outputIOProc(
     return noErr
 }
 
+final class BenchCancellation: @unchecked Sendable {
+    private let cancelled = Atomic<Bool>(false)
+    var isCancelled: Bool { cancelled.load(ordering: .acquiring) }
+    func cancel() { cancelled.store(true, ordering: .releasing) }
+}
+
+nonisolated func installProbeSignals(_ cancellation: BenchCancellation) -> [DispatchSourceSignal] {
+    let queue = DispatchQueue(label: "com.airsync.acoustic-bench.signals")
+    return [SIGINT, SIGTERM].map { number in
+        signal(number, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: number, queue: queue)
+        source.setEventHandler { cancellation.cancel() }
+        source.resume()
+        return source
+    }
+}
+
+/// DispatchQueue.sync can execute inline on the caller thread. An explicit asynchronous job
+/// guarantees the native TCC-blocking APIs run on a worker; the command-line caller only waits.
+private final class ProbeDriverCall: @unchecked Sendable {
+    private let operation: () -> (OSStatus, AudioDeviceIOProcID?)
+    private let completion = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var result: (OSStatus, AudioDeviceIOProcID?)?
+
+    init(_ operation: @escaping () -> (OSStatus, AudioDeviceIOProcID?)) { self.operation = operation }
+    func run() {
+        let value = operation()
+        lock.lock(); result = value; lock.unlock()
+        completion.signal()
+    }
+    func wait() -> (OSStatus, AudioDeviceIOProcID?) {
+        completion.wait()
+        lock.lock(); defer { lock.unlock() }
+        return result!
+    }
+}
+
+private nonisolated func performProbeDriverCall(
+    _ operation: @escaping () -> (OSStatus, AudioDeviceIOProcID?)
+) -> (OSStatus, AudioDeviceIOProcID?) {
+    let request = ProbeDriverCall(operation)
+    DispatchQueue.global(qos: .userInitiated).async { request.run() }
+    return request.wait()
+}
+
+nonisolated func createProbeIOProc(device: AudioDeviceID, callback: AudioDeviceIOProc,
+                                  state: ProbeState) -> (OSStatus, AudioDeviceIOProcID?) {
+    performProbeDriverCall {
+        var proc: AudioDeviceIOProcID?
+        let status = AudioDeviceCreateIOProcID(device, callback, Unmanaged.passUnretained(state).toOpaque(), &proc)
+        return (status, proc)
+    }
+}
+
+nonisolated func startProbeDevice(_ device: AudioDeviceID, _ proc: AudioDeviceIOProcID) -> OSStatus {
+    performProbeDriverCall { (AudioDeviceStart(device, proc), nil) }.0
+}
+
+func probePause(_ seconds: Double, cancellation: BenchCancellation) -> Bool {
+    let deadline = ProcessInfo.processInfo.systemUptime + seconds
+    while ProcessInfo.processInfo.systemUptime < deadline {
+        if cancellation.isCancelled { return false }
+        Thread.sleep(forTimeInterval: min(0.02, max(0, deadline - ProcessInfo.processInfo.systemUptime)))
+    }
+    return !cancellation.isCancelled
+}
+
 // Parse CLI args
 let args = Array(CommandLine.arguments.dropFirst())
 func argValue(_ flag: String) -> String? {
     guard let idx = args.firstIndex(of: flag), idx + 1 < args.count else { return nil }
     return args[idx + 1]
+}
+
+if args.contains("--help") || args.contains("-h") {
+    print("acoustic-bench --target default|builtin|airplay|UID --reps N --gap SECONDS --record-sec SECONDS --amplitude (0,0.30] --chirp-ms MS --max-peaks N --min-snr N --probe-offset-ms MS --min-sep-ms MS --fstart HZ --fend HZ --cold --json-out PATH")
+    exit(0)
+}
+let valueOptions: Set<String> = ["--target", "--reps", "--gap", "--record-sec", "--amplitude", "--chirp-ms",
+    "--max-peaks", "--min-snr", "--probe-offset-ms", "--min-sep-ms", "--json-out", "--fstart", "--fend"]
+let integerOptions: Set<String> = ["--reps", "--max-peaks"]
+let numericOptions = valueOptions.subtracting(["--target", "--json-out"])
+var seen: Set<String> = []
+var argumentIndex = 0
+while argumentIndex < args.count {
+    let flag = args[argumentIndex]
+    guard seen.insert(flag).inserted else {
+        fputs("ERROR: Repeated option '\(flag)'.\n", stderr); exit(2)
+    }
+    if flag == "--cold" { argumentIndex += 1; continue }
+    guard valueOptions.contains(flag), argumentIndex + 1 < args.count,
+          !args[argumentIndex + 1].hasPrefix("--"), !args[argumentIndex + 1].isEmpty else {
+        fputs("ERROR: Unknown option or missing value: \(flag).\n", stderr); exit(2)
+    }
+    let raw = args[argumentIndex + 1]
+    if numericOptions.contains(flag) {
+        guard let value = Double(raw), value.isFinite,
+              !integerOptions.contains(flag) || Int(raw) != nil else {
+            fputs("ERROR: Invalid numeric value for \(flag): \(raw).\n", stderr); exit(2)
+        }
+    }
+    argumentIndex += 2
 }
 
 let targetArg = argValue("--target") ?? "default" // default | builtin | airplay | <UID>
@@ -261,15 +366,40 @@ let jsonOut = argValue("--json-out")
 let fStart = Double(argValue("--fstart") ?? "700") ?? 700.0
 let fEnd = Double(argValue("--fend") ?? "4200") ?? 4200.0
 
+guard reps > 0, reps <= 100, gapSec.isFinite, gapSec >= 0, gapSec <= 60,
+      recordSec.isFinite, recordSec >= 0.1, recordSec <= 10,
+      amplitude.isFinite, amplitude > 0, amplitude <= 0.30,
+      chirpMs.isFinite, chirpMs > 0, chirpMs <= recordSec * 1000,
+      maxPeaks > 0, maxPeaks <= 8, minSNR.isFinite, minSNR >= 0, minSNR <= 1_000_000,
+      minSepMs.isFinite, minSepMs > 0, minSepMs <= recordSec * 1000, fStart.isFinite, fEnd.isFinite,
+      fStart > 0, fEnd > fStart, probeOffsetMs?.isFinite != false,
+      probeOffsetMs.map({ abs($0) <= 3000 }) != false else {
+    fputs("ERROR: Invalid probe parameters; amplitude must be in (0, 0.30] and durations must be bounded and finite.\n", stderr)
+    exit(2)
+}
+
+let cancellation = BenchCancellation()
+let signalSources = installProbeSignals(cancellation)
+defer { signalSources.forEach { $0.cancel() } }
+
 // Request microphone permission
 let micSema = DispatchSemaphore(value: 0)
-nonisolated(unsafe) var micGranted = false
+let micGranted = Atomic<Bool>(false)
 AVCaptureDevice.requestAccess(for: .audio) { ok in
-    micGranted = ok
+    micGranted.store(ok, ordering: .releasing)
     micSema.signal()
 }
-_ = micSema.wait(timeout: .now() + 15)
-if !micGranted {
+let permissionDeadline = ProcessInfo.processInfo.systemUptime + 15
+var permissionReturned = false
+while ProcessInfo.processInfo.systemUptime < permissionDeadline && !cancellation.isCancelled {
+    if micSema.wait(timeout: .now() + 0.1) == .success { permissionReturned = true; break }
+}
+if cancellation.isCancelled { exit(130) }
+guard permissionReturned else {
+    fputs("ERROR: Microphone permission request timed out; no probe was started.\n", stderr)
+    exit(2)
+}
+if !micGranted.load(ordering: .acquiring) {
     fputs("ERROR: Microphone permission denied (AVCaptureDevice.requestAccess == false).\n", stderr)
     exit(2)
 }
@@ -282,7 +412,7 @@ case "default":
 case "builtin":
     outDevInfo = snap.devices.first(where: { $0.uid == "BuiltInSpeakerDevice" })
 case "airplay":
-    outDevInfo = snap.devices.first(where: { $0.transportRaw == kAudioDeviceTransportTypeAirPlay && $0.outputChannels > 0 })
+    outDevInfo = snap.devices.first(where: { $0.transportRaw == kAudioDeviceTransportTypeAirPlay && $0.isDefaultOutput && $0.outputChannels > 0 && $0.isAlive })
 default:
     outDevInfo = snap.devices.first(where: { $0.uid == targetArg })
 }
@@ -298,6 +428,20 @@ guard let inDev = snap.devices.first(where: { $0.uid == "BuiltInMicrophoneDevice
 
 let outSR = targetDev.nominalSampleRate
 let inSR = inDev.nominalSampleRate
+guard targetDev.isAlive, inDev.isAlive, outSR.isFinite, inSR.isFinite,
+      outSR >= 8000, outSR <= 384000, inSR >= 8000, inSR <= 384000,
+      fEnd < min(outSR, inSR) / 2,
+      !targetDev.streamsOutput.isEmpty, !inDev.streamsInput.isEmpty,
+      (targetDev.streamsOutput + inDev.streamsInput).allSatisfy({ stream in
+          guard let format = stream.virtualFormat else { return false }
+          return format.formatID == "lpcm" && format.isFloat && format.bitsPerChannel == 32
+              && format.formatFlags & kAudioFormatFlagIsBigEndian == 0
+              && format.channelsPerFrame > 0 && format.framesPerPacket == 1
+              && format.bytesPerFrame == (format.isNonInterleaved ? 4 : 4 * format.channelsPerFrame)
+      }) else {
+    fputs("ERROR: Probe requires live, native-endian Float32 PCM streams and valid sample rates.\n", stderr)
+    exit(2)
+}
 print("acoustic-bench target : \(targetDev.name) (id=\(targetDev.objectID), uid=\(targetDev.uid), sr=\(Int(outSR)), streamLat=\(targetDev.primaryOutputStreamLatency ?? 0)f, devLat=\(targetDev.deviceLatencyOutput ?? 0)f, safety=\(targetDev.safetyOffsetOutput ?? 0)f, buf=\(targetDev.bufferFrameSizeOutput ?? 0)f)")
 print("acoustic-bench input  : \(inDev.name) (id=\(inDev.objectID), sr=\(Int(inSR)))")
 print("acoustic-bench config : reps=\(reps), cold=\(stopBetween), amp=\(amplitude), chirp=\(chirpMs)ms (\(Int(fStart))-\(Int(fEnd))Hz), record=\(recordSec)s, gap=\(gapSec)s")
@@ -318,43 +462,69 @@ let chirpIn = AcousticCorrelator.generateLogChirp(
 )
 
 let state = ProbeState(chirp: chirpOut, sampleRate: inSR, recordSeconds: recordSec)
-let clientPtr = Unmanaged.passUnretained(state).toOpaque()
 
 // Start input device
-var inProcID: AudioDeviceIOProcID?
-let stInCreate = AudioDeviceCreateIOProcID(inDev.objectID, inputIOProc, clientPtr, &inProcID)
+let (stInCreate, inProcID) = createProbeIOProc(device: inDev.objectID, callback: inputIOProc, state: state)
 guard stInCreate == noErr, let validInProc = inProcID else {
+    if let inProcID { _ = AudioDeviceDestroyIOProcID(inDev.objectID, inProcID) }
     fputs("ERROR: Input IOProc create failed: \(HALProber.statusString(stInCreate))\n", stderr)
     exit(1)
 }
-let stInStart = AudioDeviceStart(inDev.objectID, validInProc)
+if cancellation.isCancelled {
+    AudioDeviceDestroyIOProcID(inDev.objectID, validInProc)
+    exit(130)
+}
+let stInStart = startProbeDevice(inDev.objectID, validInProc)
 guard stInStart == noErr else {
     AudioDeviceDestroyIOProcID(inDev.objectID, validInProc)
     fputs("ERROR: Input AudioDeviceStart failed: \(HALProber.statusString(stInStart))\n", stderr)
     exit(1)
 }
 
-var outProcID: AudioDeviceIOProcID?
-let stOutCreate = AudioDeviceCreateIOProcID(targetDev.objectID, outputIOProc, clientPtr, &outProcID)
+let (stOutCreate, outProcID) = createProbeIOProc(device: targetDev.objectID, callback: outputIOProc, state: state)
 guard stOutCreate == noErr, let validOutProc = outProcID else {
+    if let outProcID { _ = AudioDeviceDestroyIOProcID(targetDev.objectID, outProcID) }
     AudioDeviceStop(inDev.objectID, validInProc)
     AudioDeviceDestroyIOProcID(inDev.objectID, validInProc)
     fputs("ERROR: Output IOProc create failed: \(HALProber.statusString(stOutCreate))\n", stderr)
     exit(1)
 }
+var audioCleaned = false
+var audioCleanupFailed = false
 let cleanupAudio: () -> Void = {
-    AudioDeviceStop(targetDev.objectID, validOutProc)
-    AudioDeviceDestroyIOProcID(targetDev.objectID, validOutProc)
-    AudioDeviceStop(inDev.objectID, validInProc)
-    AudioDeviceDestroyIOProcID(inDev.objectID, validInProc)
+    guard !audioCleaned else { return }
+    audioCleaned = true
+    state.disarm()
+    _ = AudioDeviceStop(targetDev.objectID, validOutProc)
+    let outStatus = AudioDeviceDestroyIOProcID(targetDev.objectID, validOutProc)
+    _ = AudioDeviceStop(inDev.objectID, validInProc)
+    let inStatus = AudioDeviceDestroyIOProcID(inDev.objectID, validInProc)
+    audioCleanupFailed = [outStatus, inStatus].contains { $0 != noErr && $0 != kAudioHardwareBadObjectError && $0 != kAudioHardwareBadDeviceError }
+    if audioCleanupFailed { fputs("ERROR: HAL did not release every probe IOProc.\n", stderr) }
 }
-defer {
-    cleanupAudio()
+defer { cleanupAudio() }
+if cancellation.isCancelled { cleanupAudio(); exit(130) }
+
+func probeDevicesUnchanged() -> Bool {
+    guard HALProber.getString(targetDev.objectID, selector: kAudioDevicePropertyDeviceUID).0 == targetDev.uid,
+          HALProber.getString(inDev.objectID, selector: kAudioDevicePropertyDeviceUID).0 == inDev.uid,
+          HALProber.getUInt32(targetDev.objectID, selector: kAudioDevicePropertyDeviceIsAlive).0 == 1,
+          HALProber.getUInt32(inDev.objectID, selector: kAudioDevicePropertyDeviceIsAlive).0 == 1,
+          HALProber.getFloat64(targetDev.objectID, selector: kAudioDevicePropertyNominalSampleRate).0 == outSR,
+          HALProber.getFloat64(inDev.objectID, selector: kAudioDevicePropertyNominalSampleRate).0 == inSR,
+          HALProber.probeStreams(targetDev.objectID, scope: kAudioDevicePropertyScopeOutput).map(\.virtualFormat)
+            == targetDev.streamsOutput.map(\.virtualFormat),
+          HALProber.probeStreams(inDev.objectID, scope: kAudioDevicePropertyScopeInput).map(\.virtualFormat)
+            == inDev.streamsInput.map(\.virtualFormat) else { return false }
+    if targetArg.lowercased() == "default" || targetArg.lowercased() == "airplay" {
+        return HALProber.getDeviceID(forSystemSelector: kAudioHardwarePropertyDefaultOutputDevice) == targetDev.objectID
+    }
+    return true
 }
 
 func startOutput() -> (OSStatus, Double) {
     let t0 = mach_absolute_time()
-    let st = AudioDeviceStart(targetDev.objectID, validOutProc)
+    let st = startProbeDevice(targetDev.objectID, validOutProc)
     let t1 = mach_absolute_time()
     return (st, hostTicksToMs(Int64(t1 &- t0)))
 }
@@ -367,7 +537,7 @@ if !stopBetween {
         exit(1)
     }
     print(String(format: "Warm output started in %.2f ms; settling 0.5s...", startMs))
-    Thread.sleep(forTimeInterval: 0.5)
+    if !probePause(0.5, cancellation: cancellation) { cleanupAudio(); exit(130) }
 }
 
 var trials: [BenchTrial] = []
@@ -377,6 +547,10 @@ var dualDeltaList: [Double] = []
 var residualAbsErrList: [Double] = []
 
 for r in 1...reps {
+    if cancellation.isCancelled { cleanupAudio(); exit(130) }
+    guard probeDevicesUnchanged() else {
+        cleanupAudio(); fputs("ERROR: Probe route or format changed before trial.\n", stderr); exit(1)
+    }
     var coldStartMs: Double? = nil
     if stopBetween {
         let (st, ms) = startOutput()
@@ -390,8 +564,8 @@ for r in 1...reps {
 
     state.armBurst()
     // Wait until recording buffer is full or timeout
-    let deadline = Date().addingTimeInterval(recordSec + 0.6)
-    while Date() < deadline {
+    let deadline = ProcessInfo.processInfo.systemUptime + recordSec + 0.6
+    while ProcessInfo.processInfo.systemUptime < deadline && !cancellation.isCancelled {
         state.lock.lock()
         let done = state.recordedCount >= state.maxRecordSamples && !state.playActive
         state.lock.unlock()
@@ -405,13 +579,18 @@ for r in 1...reps {
     let recStartHT = state.recordStartHostTime
     let submitHT = state.submitHostTime
     let schedHT = state.scheduledOutputHostTime
+    let timestampsValid = state.timestampsValid
     state.lock.unlock()
+    if cancellation.isCancelled { cleanupAudio(); exit(130) }
+    guard probeDevicesUnchanged() else {
+        cleanupAudio(); fputs("ERROR: Probe route or format changed during trial.\n", stderr); exit(1)
+    }
 
     if stopBetween {
         AudioDeviceStop(targetDev.objectID, validOutProc)
     }
 
-    if submitHT == 0 || recStartHT == 0 || recCopy.count < chirpIn.count {
+    if !timestampsValid || submitHT == 0 || recStartHT == 0 || schedHT == 0 || recCopy.count < state.maxRecordSamples {
         print("trial \(r): MISSING CALLBACK (recCount=\(recCopy.count), submitHT=\(submitHT), recStartHT=\(recStartHT))")
         continue
     }
@@ -468,7 +647,7 @@ for r in 1...reps {
     ))
 
     if r < reps {
-        Thread.sleep(forTimeInterval: gapSec)
+        if !probePause(gapSec, cancellation: cancellation) { cleanupAudio(); exit(130) }
     }
 }
 
@@ -484,9 +663,8 @@ if let sSub, let sSch {
 if let sDelta {
     print(String(format: "Summary (n=%d): dual-peak delta (p2-p1) p50=%.2fms p95=%.2fms mean=%.2fms [%.2f..%.2f]", sDelta.count, sDelta.p50, sDelta.p95, sDelta.mean, sDelta.min, sDelta.max))
     if let probeOff = probeOffsetMs, let sResid {
-        let signedErr = sDelta.p50 - abs(probeOff)
-        print(String(format: "Summary (n=%d): probe-offset (%.1fms) |residual error| p50=%.2fms p95=%.2fms max=%.2fms (signed p50=%+.2fms, suggested trim adjustment=%+.2fms)",
-                     sResid.count, probeOff, sResid.p50, sResid.p95, sResid.max, signedErr, -signedErr))
+        print(String(format: "Summary (n=%d): single-offset (%.1fms) separation deviation p50=%.2fms p95=%.2fms max=%.2fms; this alone cannot determine signed residual or a trim correction",
+                     sResid.count, probeOff, sResid.p50, sResid.p95, sResid.max))
     }
 }
 
@@ -511,12 +689,26 @@ if let outPath = jsonOut {
         summaryPrimarySubmitMs: sSub,
         summaryPrimaryScheduledMs: sSch,
         summaryDualPeakDeltaMs: sDelta,
-        summaryResidualErrorMs: sResid
+        summarySingleOffsetSeparationDeviationMs: sResid
     )
     let enc = JSONEncoder()
     enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-    if let data = try? enc.encode(report) {
-        try? data.write(to: URL(fileURLWithPath: outPath))
+    do {
+        let data = try enc.encode(report)
+        try data.write(to: URL(fileURLWithPath: outPath), options: .atomic)
         print("Saved report to \(outPath)")
+    } catch {
+        cleanupAudio()
+        fputs("ERROR: Could not save acoustic evidence: \(error)\n", stderr)
+        exit(1)
     }
 }
+
+if primarySubmitList.count < reps || (probeOffsetMs != nil && dualDeltaList.count < reps) {
+    cleanupAudio()
+    fputs("ERROR: Incomplete acoustic trials; report must not be interpreted as a passing validation.\n", stderr)
+    exit(1)
+}
+
+cleanupAudio()
+if audioCleanupFailed { exit(1) }

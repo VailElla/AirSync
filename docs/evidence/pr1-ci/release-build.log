@@ -1,0 +1,16 @@
+Building for production...
+[0/14] Write sources
+[5/14] Write swift-version--79AA4F9932D1E87A.txt
+[7/15] Compiling AirSyncCore AcousticCalibrator.swift
+[8/18] Compiling route_probe main.swift
+[9/19] Compiling acoustic_bench main.swift
+[9/19] Write Objects.LinkFileList
+[11/19] Compiling airsync main.swift
+[11/19] Write Objects.LinkFileList
+[13/19] Linking route-probe
+[14/19] Linking acoustic-bench
+[15/19] Linking airsync
+[17/19] Compiling AirSyncMenuBar AirSyncMenuBarApp.swift
+[17/19] Write Objects.LinkFileList
+[18/19] Linking AirSyncMenuBar
+Build complete! (28.52s)

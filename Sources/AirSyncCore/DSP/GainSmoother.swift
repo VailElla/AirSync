@@ -20,13 +20,15 @@ public final class GainSmoother: @unchecked Sendable {
         rampMs: Double = 15.0,
         sampleRate: Double = 48_000.0
     ) {
-        let clampedInit = max(0.0, min(2.0, initialGain))
-        let clampedTarget = max(0.0, min(2.0, targetGain))
+        let clampedInit = max(0.0, min(2.0, initialGain.isFinite ? initialGain : 0))
+        let clampedTarget = max(0.0, min(2.0, targetGain.isFinite ? targetGain : 0))
         self.currentGain = clampedInit
         self.activeGainBits = Atomic<UInt32>(clampedInit.bitPattern)
         self.targetGainBits = Atomic<UInt32>(clampedTarget.bitPattern)
         self.mutedAtomic = Atomic<Bool>(false)
-        let rampSamples = max(1.0, sampleRate * rampMs / 1000.0)
+        let validRate = sampleRate.isFinite && sampleRate > 0 ? sampleRate : 48_000
+        let validRamp = rampMs.isFinite && rampMs > 0 ? rampMs : 15
+        let rampSamples = max(1.0, validRate * validRamp / 1000.0)
         self.rampStepPerSample = Float(1.0 / rampSamples)
     }
 
