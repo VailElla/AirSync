@@ -1,0 +1,193 @@
+[
+  {
+    "aggBufferFrames" : 512,
+    "aggClockDomain" : 1835100526,
+    "aggCreateStatus" : 0,
+    "aggCreateStatusString" : "noErr(0)",
+    "aggInputChannels" : 2,
+    "aggOutputBuffers" : [
+      2
+    ],
+    "aggOutputChannels" : 2,
+    "aggSampleRate" : 48000,
+    "aggStreamLatenciesOutput" : [
+      690
+    ],
+    "airplaySRDuring" : 48000,
+    "airplayStreamLatencyDuring" : 15600,
+    "mode" : "P1-i: Unmuted Tap + BuiltInSpeakerDevice",
+    "muteBehavior" : "unmuted",
+    "notes" : "IOProc start skipped in non-blocking layout probe (macOS 27.2 triggers interactive TCC inside AudioDeviceCreateIOProcID -> _TellServerAboutStreamUsage)",
+    "subDeviceUIDs" : [
+      "BuiltInSpeakerDevice"
+    ],
+    "tapCreateStatus" : 0,
+    "tapCreateStatusString" : "noErr(0)",
+    "tapFormat" : {
+      "bitsPerChannel" : 32,
+      "bytesPerFrame" : 8,
+      "bytesPerPacket" : 8,
+      "channelsPerFrame" : 2,
+      "formatFlags" : 9,
+      "formatID" : "lpcm",
+      "framesPerPacket" : 1,
+      "isFloat" : true,
+      "isNonInterleaved" : false,
+      "sampleRate" : 48000
+    }
+  },
+  {
+    "aggBufferFrames" : 512,
+    "aggClockDomain" : 0,
+    "aggCreateStatus" : 0,
+    "aggCreateStatusString" : "noErr(0)",
+    "aggInputChannels" : 2,
+    "aggOutputBuffers" : [
+
+    ],
+    "aggOutputChannels" : 0,
+    "aggSampleRate" : 48000,
+    "aggStreamLatenciesOutput" : [
+
+    ],
+    "airplaySRDuring" : 48000,
+    "airplayStreamLatencyDuring" : 15600,
+    "mode" : "P1-ii: Unmuted Tap-only (no sub-device)",
+    "muteBehavior" : "unmuted",
+    "notes" : "IOProc start skipped in non-blocking layout probe (macOS 27.2 triggers interactive TCC inside AudioDeviceCreateIOProcID -> _TellServerAboutStreamUsage)",
+    "subDeviceUIDs" : [
+
+    ],
+    "tapCreateStatus" : 0,
+    "tapCreateStatusString" : "noErr(0)",
+    "tapFormat" : {
+      "bitsPerChannel" : 32,
+      "bytesPerFrame" : 8,
+      "bytesPerPacket" : 8,
+      "channelsPerFrame" : 2,
+      "formatFlags" : 9,
+      "formatID" : "lpcm",
+      "framesPerPacket" : 1,
+      "isFloat" : true,
+      "isNonInterleaved" : false,
+      "sampleRate" : 48000
+    }
+  },
+  {
+    "aggBufferFrames" : 128,
+    "aggClockDomain" : 0,
+    "aggCreateStatus" : 0,
+    "aggCreateStatusString" : "noErr(0)",
+    "aggInputChannels" : 2,
+    "aggOutputBuffers" : [
+      2
+    ],
+    "aggOutputChannels" : 2,
+    "aggSampleRate" : 48000,
+    "aggStreamLatenciesOutput" : [
+      15600
+    ],
+    "airplaySRDuring" : 48000,
+    "airplayStreamLatencyDuring" : 15600,
+    "mode" : "P1-iii: Unmuted Tap + AirPlay",
+    "muteBehavior" : "unmuted",
+    "notes" : "IOProc start skipped in non-blocking layout probe (macOS 27.2 triggers interactive TCC inside AudioDeviceCreateIOProcID -> _TellServerAboutStreamUsage)",
+    "subDeviceUIDs" : [
+      "00000000-0000-0000-0000-000000000001-Audio"
+    ],
+    "tapCreateStatus" : 0,
+    "tapCreateStatusString" : "noErr(0)",
+    "tapFormat" : {
+      "bitsPerChannel" : 32,
+      "bytesPerFrame" : 8,
+      "bytesPerPacket" : 8,
+      "channelsPerFrame" : 2,
+      "formatFlags" : 9,
+      "formatID" : "lpcm",
+      "framesPerPacket" : 1,
+      "isFloat" : true,
+      "isNonInterleaved" : false,
+      "sampleRate" : 48000
+    }
+  },
+  {
+    "aggBufferFrames" : 512,
+    "aggClockDomain" : 1835100526,
+    "aggCreateStatus" : 0,
+    "aggCreateStatusString" : "noErr(0)",
+    "aggInputChannels" : 2,
+    "aggOutputBuffers" : [
+      2,
+      2
+    ],
+    "aggOutputChannels" : 4,
+    "aggSampleRate" : 48000,
+    "aggStreamLatenciesOutput" : [
+      690,
+      15600
+    ],
+    "airplaySRDuring" : 48000,
+    "airplayStreamLatencyDuring" : 15600,
+    "mode" : "P2-i: Muted Tap + BuiltIn(master) + AirPlay(drift)",
+    "muteBehavior" : "mutedWhenTapped",
+    "notes" : "IOProc start skipped in non-blocking layout probe (macOS 27.2 triggers interactive TCC inside AudioDeviceCreateIOProcID -> _TellServerAboutStreamUsage)",
+    "subDeviceUIDs" : [
+      "BuiltInSpeakerDevice",
+      "00000000-0000-0000-0000-000000000001-Audio"
+    ],
+    "tapCreateStatus" : 0,
+    "tapCreateStatusString" : "noErr(0)",
+    "tapFormat" : {
+      "bitsPerChannel" : 32,
+      "bytesPerFrame" : 8,
+      "bytesPerPacket" : 8,
+      "channelsPerFrame" : 2,
+      "formatFlags" : 9,
+      "formatID" : "lpcm",
+      "framesPerPacket" : 1,
+      "isFloat" : true,
+      "isNonInterleaved" : false,
+      "sampleRate" : 48000
+    }
+  },
+  {
+    "aggBufferFrames" : 128,
+    "aggClockDomain" : 0,
+    "aggCreateStatus" : 0,
+    "aggCreateStatusString" : "noErr(0)",
+    "aggInputChannels" : 2,
+    "aggOutputBuffers" : [
+      2,
+      2
+    ],
+    "aggOutputChannels" : 4,
+    "aggSampleRate" : 48000,
+    "aggStreamLatenciesOutput" : [
+      15600,
+      690
+    ],
+    "airplaySRDuring" : 48000,
+    "airplayStreamLatencyDuring" : 15600,
+    "mode" : "P2-ii: Muted Tap + AirPlay(master) + BuiltIn(drift)",
+    "muteBehavior" : "mutedWhenTapped",
+    "notes" : "IOProc start skipped in non-blocking layout probe (macOS 27.2 triggers interactive TCC inside AudioDeviceCreateIOProcID -> _TellServerAboutStreamUsage)",
+    "subDeviceUIDs" : [
+      "00000000-0000-0000-0000-000000000001-Audio",
+      "BuiltInSpeakerDevice"
+    ],
+    "tapCreateStatus" : 0,
+    "tapCreateStatusString" : "noErr(0)",
+    "tapFormat" : {
+      "bitsPerChannel" : 32,
+      "bytesPerFrame" : 8,
+      "bytesPerPacket" : 8,
+      "channelsPerFrame" : 2,
+      "formatFlags" : 9,
+      "formatID" : "lpcm",
+      "framesPerPacket" : 1,
+      "isFloat" : true,
+      "isNonInterleaved" : false,
+      "sampleRate" : 48000
+    }
+  }
+]

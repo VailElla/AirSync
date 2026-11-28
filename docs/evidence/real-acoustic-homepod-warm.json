@@ -1,0 +1,144 @@
+{
+  "amplitude" : 0.25,
+  "chirpDurationMs" : 120,
+  "inputDeviceName" : "MacBook Pro麦克风",
+  "inputDeviceUID" : "BuiltInMicrophoneDevice",
+  "inputSampleRate" : 48000,
+  "summaryDualPeakDeltaMs" : {
+    "count" : 2,
+    "max" : 20.33928559942217,
+    "mean" : 18.751641273507147,
+    "min" : 17.163996947592125,
+    "p50" : 18.751641273507147,
+    "p95" : 20.180521166830665
+  },
+  "summaryPrimaryScheduledMs" : {
+    "count" : 5,
+    "max" : 424.1401675165766,
+    "mean" : 423.34944701381556,
+    "min" : 420.963389218269,
+    "p50" : 423.8841918961452,
+    "p95" : 424.0912083309289
+  },
+  "summaryPrimarySubmitMs" : {
+    "count" : 5,
+    "max" : 426.8140008499099,
+    "mean" : 426.0260803471489,
+    "min" : 423.64305588493573,
+    "p50" : 426.56065022947854,
+    "p95" : 426.7655499975956
+  },
+  "targetBufferFrames" : 128,
+  "targetDeviceLatencyFrames" : 0,
+  "targetDeviceName" : "AirPlay",
+  "targetDeviceUID" : "00000000-0000-0000-0000-000000000001-Audio",
+  "targetSafetyOffsetFrames" : 0,
+  "targetSampleRate" : 48000,
+  "targetStreamLatencyFrames" : 17760,
+  "timestampISO8601" : "2026-11-27T22:19:53.185Z",
+  "trials" : [
+    {
+      "coldStart" : false,
+      "mode" : "warm",
+      "peakCount" : 2,
+      "peaksMagnitude" : [
+        0.00361013226211071,
+        0.002592082368209958
+      ],
+      "peaksMsFromScheduledOutput" : [
+        424.1401675165766,
+        441.3041644641687
+      ],
+      "peaksMsFromSubmit" : [
+        426.8140008499099,
+        443.97799779750204
+      ],
+      "peaksSNR" : [
+        9.716482485951648,
+        6.976454352431635
+      ],
+      "submitToScheduledMs" : 2.6738333333333335,
+      "trial" : 1
+    },
+    {
+      "coldStart" : false,
+      "mode" : "warm",
+      "peakCount" : 1,
+      "peaksMagnitude" : [
+        0.0037186723202466965
+      ],
+      "peaksMsFromScheduledOutput" : [
+        423.8953715883383
+      ],
+      "peaksMsFromSubmit" : [
+        426.57174658833827
+      ],
+      "peaksSNR" : [
+        10.032372565676074
+      ],
+      "submitToScheduledMs" : 2.676375,
+      "trial" : 2
+    },
+    {
+      "coldStart" : false,
+      "mode" : "warm",
+      "peakCount" : 2,
+      "peaksMagnitude" : [
+        0.0035998644307255745,
+        0.002461968921124935
+      ],
+      "peaksMsFromScheduledOutput" : [
+        420.963389218269,
+        441.3026748176912
+      ],
+      "peaksMsFromSubmit" : [
+        423.64305588493573,
+        443.9823414843579
+      ],
+      "peaksSNR" : [
+        9.375695462265998,
+        6.412094479174184
+      ],
+      "submitToScheduledMs" : 2.6796666666666664,
+      "trial" : 3
+    },
+    {
+      "coldStart" : false,
+      "mode" : "warm",
+      "peakCount" : 1,
+      "peaksMagnitude" : [
+        0.0034548616968095303
+      ],
+      "peaksMsFromScheduledOutput" : [
+        423.8841918961452
+      ],
+      "peaksMsFromSubmit" : [
+        426.56065022947854
+      ],
+      "peaksSNR" : [
+        9.327219957844173
+      ],
+      "submitToScheduledMs" : 2.6764583333333336,
+      "trial" : 4
+    },
+    {
+      "coldStart" : false,
+      "mode" : "warm",
+      "peakCount" : 1,
+      "peaksMagnitude" : [
+        0.003203262109309435
+      ],
+      "peaksMsFromScheduledOutput" : [
+        423.86411484974866
+      ],
+      "peaksMsFromSubmit" : [
+        426.540948183082
+      ],
+      "peaksSNR" : [
+        8.681725168640256
+      ],
+      "submitToScheduledMs" : 2.6768333333333336,
+      "trial" : 5
+    }
+  ]
+}

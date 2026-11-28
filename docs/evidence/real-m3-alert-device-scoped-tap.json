@@ -1,0 +1,90 @@
+{
+  "amplitude" : 0.25,
+  "chirpDurationMs" : 120,
+  "inputDeviceName" : "MacBook Pro麦克风",
+  "inputDeviceUID" : "BuiltInMicrophoneDevice",
+  "inputSampleRate" : 48000,
+  "summaryPrimaryScheduledMs" : {
+    "count" : 3,
+    "max" : 46.66794285383306,
+    "mean" : 46.66756689260131,
+    "min" : 46.667174717057925,
+    "p50" : 46.667583106912936,
+    "p95" : 46.66790687914105
+  },
+  "summaryPrimarySubmitMs" : {
+    "count" : 3,
+    "max" : 58.32640118716639,
+    "mean" : 58.31331689260131,
+    "min" : 58.30429971705792,
+    "p50" : 58.3092497735796,
+    "p95" : 58.32468604580771
+  },
+  "targetBufferFrames" : 512,
+  "targetDeviceLatencyFrames" : 60,
+  "targetDeviceName" : "MacBook Pro扬声器",
+  "targetDeviceUID" : "BuiltInSpeakerDevice",
+  "targetSafetyOffsetFrames" : 48,
+  "targetSampleRate" : 48000,
+  "targetStreamLatencyFrames" : 690,
+  "timestampISO8601" : "2026-11-27T22:45:53.689Z",
+  "trials" : [
+    {
+      "coldStart" : false,
+      "mode" : "warm",
+      "peakCount" : 1,
+      "peaksMagnitude" : [
+        0.05963216722011566
+      ],
+      "peaksMsFromScheduledOutput" : [
+        46.66794285383306
+      ],
+      "peaksMsFromSubmit" : [
+        58.32640118716639
+      ],
+      "peaksSNR" : [
+        140.9184207199726
+      ],
+      "submitToScheduledMs" : 11.658458333333334,
+      "trial" : 1
+    },
+    {
+      "coldStart" : false,
+      "mode" : "warm",
+      "peakCount" : 1,
+      "peaksMagnitude" : [
+        0.06086638197302818
+      ],
+      "peaksMsFromScheduledOutput" : [
+        46.667174717057925
+      ],
+      "peaksMsFromSubmit" : [
+        58.30429971705792
+      ],
+      "peaksSNR" : [
+        152.34034679952057
+      ],
+      "submitToScheduledMs" : 11.637125,
+      "trial" : 2
+    },
+    {
+      "coldStart" : false,
+      "mode" : "warm",
+      "peakCount" : 1,
+      "peaksMagnitude" : [
+        0.05943884328007698
+      ],
+      "peaksMsFromScheduledOutput" : [
+        46.667583106912936
+      ],
+      "peaksMsFromSubmit" : [
+        58.3092497735796
+      ],
+      "peaksSNR" : [
+        170.7268552525534
+      ],
+      "submitToScheduledMs" : 11.641666666666666,
+      "trial" : 3
+    }
+  ]
+}

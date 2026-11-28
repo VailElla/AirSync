@@ -1,0 +1,279 @@
+{
+  "amplitude" : 0.25,
+  "chirpDurationMs" : 120,
+  "inputDeviceName" : "MacBook Pro麦克风",
+  "inputDeviceUID" : "BuiltInMicrophoneDevice",
+  "inputSampleRate" : 48000,
+  "summaryDualPeakDeltaMs" : {
+    "count" : 10,
+    "max" : 82.88759269575411,
+    "mean" : 80.23820435591139,
+    "min" : 79.72819821420666,
+    "p50" : 79.97058880457064,
+    "p95" : 81.5859399595514
+  },
+  "summaryPrimaryScheduledMs" : {
+    "count" : 10,
+    "max" : 424.2157504658708,
+    "mean" : 423.6906067812788,
+    "min" : 421.03676041761355,
+    "p50" : 423.9608918443579,
+    "p95" : 424.106539032653
+  },
+  "summaryPrimarySubmitMs" : {
+    "count" : 10,
+    "max" : 426.8875421325375,
+    "mean" : 426.3652484479454,
+    "min" : 423.7126354176135,
+    "p50" : 426.6339670362695,
+    "p95" : 426.7808806993197
+  },
+  "summaryResidualErrorMs" : {
+    "count" : 10,
+    "max" : 2.8875926957541083,
+    "mean" : 0.3393141832394292,
+    "min" : 0.004968940251899312,
+    "p50" : 0.03619005643659534,
+    "p95" : 1.7104867862717612
+  },
+  "targetBufferFrames" : 128,
+  "targetDeviceLatencyFrames" : 0,
+  "targetDeviceName" : "AirPlay",
+  "targetDeviceUID" : "00000000-0000-0000-0000-000000000001-Audio",
+  "targetSafetyOffsetFrames" : 0,
+  "targetSampleRate" : 48000,
+  "targetStreamLatencyFrames" : 17760,
+  "timestampISO8601" : "2026-11-27T22:24:17.899Z",
+  "trials" : [
+    {
+      "coldStart" : false,
+      "mode" : "warm",
+      "peakCount" : 2,
+      "peaksMagnitude" : [
+        0.0033271790016442537,
+        0.06060722470283508
+      ],
+      "peaksMsFromScheduledOutput" : [
+        423.97305839205353,
+        503.9147346438709
+      ],
+      "peaksMsFromSubmit" : [
+        426.65051672538686,
+        506.5921929772042
+      ],
+      "peaksSNR" : [
+        10.295512485451141,
+        187.54098842539474
+      ],
+      "submitToScheduledMs" : 2.6774583333333335,
+      "trial" : 1
+    },
+    {
+      "coldStart" : false,
+      "mode" : "warm",
+      "peakCount" : 2,
+      "peaksMagnitude" : [
+        0.0035619777627289295,
+        0.0602131262421608
+      ],
+      "peaksMsFromScheduledOutput" : [
+        423.968656136427,
+        503.92315139104915
+      ],
+      "peaksMsFromSubmit" : [
+        426.62686446976033,
+        506.5813597243825
+      ],
+      "peaksSNR" : [
+        11.08312117386234,
+        187.35360489383393
+      ],
+      "submitToScheduledMs" : 2.6582083333333335,
+      "trial" : 2
+    },
+    {
+      "coldStart" : false,
+      "mode" : "warm",
+      "peakCount" : 2,
+      "peaksMagnitude" : [
+        0.0032723774202167988,
+        0.06002141535282135
+      ],
+      "peaksMsFromScheduledOutput" : [
+        421.03676041761355,
+        503.92435311336766
+      ],
+      "peaksMsFromSubmit" : [
+        423.7126354176135,
+        506.6002281133676
+      ],
+      "peaksSNR" : [
+        9.962274181398433,
+        182.72641560422107
+      ],
+      "submitToScheduledMs" : 2.675875,
+      "trial" : 3
+    },
+    {
+      "coldStart" : false,
+      "mode" : "warm",
+      "peakCount" : 2,
+      "peaksMagnitude" : [
+        0.003407574025914073,
+        0.060548409819602966
+      ],
+      "peaksMsFromScheduledOutput" : [
+        423.95854843069003,
+        503.92266508567855
+      ],
+      "peaksMsFromSubmit" : [
+        426.6375067640234,
+        506.6016234190119
+      ],
+      "peaksSNR" : [
+        10.090220952965991,
+        179.29084703204492
+      ],
+      "submitToScheduledMs" : 2.6789583333333336,
+      "trial" : 4
+    },
+    {
+      "coldStart" : false,
+      "mode" : "warm",
+      "peakCount" : 2,
+      "peaksMagnitude" : [
+        0.00371365575119853,
+        0.06007206067442894
+      ],
+      "peaksMsFromScheduledOutput" : [
+        424.2157504658708,
+        503.9439486800775
+      ],
+      "peaksMsFromSubmit" : [
+        426.8875421325375,
+        506.61574034674413
+      ],
+      "peaksSNR" : [
+        11.271199930040959,
+        182.32282457858952
+      ],
+      "submitToScheduledMs" : 2.6717916666666666,
+      "trial" : 5
+    },
+    {
+      "coldStart" : false,
+      "mode" : "warm",
+      "peakCount" : 2,
+      "peaksMagnitude" : [
+        0.004313654266297817,
+        0.060355402529239655
+      ],
+      "peaksMsFromScheduledOutput" : [
+        423.9374997631179,
+        503.932530822866
+      ],
+      "peaksMsFromSubmit" : [
+        426.6116664297846,
+        506.6066974895327
+      ],
+      "peaksSNR" : [
+        12.482162586246666,
+        174.64680774588527
+      ],
+      "submitToScheduledMs" : 2.6741666666666664,
+      "trial" : 6
+    },
+    {
+      "coldStart" : false,
+      "mode" : "warm",
+      "peakCount" : 2,
+      "peaksMagnitude" : [
+        0.0037827815394848585,
+        0.06059884652495384
+      ],
+      "peaksMsFromScheduledOutput" : [
+        423.95088564184897,
+        503.92794659600173
+      ],
+      "peaksMsFromSubmit" : [
+        426.63042730851566,
+        506.6074882626684
+      ],
+      "peaksSNR" : [
+        10.84939506506112,
+        173.80354101171906
+      ],
+      "submitToScheduledMs" : 2.6795416666666667,
+      "trial" : 7
+    },
+    {
+      "coldStart" : false,
+      "mode" : "warm",
+      "peakCount" : 2,
+      "peaksMagnitude" : [
+        0.003715521190315485,
+        0.05997656285762787
+      ],
+      "peaksMsFromScheduledOutput" : [
+        423.9334389415555,
+        503.9252465244038
+      ],
+      "peaksMsFromSubmit" : [
+        426.61248060822214,
+        506.60428819107045
+      ],
+      "peaksSNR" : [
+        10.884592115341723,
+        175.70090163582208
+      ],
+      "submitToScheduledMs" : 2.6790416666666665,
+      "trial" : 8
+    },
+    {
+      "coldStart" : false,
+      "mode" : "warm",
+      "peakCount" : 2,
+      "peaksMagnitude" : [
+        0.004085718188434839,
+        0.06073782593011856
+      ],
+      "peaksMsFromScheduledOutput" : [
+        423.9632352580257,
+        503.926738490164
+      ],
+      "peaksMsFromSubmit" : [
+        426.638068591359,
+        506.6015718234973
+      ],
+      "peaksSNR" : [
+        11.831315013183623,
+        175.88299502135524
+      ],
+      "submitToScheduledMs" : 2.6748333333333334,
+      "trial" : 9
+    },
+    {
+      "coldStart" : false,
+      "mode" : "warm",
+      "peakCount" : 2,
+      "peaksMagnitude" : [
+        0.0038481447845697403,
+        0.060429997742176056
+      ],
+      "peaksMsFromScheduledOutput" : [
+        423.96823436558475,
+        503.94679602442244
+      ],
+      "peaksMsFromSubmit" : [
+        426.6447760322514,
+        506.6233376910891
+      ],
+      "peaksSNR" : [
+        11.298884111134782,
+        177.43395312536987
+      ],
+      "submitToScheduledMs" : 2.6765416666666666,
+      "trial" : 10
+    }
+  ]
+}

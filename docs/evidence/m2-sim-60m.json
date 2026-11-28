@@ -1,0 +1,17 @@
+{
+  "clockDriftPPM" : 50,
+  "disconnectReconnectCyclesPassed" : 12,
+  "evidenceTag" : "SIMULATED",
+  "fillErrorMaxMs" : 0.21719223500619478,
+  "fillErrorP50Ms" : 0.03766807500355185,
+  "fillErrorP95Ms" : 0.08180821306660609,
+  "halDriftBypassVerified" : true,
+  "jitterPeakMs" : 0.15,
+  "maxAppliedPitchShiftPPM" : 222.21101936881206,
+  "overruns" : 0,
+  "sampleRate" : 48000,
+  "simulatedDurationSeconds" : 3600,
+  "steadyStatePitchShiftPPM" : 50.20276295231163,
+  "targetDelayMs" : 25,
+  "underruns" : 0
+}

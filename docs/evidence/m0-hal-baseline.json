@@ -1,0 +1,718 @@
+{
+  "defaultInputDeviceID" : 98,
+  "defaultOutputDeviceID" : 105,
+  "defaultSystemOutputDeviceID" : 91,
+  "devices" : [
+    {
+      "availableSampleRates" : [
+        48000
+      ],
+      "bufferFrameSizeMax" : 4096,
+      "bufferFrameSizeMin" : 15,
+      "bufferFrameSizeOutput" : 512,
+      "clockDomain" : 0,
+      "deviceLatencyOutput" : 0,
+      "inputChannels" : 1,
+      "isAlive" : true,
+      "isDefaultInput" : false,
+      "isDefaultOutput" : false,
+      "isDefaultSystemOutput" : false,
+      "isHidden" : false,
+      "isRunningSomewhere" : false,
+      "manufacturer" : "Apple Inc.",
+      "modelUID" : "iPhone Mic",
+      "name" : "iPhone Microphone (Redacted)",
+      "nominalSampleRate" : 48000,
+      "objectID" : 103,
+      "outputBufferLayouts" : [
+
+      ],
+      "outputChannels" : 0,
+      "propertyAccess" : [
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : true,
+          "name" : "NominalSampleRate",
+          "scope" : "global",
+          "settableStatus" : 0
+        },
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : true,
+          "name" : "BufferFrameSize",
+          "scope" : "output",
+          "settableStatus" : 0
+        },
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : false,
+          "name" : "Latency",
+          "scope" : "output",
+          "settableStatus" : 0
+        },
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : false,
+          "name" : "SafetyOffset",
+          "scope" : "output",
+          "settableStatus" : 0
+        },
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : false,
+          "name" : "ClockDomain",
+          "scope" : "global",
+          "settableStatus" : 0
+        },
+        {
+          "getStatus" : 2003332927,
+          "hasProperty" : false,
+          "name" : "VolumeScalar(main)",
+          "scope" : "output",
+          "settableStatus" : 2003332927
+        },
+        {
+          "getStatus" : 2003332927,
+          "hasProperty" : false,
+          "name" : "Mute(main)",
+          "scope" : "output",
+          "settableStatus" : 2003332927
+        },
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : true,
+          "name" : "HogMode",
+          "scope" : "global",
+          "settableStatus" : 0
+        }
+      ],
+      "safetyOffsetOutput" : 0,
+      "streamsInput" : [
+        {
+          "direction" : "input",
+          "isActive" : true,
+          "physicalFormat" : {
+            "bitsPerChannel" : 32,
+            "bytesPerFrame" : 4,
+            "bytesPerPacket" : 4,
+            "channelsPerFrame" : 1,
+            "formatFlags" : 41,
+            "formatID" : "lpcm",
+            "framesPerPacket" : 1,
+            "isFloat" : true,
+            "isNonInterleaved" : true,
+            "sampleRate" : 48000
+          },
+          "startingChannel" : 1,
+          "streamID" : 104,
+          "streamLatencyFrames" : 0,
+          "terminalType" : "0x00000000",
+          "virtualFormat" : {
+            "bitsPerChannel" : 32,
+            "bytesPerFrame" : 4,
+            "bytesPerPacket" : 4,
+            "channelsPerFrame" : 1,
+            "formatFlags" : 9,
+            "formatID" : "lpcm",
+            "framesPerPacket" : 1,
+            "isFloat" : true,
+            "isNonInterleaved" : false,
+            "sampleRate" : 48000
+          }
+        }
+      ],
+      "streamsOutput" : [
+
+      ],
+      "transportRaw" : 1667463012,
+      "transportType" : "ccwd",
+      "uid" : "00000000-0000-0000-0000-000000000002"
+    },
+    {
+      "availableSampleRates" : [
+        44100,
+        48000,
+        88200,
+        96000
+      ],
+      "bufferFrameSizeMax" : 4096,
+      "bufferFrameSizeMin" : 15,
+      "bufferFrameSizeOutput" : 512,
+      "clockDomain" : 1835100526,
+      "deviceLatencyOutput" : 1,
+      "inputChannels" : 1,
+      "isAlive" : true,
+      "isDefaultInput" : true,
+      "isDefaultOutput" : false,
+      "isDefaultSystemOutput" : false,
+      "isHidden" : false,
+      "isRunningSomewhere" : false,
+      "manufacturer" : "Apple Inc.",
+      "modelUID" : "Digital Mic",
+      "name" : "MacBook Pro麦克风",
+      "nominalSampleRate" : 48000,
+      "objectID" : 98,
+      "outputBufferLayouts" : [
+
+      ],
+      "outputChannels" : 0,
+      "propertyAccess" : [
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : true,
+          "name" : "NominalSampleRate",
+          "scope" : "global",
+          "settableStatus" : 0
+        },
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : true,
+          "name" : "BufferFrameSize",
+          "scope" : "output",
+          "settableStatus" : 0
+        },
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : false,
+          "name" : "Latency",
+          "scope" : "output",
+          "settableStatus" : 0
+        },
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : false,
+          "name" : "SafetyOffset",
+          "scope" : "output",
+          "settableStatus" : 0
+        },
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : false,
+          "name" : "ClockDomain",
+          "scope" : "global",
+          "settableStatus" : 0
+        },
+        {
+          "getStatus" : 2003332927,
+          "hasProperty" : false,
+          "name" : "VolumeScalar(main)",
+          "scope" : "output",
+          "settableStatus" : 2003332927
+        },
+        {
+          "getStatus" : 2003332927,
+          "hasProperty" : false,
+          "name" : "Mute(main)",
+          "scope" : "output",
+          "settableStatus" : 2003332927
+        },
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : true,
+          "name" : "HogMode",
+          "scope" : "global",
+          "settableStatus" : 0
+        }
+      ],
+      "safetyOffsetOutput" : 24,
+      "streamsInput" : [
+        {
+          "direction" : "input",
+          "isActive" : true,
+          "physicalFormat" : {
+            "bitsPerChannel" : 32,
+            "bytesPerFrame" : 4,
+            "bytesPerPacket" : 4,
+            "channelsPerFrame" : 1,
+            "formatFlags" : 9,
+            "formatID" : "lpcm",
+            "framesPerPacket" : 1,
+            "isFloat" : true,
+            "isNonInterleaved" : false,
+            "sampleRate" : 48000
+          },
+          "startingChannel" : 1,
+          "streamID" : 99,
+          "streamLatencyFrames" : 2399,
+          "terminalType" : "0x00000201",
+          "virtualFormat" : {
+            "bitsPerChannel" : 32,
+            "bytesPerFrame" : 4,
+            "bytesPerPacket" : 4,
+            "channelsPerFrame" : 1,
+            "formatFlags" : 9,
+            "formatID" : "lpcm",
+            "framesPerPacket" : 1,
+            "isFloat" : true,
+            "isNonInterleaved" : false,
+            "sampleRate" : 48000
+          }
+        }
+      ],
+      "streamsOutput" : [
+
+      ],
+      "transportRaw" : 1651274862,
+      "transportType" : "bltn",
+      "uid" : "BuiltInMicrophoneDevice"
+    },
+    {
+      "availableSampleRates" : [
+        44100,
+        48000,
+        88200,
+        96000
+      ],
+      "bufferFrameSizeMax" : 4096,
+      "bufferFrameSizeMin" : 15,
+      "bufferFrameSizeOutput" : 512,
+      "clockDomain" : 1835100526,
+      "deviceLatencyOutput" : 60,
+      "inputChannels" : 0,
+      "isAlive" : true,
+      "isDefaultInput" : false,
+      "isDefaultOutput" : false,
+      "isDefaultSystemOutput" : true,
+      "isHidden" : false,
+      "isMutedMain" : false,
+      "isRunningSomewhere" : false,
+      "manufacturer" : "Apple Inc.",
+      "modelUID" : "Speaker",
+      "name" : "MacBook Pro扬声器",
+      "nominalSampleRate" : 48000,
+      "objectID" : 91,
+      "outputBufferLayouts" : [
+        2
+      ],
+      "outputChannels" : 2,
+      "primaryOutputStreamLatency" : 690,
+      "propertyAccess" : [
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : true,
+          "name" : "NominalSampleRate",
+          "scope" : "global",
+          "settableStatus" : 0
+        },
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : true,
+          "name" : "BufferFrameSize",
+          "scope" : "output",
+          "settableStatus" : 0
+        },
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : false,
+          "name" : "Latency",
+          "scope" : "output",
+          "settableStatus" : 0
+        },
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : false,
+          "name" : "SafetyOffset",
+          "scope" : "output",
+          "settableStatus" : 0
+        },
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : false,
+          "name" : "ClockDomain",
+          "scope" : "global",
+          "settableStatus" : 0
+        },
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : true,
+          "name" : "VolumeScalar(main)",
+          "scope" : "output",
+          "settableStatus" : 0
+        },
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : true,
+          "name" : "Mute(main)",
+          "scope" : "output",
+          "settableStatus" : 0
+        },
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : true,
+          "name" : "HogMode",
+          "scope" : "global",
+          "settableStatus" : 0
+        }
+      ],
+      "safetyOffsetOutput" : 48,
+      "streamsInput" : [
+
+      ],
+      "streamsOutput" : [
+        {
+          "direction" : "output",
+          "isActive" : true,
+          "physicalFormat" : {
+            "bitsPerChannel" : 32,
+            "bytesPerFrame" : 8,
+            "bytesPerPacket" : 8,
+            "channelsPerFrame" : 2,
+            "formatFlags" : 9,
+            "formatID" : "lpcm",
+            "framesPerPacket" : 1,
+            "isFloat" : true,
+            "isNonInterleaved" : false,
+            "sampleRate" : 48000
+          },
+          "startingChannel" : 1,
+          "streamID" : 92,
+          "streamLatencyFrames" : 690,
+          "terminalType" : "0x00000301",
+          "virtualFormat" : {
+            "bitsPerChannel" : 32,
+            "bytesPerFrame" : 8,
+            "bytesPerPacket" : 8,
+            "channelsPerFrame" : 2,
+            "formatFlags" : 9,
+            "formatID" : "lpcm",
+            "framesPerPacket" : 1,
+            "isFloat" : true,
+            "isNonInterleaved" : false,
+            "sampleRate" : 48000
+          }
+        }
+      ],
+      "transportRaw" : 1651274862,
+      "transportType" : "bltn",
+      "uid" : "BuiltInSpeakerDevice",
+      "volumeScalarMain" : 0.0625,
+      "volumeSettableMain" : true
+    },
+    {
+      "availableSampleRates" : [
+        48000
+      ],
+      "bufferFrameSizeMax" : 4096,
+      "bufferFrameSizeMin" : 15,
+      "bufferFrameSizeOutput" : 512,
+      "clockDomain" : 0,
+      "deviceLatencyOutput" : 0,
+      "inputChannels" : 2,
+      "isAlive" : true,
+      "isDefaultInput" : false,
+      "isDefaultOutput" : false,
+      "isDefaultSystemOutput" : false,
+      "isHidden" : false,
+      "isMutedMain" : false,
+      "isRunningSomewhere" : false,
+      "manufacturer" : "Microsoft Corp.",
+      "modelUID" : "MSLoopbackDriverDevice_ModelUID",
+      "name" : "Microsoft Teams Audio",
+      "nominalSampleRate" : 48000,
+      "objectID" : 59,
+      "outputBufferLayouts" : [
+        2
+      ],
+      "outputChannels" : 2,
+      "primaryOutputStreamLatency" : 0,
+      "propertyAccess" : [
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : true,
+          "name" : "NominalSampleRate",
+          "scope" : "global",
+          "settableStatus" : 0
+        },
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : true,
+          "name" : "BufferFrameSize",
+          "scope" : "output",
+          "settableStatus" : 0
+        },
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : false,
+          "name" : "Latency",
+          "scope" : "output",
+          "settableStatus" : 0
+        },
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : false,
+          "name" : "SafetyOffset",
+          "scope" : "output",
+          "settableStatus" : 0
+        },
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : false,
+          "name" : "ClockDomain",
+          "scope" : "global",
+          "settableStatus" : 0
+        },
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : true,
+          "name" : "VolumeScalar(main)",
+          "scope" : "output",
+          "settableStatus" : 0
+        },
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : true,
+          "name" : "Mute(main)",
+          "scope" : "output",
+          "settableStatus" : 0
+        },
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : true,
+          "name" : "HogMode",
+          "scope" : "global",
+          "settableStatus" : 0
+        }
+      ],
+      "safetyOffsetOutput" : 0,
+      "streamsInput" : [
+        {
+          "direction" : "input",
+          "isActive" : true,
+          "physicalFormat" : {
+            "bitsPerChannel" : 32,
+            "bytesPerFrame" : 8,
+            "bytesPerPacket" : 8,
+            "channelsPerFrame" : 2,
+            "formatFlags" : 9,
+            "formatID" : "lpcm",
+            "framesPerPacket" : 1,
+            "isFloat" : true,
+            "isNonInterleaved" : false,
+            "sampleRate" : 48000
+          },
+          "startingChannel" : 1,
+          "streamID" : 61,
+          "streamLatencyFrames" : 0,
+          "terminalType" : "micr",
+          "virtualFormat" : {
+            "bitsPerChannel" : 32,
+            "bytesPerFrame" : 8,
+            "bytesPerPacket" : 8,
+            "channelsPerFrame" : 2,
+            "formatFlags" : 9,
+            "formatID" : "lpcm",
+            "framesPerPacket" : 1,
+            "isFloat" : true,
+            "isNonInterleaved" : false,
+            "sampleRate" : 48000
+          }
+        }
+      ],
+      "streamsOutput" : [
+        {
+          "direction" : "output",
+          "isActive" : true,
+          "physicalFormat" : {
+            "bitsPerChannel" : 32,
+            "bytesPerFrame" : 8,
+            "bytesPerPacket" : 8,
+            "channelsPerFrame" : 2,
+            "formatFlags" : 9,
+            "formatID" : "lpcm",
+            "framesPerPacket" : 1,
+            "isFloat" : true,
+            "isNonInterleaved" : false,
+            "sampleRate" : 48000
+          },
+          "startingChannel" : 1,
+          "streamID" : 60,
+          "streamLatencyFrames" : 0,
+          "terminalType" : "spkr",
+          "virtualFormat" : {
+            "bitsPerChannel" : 32,
+            "bytesPerFrame" : 8,
+            "bytesPerPacket" : 8,
+            "channelsPerFrame" : 2,
+            "formatFlags" : 9,
+            "formatID" : "lpcm",
+            "framesPerPacket" : 1,
+            "isFloat" : true,
+            "isNonInterleaved" : false,
+            "sampleRate" : 48000
+          }
+        }
+      ],
+      "transportRaw" : 1986622068,
+      "transportType" : "virt",
+      "uid" : "MSLoopbackDriverDevice_UID",
+      "volumeScalarMain" : 0,
+      "volumeSettableMain" : true
+    },
+    {
+      "availableSampleRates" : [
+        48000
+      ],
+      "bufferFrameSizeMax" : 4096,
+      "bufferFrameSizeMin" : 15,
+      "bufferFrameSizeOutput" : 128,
+      "clockDomain" : 0,
+      "deviceLatencyOutput" : 0,
+      "inputChannels" : 0,
+      "isAlive" : true,
+      "isDefaultInput" : false,
+      "isDefaultOutput" : true,
+      "isDefaultSystemOutput" : false,
+      "isHidden" : false,
+      "isMutedMain" : false,
+      "isRunningSomewhere" : true,
+      "manufacturer" : "Apple, Inc.",
+      "modelUID" : "00000000-0000-0000-0000-000000000001-Audio",
+      "name" : "AirPlay",
+      "nominalSampleRate" : 48000,
+      "objectID" : 105,
+      "outputBufferLayouts" : [
+        2
+      ],
+      "outputChannels" : 2,
+      "primaryOutputStreamLatency" : 15600,
+      "propertyAccess" : [
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : true,
+          "name" : "NominalSampleRate",
+          "scope" : "global",
+          "settableStatus" : 0
+        },
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : true,
+          "name" : "BufferFrameSize",
+          "scope" : "output",
+          "settableStatus" : 0
+        },
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : false,
+          "name" : "Latency",
+          "scope" : "output",
+          "settableStatus" : 0
+        },
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : false,
+          "name" : "SafetyOffset",
+          "scope" : "output",
+          "settableStatus" : 0
+        },
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : false,
+          "name" : "ClockDomain",
+          "scope" : "global",
+          "settableStatus" : 0
+        },
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : true,
+          "name" : "VolumeScalar(main)",
+          "scope" : "output",
+          "settableStatus" : 0
+        },
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : true,
+          "name" : "Mute(main)",
+          "scope" : "output",
+          "settableStatus" : 0
+        },
+        {
+          "getStatus" : 0,
+          "hasProperty" : true,
+          "isSettable" : true,
+          "name" : "HogMode",
+          "scope" : "global",
+          "settableStatus" : 0
+        }
+      ],
+      "safetyOffsetOutput" : 0,
+      "streamsInput" : [
+
+      ],
+      "streamsOutput" : [
+        {
+          "direction" : "output",
+          "isActive" : true,
+          "physicalFormat" : {
+            "bitsPerChannel" : 16,
+            "bytesPerFrame" : 4,
+            "bytesPerPacket" : 4,
+            "channelsPerFrame" : 2,
+            "formatFlags" : 12,
+            "formatID" : "lpcm",
+            "framesPerPacket" : 1,
+            "isFloat" : false,
+            "isNonInterleaved" : false,
+            "sampleRate" : 48000
+          },
+          "startingChannel" : 1,
+          "streamID" : 106,
+          "streamLatencyFrames" : 15600,
+          "terminalType" : "spkr",
+          "virtualFormat" : {
+            "bitsPerChannel" : 32,
+            "bytesPerFrame" : 8,
+            "bytesPerPacket" : 8,
+            "channelsPerFrame" : 2,
+            "formatFlags" : 9,
+            "formatID" : "lpcm",
+            "framesPerPacket" : 1,
+            "isFloat" : true,
+            "isNonInterleaved" : false,
+            "sampleRate" : 48000
+          }
+        }
+      ],
+      "transportRaw" : 1634300528,
+      "transportType" : "airp",
+      "uid" : "00000000-0000-0000-0000-000000000001-Audio",
+      "volumeScalarMain" : 0.0625,
+      "volumeSettableMain" : true
+    }
+  ],
+  "timestampISO8601" : "2026-11-27T21:37:38.058Z"
+}

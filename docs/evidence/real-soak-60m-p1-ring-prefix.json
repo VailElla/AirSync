@@ -1,0 +1,373 @@
+{
+  "evidenceTag": "REAL_DEVICE",
+  "mode": "p1-ring",
+  "startedAtISO8601": "2026-11-27T22:56:52.706459+00:00",
+  "finishedAtISO8601": "2026-11-27T23:58:05.975946+00:00",
+  "requestedDurationSec": 3660.0,
+  "actualElapsedSec": 3660.62,
+  "airsyncCleanExitCode": 0,
+  "telemetryTicksCount": 732,
+  "totalTapCallbacks": 344236,
+  "totalOutputCallbacks": 344256,
+  "totalNonSilentCallbacks": 340687,
+  "nonSilentRatio": 0.9897,
+  "finalUnderruns": 18,
+  "finalOverruns": 0,
+  "finalHomePodSampleRate": 48000,
+  "finalHomePodStreamLatencyFrames": 17760,
+  "homepodStreamLatencyTransitions": [],
+  "ringFillMsStats": {
+    "min": 21.622,
+    "mean": 25.006,
+    "max": 26.866,
+    "stdev": 0.2443
+  },
+  "driftCorrectionPPMStats": {
+    "min": -378.29,
+    "mean": -4.62,
+    "max": 137.52
+  },
+  "overallAcousticSummary": {
+    "checkpointCount": 8,
+    "totalDualPeakTrials": 40,
+    "homepodSubmitP50Ms": 426.577,
+    "homepodSubmitP95Ms": 426.735,
+    "signedErrorP50Ms": 7.585,
+    "signedErrorMinMs": 5.273,
+    "signedErrorMaxMs": 7.903,
+    "residualAbsP50Ms": 7.585,
+    "residualAbsP95Ms": 7.752,
+    "residualAbsMaxMs": 7.903,
+    "estimatedDriftSlopeMsPerHour": 0.866
+  },
+  "checkpoints": [
+    {
+      "checkpointIndex": 0,
+      "elapsedSeconds": 2.01,
+      "timestampISO8601": "2026-11-27T22:57:18.541036+00:00",
+      "homepodStreamLatencyFrames": 17760,
+      "baseDelayMs": 373.15406585242226,
+      "ringFillMs": 24.119383503176135,
+      "driftCorrectionPPM": -165.7033706593536,
+      "underruns": 18,
+      "overruns": 0,
+      "tapCallbacks": 2056,
+      "nonSilentCallbacks": 2056,
+      "validDualPeakTrials": 5,
+      "totalTrials": 5,
+      "homepodSubmitMsList": [
+        426.672,
+        426.651,
+        426.895,
+        426.626,
+        426.866
+      ],
+      "homepodSubmitP50Ms": 426.672,
+      "dualDeltaMsList": [
+        85.273,
+        85.818,
+        86.037,
+        86.657,
+        86.728
+      ],
+      "signedErrorMsList": [
+        5.273,
+        5.818,
+        6.037,
+        6.657,
+        6.728
+      ],
+      "signedErrorP50Ms": 6.037,
+      "residualAbsP50Ms": 6.037,
+      "residualAbsP95Ms": 6.714,
+      "residualAbsMaxMs": 6.728
+    },
+    {
+      "checkpointIndex": 1,
+      "elapsedSeconds": 601.19,
+      "timestampISO8601": "2026-11-27T23:07:17.833170+00:00",
+      "homepodStreamLatencyFrames": 17760,
+      "baseDelayMs": 373.15406585242226,
+      "ringFillMs": 25.002170330949628,
+      "driftCorrectionPPM": -3.890469764677995,
+      "underruns": 18,
+      "overruns": 0,
+      "tapCallbacks": 58377,
+      "nonSilentCallbacks": 57954,
+      "validDualPeakTrials": 5,
+      "totalTrials": 5,
+      "homepodSubmitMsList": [
+        426.555,
+        426.564,
+        426.557,
+        426.58,
+        426.561
+      ],
+      "homepodSubmitP50Ms": 426.561,
+      "dualDeltaMsList": [
+        87.592,
+        87.593,
+        87.598,
+        87.59,
+        87.599
+      ],
+      "signedErrorMsList": [
+        7.592,
+        7.593,
+        7.598,
+        7.59,
+        7.599
+      ],
+      "signedErrorP50Ms": 7.593,
+      "residualAbsP50Ms": 7.593,
+      "residualAbsP95Ms": 7.599,
+      "residualAbsMaxMs": 7.599
+    },
+    {
+      "checkpointIndex": 2,
+      "elapsedSeconds": 1200.46,
+      "timestampISO8601": "2026-11-27T23:17:17.047270+00:00",
+      "homepodStreamLatencyFrames": 17760,
+      "baseDelayMs": 373.15406585242226,
+      "ringFillMs": 24.720369689652426,
+      "driftCorrectionPPM": -44.017096309301174,
+      "underruns": 18,
+      "overruns": 0,
+      "tapCallbacks": 114700,
+      "nonSilentCallbacks": 113975,
+      "validDualPeakTrials": 5,
+      "totalTrials": 5,
+      "homepodSubmitMsList": [
+        426.617,
+        425.773,
+        425.782,
+        425.883,
+        425.931
+      ],
+      "homepodSubmitP50Ms": 425.883,
+      "dualDeltaMsList": [
+        87.563,
+        87.331,
+        87.663,
+        87.78,
+        87.903
+      ],
+      "signedErrorMsList": [
+        7.563,
+        7.331,
+        7.663,
+        7.78,
+        7.903
+      ],
+      "signedErrorP50Ms": 7.663,
+      "residualAbsP50Ms": 7.663,
+      "residualAbsP95Ms": 7.878,
+      "residualAbsMaxMs": 7.903
+    },
+    {
+      "checkpointIndex": 3,
+      "elapsedSeconds": 1801.79,
+      "timestampISO8601": "2026-11-27T23:27:18.390369+00:00",
+      "homepodStreamLatencyFrames": 17760,
+      "baseDelayMs": 373.15406585242226,
+      "ringFillMs": 25.009976129693257,
+      "driftCorrectionPPM": -3.1768307791057993,
+      "underruns": 18,
+      "overruns": 0,
+      "tapCallbacks": 171026,
+      "nonSilentCallbacks": 169611,
+      "validDualPeakTrials": 5,
+      "totalTrials": 5,
+      "homepodSubmitMsList": [
+        426.565,
+        426.575,
+        426.577,
+        426.565,
+        426.556
+      ],
+      "homepodSubmitP50Ms": 426.565,
+      "dualDeltaMsList": [
+        87.618,
+        87.605,
+        87.598,
+        87.603,
+        87.61
+      ],
+      "signedErrorMsList": [
+        7.618,
+        7.605,
+        7.598,
+        7.603,
+        7.61
+      ],
+      "signedErrorP50Ms": 7.605,
+      "residualAbsP50Ms": 7.605,
+      "residualAbsP95Ms": 7.616,
+      "residualAbsMaxMs": 7.618
+    },
+    {
+      "checkpointIndex": 4,
+      "elapsedSeconds": 2401.12,
+      "timestampISO8601": "2026-11-27T23:37:17.855809+00:00",
+      "homepodStreamLatencyFrames": 17760,
+      "baseDelayMs": 373.15406585242226,
+      "ringFillMs": 25.033146980139925,
+      "driftCorrectionPPM": -3.09445019186505,
+      "underruns": 18,
+      "overruns": 0,
+      "tapCallbacks": 226883,
+      "nonSilentCallbacks": 224765,
+      "validDualPeakTrials": 5,
+      "totalTrials": 5,
+      "homepodSubmitMsList": [
+        426.618,
+        426.609,
+        426.584,
+        426.607,
+        426.585
+      ],
+      "homepodSubmitP50Ms": 426.607,
+      "dualDeltaMsList": [
+        87.542,
+        87.552,
+        87.567,
+        87.566,
+        87.582
+      ],
+      "signedErrorMsList": [
+        7.542,
+        7.552,
+        7.567,
+        7.566,
+        7.582
+      ],
+      "signedErrorP50Ms": 7.566,
+      "residualAbsP50Ms": 7.566,
+      "residualAbsP95Ms": 7.579,
+      "residualAbsMaxMs": 7.582
+    },
+    {
+      "checkpointIndex": 5,
+      "elapsedSeconds": 3000.48,
+      "timestampISO8601": "2026-11-27T23:47:17.138612+00:00",
+      "homepodStreamLatencyFrames": 17760,
+      "baseDelayMs": 373.15406585242226,
+      "ringFillMs": 25.05912081558907,
+      "driftCorrectionPPM": -1.9099955406165492,
+      "underruns": 18,
+      "overruns": 0,
+      "tapCallbacks": 283216,
+      "nonSilentCallbacks": 280490,
+      "validDualPeakTrials": 5,
+      "totalTrials": 5,
+      "homepodSubmitMsList": [
+        426.728,
+        426.463,
+        426.504,
+        426.505,
+        426.498
+      ],
+      "homepodSubmitP50Ms": 426.504,
+      "dualDeltaMsList": [
+        87.477,
+        87.751,
+        87.71,
+        87.703,
+        87.706
+      ],
+      "signedErrorMsList": [
+        7.477,
+        7.751,
+        7.71,
+        7.703,
+        7.706
+      ],
+      "signedErrorP50Ms": 7.706,
+      "residualAbsP50Ms": 7.706,
+      "residualAbsP95Ms": 7.743,
+      "residualAbsMaxMs": 7.751
+    },
+    {
+      "checkpointIndex": 6,
+      "elapsedSeconds": 3601.67,
+      "timestampISO8601": "2026-11-27T23:57:18.213583+00:00",
+      "homepodStreamLatencyFrames": 17760,
+      "baseDelayMs": 373.15406585242226,
+      "ringFillMs": 25.011027815060128,
+      "driftCorrectionPPM": -3.6245231342935114,
+      "underruns": 18,
+      "overruns": 0,
+      "tapCallbacks": 339540,
+      "nonSilentCallbacks": 335991,
+      "validDualPeakTrials": 5,
+      "totalTrials": 5,
+      "homepodSubmitMsList": [
+        426.578,
+        426.547,
+        426.577,
+        426.559,
+        426.599
+      ],
+      "homepodSubmitP50Ms": 426.577,
+      "dualDeltaMsList": [
+        87.577,
+        87.594,
+        87.584,
+        87.6,
+        87.56
+      ],
+      "signedErrorMsList": [
+        7.577,
+        7.594,
+        7.584,
+        7.6,
+        7.56
+      ],
+      "signedErrorP50Ms": 7.584,
+      "residualAbsP50Ms": 7.584,
+      "residualAbsP95Ms": 7.599,
+      "residualAbsMaxMs": 7.6
+    },
+    {
+      "checkpointIndex": 7,
+      "elapsedSeconds": 3642.97,
+      "timestampISO8601": "2026-11-27T23:57:59.562372+00:00",
+      "homepodStreamLatencyFrames": 17760,
+      "baseDelayMs": 373.15406585242226,
+      "ringFillMs": 24.997485840270496,
+      "driftCorrectionPPM": -2.325933450841866,
+      "underruns": 18,
+      "overruns": 0,
+      "tapCallbacks": 343296,
+      "nonSilentCallbacks": 339747,
+      "validDualPeakTrials": 5,
+      "totalTrials": 5,
+      "homepodSubmitMsList": [
+        426.611,
+        426.58,
+        426.611,
+        426.623,
+        426.584
+      ],
+      "homepodSubmitP50Ms": 426.611,
+      "dualDeltaMsList": [
+        87.574,
+        87.586,
+        87.566,
+        87.554,
+        87.564
+      ],
+      "signedErrorMsList": [
+        7.574,
+        7.586,
+        7.566,
+        7.554,
+        7.564
+      ],
+      "signedErrorP50Ms": 7.566,
+      "residualAbsP50Ms": 7.566,
+      "residualAbsP95Ms": 7.583,
+      "residualAbsMaxMs": 7.586
+    }
+  ]
+}

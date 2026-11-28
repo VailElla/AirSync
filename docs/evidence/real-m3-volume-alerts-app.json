@@ -1,0 +1,197 @@
+{
+  "evidenceTag": "REAL_DEVICE",
+  "timestampISO8601": "2026-11-28T01:02:34.353709+00:00",
+  "initialOsascriptVolume": 6,
+  "initialOsascriptMuted": false,
+  "volumeSweepSteps": [
+    {
+      "step": "0_before",
+      "hal": {
+        "bltn": {
+          "name": "MacBook Pro扬声器",
+          "vol": 0.06,
+          "muted": false,
+          "running": false,
+          "streamLat": 690,
+          "isDefaultOutput": false,
+          "isDefaultSystemOutput": true
+        },
+        "airp": {
+          "name": "AirPlay",
+          "vol": 0.06,
+          "muted": false,
+          "running": true,
+          "streamLat": 17760,
+          "isDefaultOutput": true,
+          "isDefaultSystemOutput": false
+        }
+      }
+    },
+    {
+      "step": "1_started_vol6",
+      "hal": {
+        "bltn": {
+          "name": "MacBook Pro扬声器",
+          "vol": 0.06,
+          "muted": false,
+          "running": true,
+          "streamLat": 690,
+          "isDefaultOutput": false,
+          "isDefaultSystemOutput": true
+        },
+        "airp": {
+          "name": "AirPlay",
+          "vol": 0.06,
+          "muted": false,
+          "running": true,
+          "streamLat": 17760,
+          "isDefaultOutput": true,
+          "isDefaultSystemOutput": false
+        }
+      }
+    },
+    {
+      "step": "2_vol14",
+      "hal": {
+        "bltn": {
+          "name": "MacBook Pro扬声器",
+          "vol": 0.14,
+          "muted": false,
+          "running": true,
+          "streamLat": 690,
+          "isDefaultOutput": false,
+          "isDefaultSystemOutput": true
+        },
+        "airp": {
+          "name": "AirPlay",
+          "vol": 0.14,
+          "muted": false,
+          "running": true,
+          "streamLat": 17760,
+          "isDefaultOutput": true,
+          "isDefaultSystemOutput": false
+        }
+      }
+    },
+    {
+      "step": "3_vol22",
+      "hal": {
+        "bltn": {
+          "name": "MacBook Pro扬声器",
+          "vol": 0.22,
+          "muted": false,
+          "running": true,
+          "streamLat": 690,
+          "isDefaultOutput": false,
+          "isDefaultSystemOutput": true
+        },
+        "airp": {
+          "name": "AirPlay",
+          "vol": 0.22,
+          "muted": false,
+          "running": true,
+          "streamLat": 17760,
+          "isDefaultOutput": true,
+          "isDefaultSystemOutput": false
+        }
+      }
+    },
+    {
+      "step": "4_muted",
+      "hal": {
+        "bltn": {
+          "name": "MacBook Pro扬声器",
+          "vol": 0,
+          "muted": true,
+          "running": true,
+          "streamLat": 690,
+          "isDefaultOutput": false,
+          "isDefaultSystemOutput": true
+        },
+        "airp": {
+          "name": "AirPlay",
+          "vol": 0,
+          "muted": true,
+          "running": true,
+          "streamLat": 17760,
+          "isDefaultOutput": true,
+          "isDefaultSystemOutput": false
+        }
+      }
+    },
+    {
+      "step": "5_unmuted_vol10",
+      "hal": {
+        "bltn": {
+          "name": "MacBook Pro扬声器",
+          "vol": 0.1,
+          "muted": false,
+          "running": true,
+          "streamLat": 690,
+          "isDefaultOutput": false,
+          "isDefaultSystemOutput": true
+        },
+        "airp": {
+          "name": "AirPlay",
+          "vol": 0.1,
+          "muted": false,
+          "running": true,
+          "streamLat": 17760,
+          "isDefaultOutput": true,
+          "isDefaultSystemOutput": false
+        }
+      }
+    },
+    {
+      "step": "6_after_airsync_stop_before_osascript_restore",
+      "airsyncExitCode": 0,
+      "hal": {
+        "bltn": {
+          "name": "MacBook Pro扬声器",
+          "vol": 0.06,
+          "muted": false,
+          "running": false,
+          "streamLat": 690,
+          "isDefaultOutput": false,
+          "isDefaultSystemOutput": true
+        },
+        "airp": {
+          "name": "AirPlay",
+          "vol": 0.1,
+          "muted": false,
+          "running": true,
+          "streamLat": 17760,
+          "isDefaultOutput": true,
+          "isDefaultSystemOutput": false
+        }
+      }
+    }
+  ],
+  "appBundleCheck": {
+    "running": true,
+    "pid": 54252,
+    "ps": "54252   0.0  0.2  89696",
+    "cleanlyExitedAfterSIGTERM": true,
+    "codesignVerifyStrictOK": true
+  },
+  "finalHalAfterRestore": {
+    "bltn": {
+      "name": "MacBook Pro扬声器",
+      "vol": 0.06,
+      "muted": false,
+      "running": false,
+      "streamLat": 690,
+      "isDefaultOutput": false,
+      "isDefaultSystemOutput": true
+    },
+    "airp": {
+      "name": "AirPlay",
+      "vol": 0.06,
+      "muted": false,
+      "running": true,
+      "streamLat": 17760,
+      "isDefaultOutput": true,
+      "isDefaultSystemOutput": false
+    }
+  }
+}

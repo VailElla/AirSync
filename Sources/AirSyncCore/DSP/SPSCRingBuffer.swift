@@ -1,0 +1,375 @@
+import Foundation
+import Synchronization
+
+/// Lock-free Single-Producer, Multi-Independent-Reader stereo planar Float32 ring buffer.
+///
+/// Real-time safety contract:
+/// - Storage is allocated ONCE in `init` and freed ONLY in `deinit` (after audio threads stop).
+/// - `writeInterleaved`, `writePlanar`, `readInterleaved`, `readResampledInterleaved`, and
+///   `availableFrames` perform ZERO heap allocations, ZERO locks, ZERO Swift ARC operations.
+/// - Synchronization uses C11 acquire/release atomics (`Synchronization.Atomic<UInt64>`).
+public final class SPSCRingBuffer: @unchecked Sendable {
+    public let capacityFrames: Int
+    private let mask: UInt64
+    private let left: UnsafeMutablePointer<Float>
+    private let right: UnsafeMutablePointer<Float>
+    private let writePos = Atomic<UInt64>(0)
+    // Lock-free seqlock for consistent (writePos, writeTimeSeconds) pair for sawtooth-free continuous fill.
+    private let timeSeq = Atomic<UInt64>(0)
+    private let stampedWritePos = Atomic<UInt64>(0)
+    private let stampedWriteTimeBits = Atomic<UInt64>(0)
+
+    /// Independent reader state — one per output consumer path (each has its own cursor & counters).
+    public final class ReaderCursor: @unchecked Sendable {
+        fileprivate let ring: SPSCRingBuffer
+        fileprivate let readPos = Atomic<UInt64>(0)
+        fileprivate var fracPos: Double = 0.0
+        private let fracPosBits = Atomic<UInt64>(0)
+        private let _underrunCount = Atomic<UInt64>(0)
+        private let _overrunCount = Atomic<UInt64>(0)
+        private let _droppedFrames = Atomic<UInt64>(0)
+
+        fileprivate init(ring: SPSCRingBuffer, initialReadPos: UInt64) {
+            self.ring = ring
+            self.readPos.store(initialReadPos, ordering: .relaxed)
+        }
+
+        public var underrunCount: UInt64 { _underrunCount.load(ordering: .relaxed) }
+        public var overrunCount: UInt64 { _overrunCount.load(ordering: .relaxed) }
+        public var droppedFrames: UInt64 { _droppedFrames.load(ordering: .relaxed) }
+
+        /// Current buffered frame count available to this reader (fractional part included).
+        public var fillFrames: Double {
+            let w = ring.writePos.load(ordering: .acquiring)
+            let r = readPos.load(ordering: .acquiring)
+            let frac = Double(bitPattern: fracPosBits.load(ordering: .relaxed))
+            let avail = w >= r ? Double(w - r) : 0.0
+            return max(0.0, avail - frac)
+        }
+
+        /// Timestamp-interpolated continuous fill level that eliminates discrete block-quantization
+        /// sawtooth between asynchronous producer/consumer callback sizes (e.g. 128f AirPlay vs 512f BuiltIn).
+        public func continuousFillFrames(atHostTimeSeconds nowSeconds: Double, nominalSampleRate: Double) -> Double {
+            let r = readPos.load(ordering: .acquiring)
+            let frac = Double(bitPattern: fracPosBits.load(ordering: .relaxed))
+            guard let (w, wTime) = ring.latestStampedWrite(), wTime > 0, nominalSampleRate > 0 else {
+                return fillFrames
+            }
+            // Signed clamp handles concurrent producer callbacks whose hostTime is slightly ahead of consumer's.
+            let elapsed = max(-0.05, min(0.05, nowSeconds - wTime))
+            let base = w >= r ? Double(w - r) : 0.0
+            return max(0.0, base - frac + elapsed * nominalSampleRate)
+        }
+
+        public var availableIntegerFrames: Int {
+            let w = ring.writePos.load(ordering: .acquiring)
+            let r = readPos.load(ordering: .acquiring)
+            return w >= r ? Int(w - r) : 0
+        }
+
+        /// Repositions this reader to trail the writer by `targetFillFrames` (capped to capacity).
+        /// Call from consumer thread (or when consumer is stopped).
+        public func reset(targetFillFrames: Int) {
+            let w = ring.writePos.load(ordering: .acquiring)
+            let clamped = UInt64(max(0, min(targetFillFrames, ring.capacityFrames - 16)))
+            let newR = w >= clamped ? (w - clamped) : 0
+            fracPos = 0.0
+            fracPosBits.store(Double(0.0).bitPattern, ordering: .relaxed)
+            readPos.store(newR, ordering: .releasing)
+        }
+
+        /// Reads `frameCount` exact (1:1) stereo frames into interleaved output (`L, R, L, R...`).
+        /// If buffer overflows (writer lapped reader), advances reader and increments `overrunCount`.
+        /// If buffer underruns, outputs available samples and zero-fills remainder + increments `underrunCount`.
+        @discardableResult
+        public func readInterleaved(
+            into dst: UnsafeMutablePointer<Float>,
+            frameCount: Int,
+            targetRecoverFill: Int? = nil
+        ) -> Int {
+            guard frameCount > 0 else { return 0 }
+            let w = ring.writePos.load(ordering: .acquiring)
+            var r = readPos.load(ordering: .relaxed)
+            // Keep generous headroom so concurrent producer writes cannot lap active read slots.
+            let safetyMargin = min(ring.capacityFrames / 4, max(frameCount * 2 + 16, 2048))
+            let maxSafeSpan = UInt64(max(frameCount + 4, ring.capacityFrames - safetyMargin))
+
+            // Overrun check: writer got too close to lapping this reader
+            if w > r && (w - r) > maxSafeSpan {
+                let maxKeep = max(frameCount, ring.capacityFrames - safetyMargin - 8)
+                let keep = UInt64(max(frameCount, min(targetRecoverFill ?? (ring.capacityFrames / 2), maxKeep)))
+                let newR = w >= keep ? (w - keep) : 0
+                let dropped = newR > r ? (newR - r) : 0
+                r = newR
+                fracPos = 0.0
+                fracPosBits.store(Double(0.0).bitPattern, ordering: .relaxed)
+                _overrunCount.wrappingAdd(1, ordering: .relaxed)
+                _droppedFrames.wrappingAdd(dropped, ordering: .relaxed)
+            }
+
+            let avail = w >= r ? Int(w - r) : 0
+            let toRead = min(frameCount, avail)
+            let m = ring.mask
+            let lBuf = ring.left
+            let rBuf = ring.right
+
+            for i in 0..<toRead {
+                let idx = Int((r &+ UInt64(i)) & m)
+                dst[i * 2] = lBuf[idx]
+                dst[i * 2 + 1] = rBuf[idx]
+            }
+            if toRead < frameCount {
+                for i in toRead..<frameCount {
+                    dst[i * 2] = 0
+                    dst[i * 2 + 1] = 0
+                }
+                _underrunCount.wrappingAdd(1, ordering: .relaxed)
+            }
+
+            readPos.store(r &+ UInt64(toRead), ordering: .releasing)
+            return toRead
+        }
+
+        /// Reads `frameCount` stereo frames using 4-point Catmull-Rom cubic Hermite ASRC
+        /// advancing by `rateRatio` input frames per output frame (e.g. `1.0 ± 0.001`).
+        ///
+        /// Real-time safe: zero allocations, zero locks.
+        @discardableResult
+        public func readResampledInterleaved(
+            into dst: UnsafeMutablePointer<Float>,
+            frameCount: Int,
+            rateRatio: Double,
+            targetRecoverFill: Int? = nil
+        ) -> Int {
+            guard frameCount > 0 else { return 0 }
+            let ratio = max(0.5, min(2.0, rateRatio))
+            let w = ring.writePos.load(ordering: .acquiring)
+            var r = readPos.load(ordering: .relaxed)
+            // Keep generous headroom (including look-behind for cubic kernel) so concurrent producer cannot lap reader.
+            let safetyMargin = min(ring.capacityFrames / 4, max(Int(ceil(Double(frameCount) * ratio)) * 2 + 32, 2048))
+            let maxSafeSpan = UInt64(max(frameCount + 16, ring.capacityFrames - safetyMargin))
+
+            // Overrun recovery (leave look-behind margin for cubic kernel)
+            if w > r && (w - r) > maxSafeSpan {
+                let maxKeep = max(8, ring.capacityFrames - safetyMargin - 16)
+                let defaultKeep = max(frameCount * 2, ring.capacityFrames / 4)
+                let keep = UInt64(max(8, min(targetRecoverFill ?? defaultKeep, maxKeep)))
+                let newR = w >= keep ? (w - keep) : 0
+                let dropped = newR > r ? (newR - r) : 0
+                r = newR
+                fracPos = 0.0
+                fracPosBits.store(Double(0.0).bitPattern, ordering: .relaxed)
+                _overrunCount.wrappingAdd(1, ordering: .relaxed)
+                _droppedFrames.wrappingAdd(dropped, ordering: .relaxed)
+            }
+
+            // Need at least 3 frames ahead of integer readPos + fracPos for cubic interpolation (indices -1, 0, +1, +2).
+            let avail = w >= r ? Int(w - r) : 0
+            if avail < 4 {
+                memset(dst, 0, frameCount * 2 * MemoryLayout<Float>.size)
+                _underrunCount.wrappingAdd(1, ordering: .relaxed)
+                readPos.store(r, ordering: .releasing)
+                return 0
+            }
+
+            let m = ring.mask
+            let lBuf = ring.left
+            let rBuf = ring.right
+            var pos = fracPos
+            var produced = 0
+            let maxUsableOffset = Double(avail - 3)
+
+            // Fast exact path when ratio == 1.0 and fracPos == 0.0 and sufficient frames
+            if ratio == 1.0 && pos == 0.0 && avail >= frameCount {
+                for i in 0..<frameCount {
+                    let idx = Int((r &+ UInt64(i)) & m)
+                    dst[i * 2] = lBuf[idx]
+                    dst[i * 2 + 1] = rBuf[idx]
+                }
+                readPos.store(r &+ UInt64(frameCount), ordering: .releasing)
+                return frameCount
+            }
+
+            for i in 0..<frameCount {
+                if pos > maxUsableOffset {
+                    // Underrun mid-callback: zero rest
+                    for j in i..<frameCount {
+                        dst[j * 2] = 0
+                        dst[j * 2 + 1] = 0
+                    }
+                    _underrunCount.wrappingAdd(1, ordering: .relaxed)
+                    break
+                }
+                let intOff = UInt64(floor(pos))
+                let t = Float(pos - Double(intOff))
+                let base = r &+ intOff
+                let i1 = Int(base & m)
+                // Avoid reading unwritten tail slot when base == 0 at very start of stream
+                let i0 = base > 0 ? Int((base &- 1) & m) : i1
+                let i2 = Int((base &+ 1) & m)
+                let i3 = Int((base &+ 2) & m)
+
+                dst[i * 2] = Self.catmullRom(lBuf[i0], lBuf[i1], lBuf[i2], lBuf[i3], t: t)
+                dst[i * 2 + 1] = Self.catmullRom(rBuf[i0], rBuf[i1], rBuf[i2], rBuf[i3], t: t)
+                pos += ratio
+                produced += 1
+            }
+
+            let wholeAdvance = UInt64(floor(pos))
+            let newR: UInt64
+            if r &+ wholeAdvance >= w {
+                newR = w
+                fracPos = 0.0
+            } else {
+                newR = r &+ wholeAdvance
+                fracPos = pos - Double(wholeAdvance)
+            }
+            fracPosBits.store(fracPos.bitPattern, ordering: .relaxed)
+            readPos.store(newR, ordering: .releasing)
+            return produced
+        }
+
+        @inline(__always)
+        private static func catmullRom(_ y0: Float, _ y1: Float, _ y2: Float, _ y3: Float, t: Float) -> Float {
+            let a0 = -0.5 * y0 + 1.5 * y1 - 1.5 * y2 + 0.5 * y3
+            let a1 = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3
+            let a2 = -0.5 * y0 + 0.5 * y2
+            let a3 = y1
+            return ((a0 * t + a1) * t + a2) * t + a3
+        }
+    }
+
+    /// Creates a pre-allocated stereo ring buffer. Capacity is rounded up to a power of two (minimum 1024).
+    public init(minimumCapacityFrames: Int = 262_144) {
+        var cap = 1024
+        while cap < minimumCapacityFrames {
+            cap <<= 1
+        }
+        self.capacityFrames = cap
+        self.mask = UInt64(cap - 1)
+        self.left = UnsafeMutablePointer<Float>.allocate(capacity: cap)
+        self.right = UnsafeMutablePointer<Float>.allocate(capacity: cap)
+        self.left.initialize(repeating: 0, count: cap)
+        self.right.initialize(repeating: 0, count: cap)
+    }
+
+    deinit {
+        left.deinitialize(count: capacityFrames)
+        right.deinitialize(count: capacityFrames)
+        left.deallocate()
+        right.deallocate()
+    }
+
+    /// Current monotonic total frames written by the producer.
+    public var totalFramesWritten: UInt64 {
+        writePos.load(ordering: .acquiring)
+    }
+
+    /// Creates an independent reader cursor starting `initialPreFillFrames` behind current writePos.
+    public func makeReader(initialPreFillFrames: Int = 0) -> ReaderCursor {
+        let w = writePos.load(ordering: .acquiring)
+        let pre = UInt64(max(0, min(initialPreFillFrames, capacityFrames - 8)))
+        let startR = w >= pre ? (w - pre) : 0
+        return ReaderCursor(ring: self, initialReadPos: startR)
+    }
+
+    /// Lock-free seqlock read of consistent `(writePos, writeHostTimeSeconds)` with full ARM64 acquire fences.
+    fileprivate func latestStampedWrite() -> (UInt64, Double)? {
+        for _ in 0..<4 {
+            let s1 = timeSeq.load(ordering: .acquiring)
+            if (s1 & 1) != 0 || s1 == 0 { continue }
+            let wp = stampedWritePos.load(ordering: .relaxed)
+            let tb = stampedWriteTimeBits.load(ordering: .relaxed)
+            // Acquire fence ensures payload loads complete before s2 is loaded (prevents ARM64 reordering).
+            atomicMemoryFence(ordering: .acquiring)
+            let s2 = timeSeq.load(ordering: .relaxed)
+            if s1 == s2 {
+                return (wp, Double(bitPattern: tb))
+            }
+        }
+        return nil
+    }
+
+    private func recordWriteTimestamp(newWritePos: UInt64, hostTimeSeconds: Double?) {
+        guard let t = hostTimeSeconds, t > 0 else { return }
+        let s = timeSeq.load(ordering: .relaxed)
+        timeSeq.store(s &+ 1, ordering: .relaxed) // odd = write in progress
+        // Release fence ensures odd state is visible before payload writes become visible.
+        atomicMemoryFence(ordering: .releasing)
+        stampedWritePos.store(newWritePos, ordering: .relaxed)
+        stampedWriteTimeBits.store(t.bitPattern, ordering: .relaxed)
+        timeSeq.store(s &+ 2, ordering: .releasing) // even = consistent
+    }
+
+    /// Writes `frameCount` interleaved frames (`srcStride >= 1`). Mono inputs are duplicated to L & R.
+    /// Real-time safe: zero allocations, zero locks.
+    public func writeInterleaved(
+        from src: UnsafePointer<Float>,
+        frameCount: Int,
+        channels: Int = 2,
+        hostTimeSeconds: Double? = nil
+    ) {
+        guard frameCount > 0, channels >= 1 else { return }
+        let w = writePos.load(ordering: .relaxed)
+        let m = mask
+        if channels >= 2 {
+            for i in 0..<frameCount {
+                let idx = Int((w &+ UInt64(i)) & m)
+                left[idx] = src[i * channels]
+                right[idx] = src[i * channels + 1]
+            }
+        } else {
+            for i in 0..<frameCount {
+                let idx = Int((w &+ UInt64(i)) & m)
+                let v = src[i]
+                left[idx] = v
+                right[idx] = v
+            }
+        }
+        let nextW = w &+ UInt64(frameCount)
+        writePos.store(nextW, ordering: .releasing)
+        recordWriteTimestamp(newWritePos: nextW, hostTimeSeconds: hostTimeSeconds)
+    }
+
+    /// Writes `frameCount` non-interleaved planar frames (`srcR == nil` duplicates L to R).
+    public func writePlanar(
+        left srcL: UnsafePointer<Float>,
+        right srcR: UnsafePointer<Float>?,
+        frameCount: Int,
+        hostTimeSeconds: Double? = nil
+    ) {
+        guard frameCount > 0 else { return }
+        let w = writePos.load(ordering: .relaxed)
+        let m = mask
+        if let srcR {
+            for i in 0..<frameCount {
+                let idx = Int((w &+ UInt64(i)) & m)
+                left[idx] = srcL[i]
+                right[idx] = srcR[i]
+            }
+        } else {
+            for i in 0..<frameCount {
+                let idx = Int((w &+ UInt64(i)) & m)
+                let v = srcL[i]
+                left[idx] = v
+                right[idx] = v
+            }
+        }
+        let nextW = w &+ UInt64(frameCount)
+        writePos.store(nextW, ordering: .releasing)
+        recordWriteTimestamp(newWritePos: nextW, hostTimeSeconds: hostTimeSeconds)
+    }
+
+    /// Writes `frameCount` silent (zero) frames — useful for pre-filling target delay cleanly.
+    public func writeSilence(frameCount: Int) {
+        guard frameCount > 0 else { return }
+        let w = writePos.load(ordering: .relaxed)
+        let m = mask
+        for i in 0..<frameCount {
+            let idx = Int((w &+ UInt64(i)) & m)
+            left[idx] = 0
+            right[idx] = 0
+        }
+        writePos.store(w &+ UInt64(frameCount), ordering: .releasing)
+    }
+}
