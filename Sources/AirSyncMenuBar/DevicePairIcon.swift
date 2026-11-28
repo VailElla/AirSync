@@ -16,12 +16,24 @@ enum DevicePairIcon {
         let homePod = NSImage(systemSymbolName: homePodSymbol, accessibilityDescription: nil)?
             .withSymbolConfiguration(configuration)
 
-        let image = NSImage(size: NSSize(width: 26, height: 18), flipped: false) { _ in
+        let size = NSSize(width: 24, height: 18)
+        let homePodFrame = homePod.map { frame(for: $0, in: NSRect(x: 14.8, y: 1, width: 8.5, height: 13)) }
+        let image = NSImage(size: size, flipped: false) { _ in
             if let mac {
-                draw(mac, in: NSRect(x: 0, y: 2, width: 16.5, height: 14))
+                NSGraphicsContext.saveGraphicsState()
+                if let homePodFrame {
+                    // Clear the laptop behind the speaker so the two template shapes stay legible.
+                    let clip = NSBezierPath(rect: NSRect(origin: .zero, size: size))
+                    clip.append(NSBezierPath(roundedRect: homePodFrame.insetBy(dx: -0.6, dy: -0.5),
+                                             xRadius: 3.2, yRadius: 2.8))
+                    clip.windingRule = .evenOdd
+                    clip.addClip()
+                }
+                mac.draw(in: frame(for: mac, in: NSRect(x: 0, y: 3, width: 19, height: 14)))
+                NSGraphicsContext.restoreGraphicsState()
             }
-            if let homePod {
-                draw(homePod, in: NSRect(x: 18, y: 2, width: 8, height: 14))
+            if let homePod, let homePodFrame {
+                homePod.draw(in: homePodFrame)
             }
             return true
         }
@@ -29,10 +41,10 @@ enum DevicePairIcon {
         return image
     }
 
-    private static func draw(_ image: NSImage, in bounds: NSRect) {
+    private static func frame(for image: NSImage, in bounds: NSRect) -> NSRect {
         let scale = min(bounds.width / image.size.width, bounds.height / image.size.height)
         let size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
-        image.draw(in: NSRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
-                              width: size.width, height: size.height))
+        return NSRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
+                      width: size.width, height: size.height)
     }
 }

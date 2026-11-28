@@ -84,7 +84,10 @@ func drawMacBook(_ context: CGContext) {
 }
 
 func drawHomePod(_ context: CGContext, showMesh: Bool) {
-    let body = rounded(CGRect(x: 67.1, y: 28.8, width: 20.1, height: 35.1), radius: 8)
+    let bounds = CGRect(x: 67.1, y: 28.8, width: 20.1, height: 35.1)
+    let outline = rounded(bounds.insetBy(dx: -0.8, dy: -0.7), radius: 8.7)
+    fill(context, path: outline, color: color(0x0c1a30, alpha: 0.65))
+    let body = rounded(bounds, radius: 8)
     shade(context, path: body, colors: [color(0xf5fcff), color(0xcbdce8), color(0x859db4)],
           from: CGPoint(x: 67.1, y: 57), to: CGPoint(x: 89, y: 34))
 
@@ -135,10 +138,22 @@ func renderIcon(size: Int) -> CGImage? {
     context.setLineWidth(0.9)
     context.strokePath()
 
+    context.saveGState()
+    context.translateBy(x: 50, y: 47)
+    context.scaleBy(x: 1.12, y: 1.12)
+    context.translateBy(x: -50, y: -47)
     context.setFillColor(color(0x071827, alpha: 0.22))
-    context.fillEllipse(in: CGRect(x: 13, y: 25.9, width: 74.5, height: 7.8))
+    context.fillEllipse(in: CGRect(x: 18, y: 23, width: 64, height: 8.1))
+
+    // The speaker sits in front of the laptop's lower-right corner.
+    context.saveGState()
+    context.translateBy(x: 6, y: 4)
     drawMacBook(context)
+    context.restoreGState()
+
+    context.translateBy(x: -7.5, y: -3.5)
     drawHomePod(context, showMesh: size >= 128)
+    context.restoreGState()
     return context.makeImage()
 }
 
