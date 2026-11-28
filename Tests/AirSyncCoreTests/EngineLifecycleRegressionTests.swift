@@ -196,4 +196,160 @@ final class EngineLifecycleRegressionTests: XCTestCase {
         wait(for: [callbacks], timeout: 2)
     }
 
+    func testRingCallbackBudgetIncludesBothIndependentBlocksAndInterpolationMargin() {
+        XCTAssertTrue(DualOutputEngine.supportsRingCallbackBudget(sampleRate: 48_000, producerFrames: 128, consumerFrames: 512))
+        XCTAssertFalse(DualOutputEngine.supportsRingCallbackBudget(sampleRate: 48_000, producerFrames: 128, consumerFrames: 2048))
+        XCTAssertFalse(DualOutputEngine.supportsRingCallbackBudget(sampleRate: 48_000, producerFrames: 1024, consumerFrames: 512))
+        XCTAssertFalse(DualOutputEngine.supportsRingCallbackBudget(sampleRate: 48_000, producerFrames: 1024, consumerFrames: 1024))
+        XCTAssertTrue(DualOutputEngine.supportsRingCallbackBudget(sampleRate: 48_000, producerFrames: 128, consumerFrames: 1064))
+        XCTAssertFalse(DualOutputEngine.supportsRingCallbackBudget(sampleRate: 48_000, producerFrames: 128, consumerFrames: 1065))
+        XCTAssertFalse(DualOutputEngine.supportsRingCallbackBudget(sampleRate: .nan, producerFrames: 128, consumerFrames: 512))
+        XCTAssertFalse(DualOutputEngine.supportsRingCallbackBudget(sampleRate: 48_000, producerFrames: 0, consumerFrames: 512))
+    }
+
+    func testActualRingCallbacksExposeUnsafeLargeBlocksAndPhaseCombinations() {
+        // Direct RTContext construction intentionally bypasses the startup budget validator.
+        // These production C callbacks demonstrate why the unsafe configurations must fail
+        // before IO starts, while the normal 128/512-frame route retains its 25 ms ring.
+        XCTAssertEqual(runRingCallbackModel(producerFrames: 128, consumerFrames: 512, producerPhaseFrames: 64), 0)
+        XCTAssertGreaterThan(runRingCallbackModel(producerFrames: 128, consumerFrames: 2048, producerPhaseFrames: 0), 0)
+        XCTAssertGreaterThan(runRingCallbackModel(producerFrames: 1024, consumerFrames: 512, producerPhaseFrames: 256), 0)
+    }
+
+    private func runRingCallbackModel(producerFrames: Int, consumerFrames: Int, producerPhaseFrames: Int) -> UInt64 {
+        let sampleRate = 48_000.0
+        let context = RTContext(sampleRate: sampleRate, initialLocalDelayFrames: 1200,
+            initialHomePodDelayFrames: 0, localGain: 0.2, localMuted: false,
+            useDecoupledRing: true, useP2: false)
+        let input = UnsafeMutablePointer<Float>.allocate(capacity: producerFrames * 2)
+        let output = UnsafeMutablePointer<Float>.allocate(capacity: consumerFrames * 2)
+        input.initialize(repeating: 0.1, count: producerFrames * 2)
+        output.initialize(repeating: 0, count: consumerFrames * 2)
+        defer {
+            input.deinitialize(count: producerFrames * 2); input.deallocate()
+            output.deinitialize(count: consumerFrames * 2); output.deallocate()
+        }
+        var inputABL = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(mNumberChannels: 2,
+            mDataByteSize: UInt32(producerFrames * 2 * MemoryLayout<Float>.size), mData: input))
+        var outputABL = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(mNumberChannels: 2,
+            mDataByteSize: UInt32(consumerFrames * 2 * MemoryLayout<Float>.size), mData: output))
+        var emptyABL = AudioBufferList(mNumberBuffers: 0, mBuffers: AudioBuffer())
+        var timebase = mach_timebase_info_data_t()
+        mach_timebase_info(&timebase)
+        let ticksPerSecond = 1_000_000_000.0 * Double(timebase.denom) / Double(timebase.numer)
+        var producerStamp = AudioTimeStamp()
+        var consumerStamp = AudioTimeStamp()
+        var inputStamp = AudioTimeStamp()
+        var outputStamp = AudioTimeStamp()
+        producerStamp.mFlags = .hostTimeValid
+        consumerStamp.mFlags = .hostTimeValid
+        let producerPeriod = Double(producerFrames) / sampleRate
+        var nextProducer = producerPeriod + Double(producerPhaseFrames) / sampleRate
+        let client = Unmanaged.passUnretained(context).toOpaque()
+        for step in 1...64 {
+            let now = Double(step * consumerFrames) / sampleRate
+            while nextProducer <= now {
+                producerStamp.mHostTime = UInt64(((10 + nextProducer) * ticksPerSecond).rounded())
+                _ = p1RingProducerIOProc(0, &producerStamp, &inputABL, &inputStamp, &emptyABL, &outputStamp, client)
+                nextProducer += producerPeriod
+            }
+            consumerStamp.mHostTime = UInt64(((10 + now) * ticksPerSecond).rounded())
+            _ = p1RingConsumerIOProc(0, &consumerStamp, &emptyABL, &inputStamp, &outputABL, &outputStamp, client)
+        }
+        XCTAssertTrue(context.active.load(ordering: .relaxed))
+        return context.reader?.underrunCount ?? UInt64.max
+    }
+
+    func testRuntimeOversizedOrUnsupportedOutputStopsBeforeReadingAndAlwaysSilences() {
+        for (channels, frames) in [(2, 2048), (4, 64)] {
+            let context = RTContext(sampleRate: 48_000, initialLocalDelayFrames: 1200,
+                initialHomePodDelayFrames: 0, localGain: 1, localMuted: false,
+                useDecoupledRing: true, useP2: false, producerFrameLimit: 128, consumerFrameLimit: 512)
+            var output = [Float](repeating: 0.75, count: frames * channels)
+            output.withUnsafeMutableBytes { bytes in
+                var outputABL = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(
+                    mNumberChannels: UInt32(channels), mDataByteSize: UInt32(bytes.count), mData: bytes.baseAddress))
+                var inputABL = AudioBufferList(mNumberBuffers: 0, mBuffers: AudioBuffer())
+                var timestamp = AudioTimeStamp()
+                withUnsafePointer(to: &timestamp) { stamp in
+                    XCTAssertEqual(p1RingConsumerIOProc(0, stamp, &inputABL, stamp, &outputABL, stamp,
+                        Unmanaged.passUnretained(context).toOpaque()), noErr)
+                }
+            }
+            XCTAssertTrue(output.allSatisfy { $0 == 0 })
+            XCTAssertFalse(context.active.load(ordering: .acquiring))
+            XCTAssertEqual(context.callbackFault.load(ordering: .relaxed), RTCallbackFault.outputBlockChanged.rawValue)
+            XCTAssertEqual(context.reader?.underrunCount, 0)
+            context.stopForCallbackFault(.inputBlockChanged)
+            XCTAssertEqual(context.callbackFault.load(ordering: .relaxed), RTCallbackFault.outputBlockChanged.rawValue,
+                           "A late callback must not replace the first failure")
+        }
+    }
+
+    func testRuntimeUnexpectedProducerLayoutCannotWriteCorruptedSamples() {
+        let context = RTContext(sampleRate: 48_000, initialLocalDelayFrames: 1200,
+            initialHomePodDelayFrames: 0, localGain: 1, localMuted: false,
+            useDecoupledRing: true, useP2: false, producerFrameLimit: 128, consumerFrameLimit: 512)
+        let before = context.ring?.totalFramesWritten
+        var input = [Float](repeating: 0.25, count: 64 * 4)
+        input.withUnsafeMutableBytes { bytes in
+            var inputABL = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(
+                mNumberChannels: 4, mDataByteSize: UInt32(bytes.count), mData: bytes.baseAddress))
+            var outputABL = AudioBufferList(mNumberBuffers: 0, mBuffers: AudioBuffer())
+            var timestamp = AudioTimeStamp()
+            withUnsafePointer(to: &timestamp) { stamp in
+                XCTAssertEqual(p1RingProducerIOProc(0, stamp, &inputABL, stamp, &outputABL, stamp,
+                    Unmanaged.passUnretained(context).toOpaque()), noErr)
+            }
+        }
+        XCTAssertFalse(context.active.load(ordering: .acquiring))
+        XCTAssertEqual(context.callbackFault.load(ordering: .relaxed), RTCallbackFault.inputBlockChanged.rawValue)
+        XCTAssertEqual(context.ring?.totalFramesWritten, before)
+    }
+
+    func testStereoLayoutValidationRejectsAmbiguousMultibufferInterleaving() {
+        for layout in [[1], [2], [1, 1]] { XCTAssertTrue(DualOutputEngine.supportsOutputLayout(layout)) }
+        for layout in [[], [0], [4], [2, 2], [1, 2], [1, 1, 1]] {
+            XCTAssertFalse(DualOutputEngine.supportsOutputLayout(layout))
+        }
+    }
+
+    func testMonitorRemovalFailureDoesNotRegisterDuplicateListenersAcrossGenerations() {
+        final class Driver: @unchecked Sendable {
+            let lock = NSLock()
+            var adds = 0
+            var removalWorks = false
+            func add() -> OSStatus { lock.lock(); defer { lock.unlock() }; adds += 1; return noErr }
+            func remove() -> OSStatus { lock.lock(); defer { lock.unlock() }; return removalWorks ? noErr : kAudioHardwareIllegalOperationError }
+            func allowRemoval() { lock.lock(); removalWorks = true; lock.unlock() }
+            var addCount: Int { lock.lock(); defer { lock.unlock() }; return adds }
+        }
+        let driver = Driver()
+        let registry = HALPropertyListenerRegistry(add: { _ in driver.add() }, remove: { _ in driver.remove() }, retryDelays: [])
+        let monitor = HALMonitor(registry: registry, hasProperty: { _, _ in true }, onEvent: { _ in })
+        XCTAssertTrue(monitor.startWatchingSystem())
+        XCTAssertEqual(driver.addCount, 4)
+        XCTAssertFalse(monitor.stop())
+        XCTAssertEqual(registry.retainedCount, 4)
+        XCTAssertFalse(monitor.startWatchingSystem())
+        XCTAssertEqual(driver.addCount, 4, "Failed removals must not accumulate another listener for the same property")
+        driver.allowRemoval()
+        XCTAssertTrue(monitor.stop())
+        XCTAssertEqual(registry.retainedCount, 0)
+        XCTAssertTrue(monitor.startWatchingSystem())
+        XCTAssertEqual(driver.addCount, 8)
+        XCTAssertTrue(monitor.stop())
+    }
+
+    func testMonitorCannotAdvertiseHealthWithoutRequiredDefaultRouteListener() {
+        let registry = HALPropertyListenerRegistry(add: { _ in noErr }, remove: { _ in noErr }, retryDelays: [])
+        let monitor = HALMonitor(registry: registry,
+            hasProperty: { _, address in address.mSelector != kAudioHardwarePropertyDefaultOutputDevice },
+            onEvent: { _ in })
+        XCTAssertFalse(monitor.startWatchingSystem())
+        XCTAssertFalse(monitor.isOperational)
+        XCTAssertTrue(monitor.stop())
+        XCTAssertFalse(monitor.isOperational)
+    }
+
 }

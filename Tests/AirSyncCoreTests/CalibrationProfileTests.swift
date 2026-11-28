@@ -81,4 +81,26 @@ final class CalibrationProfileTests: XCTestCase {
             XCTAssertNil(store.manualTrim(for: context()))
         }
     }
+
+    func testLateAcknowledgementCannotResurrectAnInvalidatedProfileAcrossFormats() {
+        withStore { store, _ in
+            let original = context()
+            let changedFormat = context(buffer: 256)
+            let otherReceiver = context(receiver: "receiver-b")
+            let pending = store.revision(for: original)
+            let otherPending = store.revision(for: otherReceiver)
+            XCTAssertTrue(store.saveManualTrim(4, for: original, expectedRevision: pending))
+            store.invalidate(changedFormat)
+            // These represent already completed engine operations whose UI ACK was delayed.
+            XCTAssertFalse(store.saveManualTrim(4, for: original, expectedRevision: pending))
+            XCTAssertFalse(store.save(offsetMs: 7, for: changedFormat, expectedRevision: pending))
+            XCTAssertNil(store.manualTrim(for: original))
+            XCTAssertNil(store.offset(for: changedFormat))
+            XCTAssertTrue(store.save(offsetMs: 2, for: otherReceiver, expectedRevision: otherPending))
+            let current = store.revision(for: changedFormat)
+            XCTAssertNotEqual(current, pending)
+            XCTAssertTrue(store.save(offsetMs: -1, for: changedFormat, expectedRevision: current))
+            XCTAssertTrue(store.saveManualTrim(0.5, for: changedFormat, expectedRevision: current))
+        }
+    }
 }

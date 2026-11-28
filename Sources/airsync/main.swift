@@ -153,9 +153,10 @@ if args.contains("--simulate-60m") {
 
     // Deterministic LCG for reproducible callback jitter simulation (±0.15 ms > measured ±0.083 ms)
     var rng: UInt64 = 0x5EED_2026_1128
+    let jitterShift = jitterMode == "legacy" ? 33 : 32
     func nextUnit() -> Double {
         rng = rng &* 6364136223846793005 &+ 1442695040888963407
-        return Double(rng >> (jitterMode == "legacy" ? 33 : 32)) / Double(UInt32.max)
+        return Double(rng >> jitterShift) / Double(UInt32.max)
     }
 
     for step in 1...totalSteps {

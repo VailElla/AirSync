@@ -185,7 +185,10 @@ public final class VolumeFollower: @unchecked Sendable {
     private let hasLocalVolume = Atomic<Bool>(false)
     private let localMutedAtomic = Atomic<Bool>(false)
 
-    private var registeredListeners: [(AudioObjectID, AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
+    private let listenerOwner = UUID()
+    private let listenerRegistry = HALPropertyListenerRegistry.shared
+    private var registeredListeners: [UUID] = []
+    private var listenerFailure: OSStatus?
     private var active = false
     private var listenerGeneration: UInt64 = 0
     private var lastPrimaryHardwareVolume: Float32?
@@ -319,14 +322,43 @@ public final class VolumeFollower: @unchecked Sendable {
 
     // MARK: - Lifecycle
 
-    public func start() {
+    public var lastListenerError: OSStatus? {
+        lock.lock()
+        defer { lock.unlock() }
+        return listenerFailure
+    }
+
+    public var didCleanlyStop: Bool {
+        ioLock.lock()
+        defer { ioLock.unlock() }
+        lock.lock()
+        let stopped = !active
+        let tokens = registeredListeners
+        lock.unlock()
+        return stopped && !tokens.contains { listenerRegistry.contains($0) }
+    }
+
+    @discardableResult
+    public func start() -> Bool {
         ioLock.lock()
         lock.lock()
         guard !active else {
             lock.unlock()
             ioLock.unlock()
-            return
+            return true
         }
+        let previous = registeredListeners
+        lock.unlock()
+        guard listenerRegistry.remove(previous) else {
+            lock.lock()
+            listenerFailure = listenerRegistry.removalError(for: previous)
+            lock.unlock()
+            ioLock.unlock()
+            return false
+        }
+        lock.lock()
+        registeredListeners.removeAll()
+        listenerFailure = nil
         active = true
         listenerGeneration &+= 1
         let generation = listenerGeneration
@@ -342,6 +374,9 @@ public final class VolumeFollower: @unchecked Sendable {
         savedLocalVolume = Self.readVolumeStatic(localDeviceID)
         savedLocalMuted = Self.readMuteStatic(localDeviceID)
         hasSavedLocal = true
+        hasPrimaryVolume.store(false, ordering: .releasing)
+        hasLocalVolume.store(savedLocalVolume != nil, ordering: .releasing)
+        localMutedAtomic.store(savedLocalMuted ?? false, ordering: .releasing)
         if let lv = savedLocalVolume {
             localVolumeBits.store(lv.bitPattern, ordering: .releasing)
             hasLocalVolume.store(true, ordering: .releasing)
@@ -358,44 +393,66 @@ public final class VolumeFollower: @unchecked Sendable {
                 self?.handleLocalHardwareChange(generation: generation)
             }
         }
+        let registered = listenerFailure == nil
+        let tokens = registeredListeners
+        if !registered {
+            active = false
+            listenerGeneration &+= 1
+            hasSavedLocal = false
+        }
         lock.unlock()
 
+        guard registered else {
+            _ = listenerRegistry.remove(tokens)
+            lock.lock()
+            registeredListeners = tokens.filter { listenerRegistry.contains($0) }
+            lock.unlock()
+            ioLock.unlock()
+            return false
+        }
         ioLock.unlock()
         // Initial read & sync belongs to this lifecycle, even if stop/start raced the unlock.
         syncFromPrimary(initialSync: true, generation: generation)
+        return true
     }
 
-    public func stopAndRestore() {
+    @discardableResult
+    public func stopAndRestore() -> Bool {
         stop(restoreLocalHardware: true)
     }
 
-    public func stop(restoreLocalHardware: Bool) {
+    @discardableResult
+    public func stop(restoreLocalHardware: Bool) -> Bool {
         ioLock.lock()
         lock.lock()
-        guard active else {
+        guard active || !registeredListeners.isEmpty else {
             lock.unlock()
             ioLock.unlock()
-            return
+            return true
         }
         active = false
         listenerGeneration &+= 1
         let listeners = registeredListeners
-        registeredListeners.removeAll()
         let shouldRestore = restoreLocalHardware && hasSavedLocal
         let restoreVol = savedLocalVolume
         let restoreMute = savedLocalMuted
         hasSavedLocal = false
+        hasPrimaryVolume.store(false, ordering: .releasing)
+        hasLocalVolume.store(false, ordering: .releasing)
         lock.unlock()
 
-        for (objID, var addr, block) in listeners {
-            AudioObjectRemovePropertyListenerBlock(objID, &addr, queue, block)
-        }
+        let removed = listenerRegistry.remove(listeners)
+        lock.lock()
+        registeredListeners = listeners.filter { listenerRegistry.contains($0) }
+        if !removed { listenerFailure = listenerRegistry.removalError(for: listeners) }
+        lock.unlock()
 
         if shouldRestore, let savedLocalUID,
            HALProber.getString(localDeviceID, selector: kAudioDevicePropertyDeviceUID).0 == savedLocalUID {
             Self.restoreHardwareState(localDeviceID, volume: restoreVol, muted: restoreMute)
         }
         ioLock.unlock()
+        return removed
     }
 
     // MARK: - Interactive Volume Controls (Live Synced + Independent)
@@ -665,9 +722,10 @@ public final class VolumeFollower: @unchecked Sendable {
             var addr = HALProber.address(sel, scope: kAudioObjectPropertyScopeOutput, element: elem)
             if AudioObjectHasProperty(deviceID, &addr) {
                 let block: AudioObjectPropertyListenerBlock = { _, _ in handler() }
-                if AudioObjectAddPropertyListenerBlock(deviceID, &addr, queue, block) == noErr {
-                    registeredListeners.append((deviceID, addr, block))
-                }
+                let registration = listenerRegistry.register(owner: listenerOwner, objectID: deviceID,
+                                                             address: addr, queue: queue, block: block)
+                if let token = registration.token { registeredListeners.append(token) }
+                else { listenerFailure = registration.status }
             }
         }
 
@@ -679,10 +737,12 @@ public final class VolumeFollower: @unchecked Sendable {
             )
             if AudioObjectHasProperty(deviceID, &muteAddr) {
                 let block: AudioObjectPropertyListenerBlock = { _, _ in handler() }
-                if AudioObjectAddPropertyListenerBlock(deviceID, &muteAddr, queue, block) == noErr {
-                    registeredListeners.append((deviceID, muteAddr, block))
+                let registration = listenerRegistry.register(owner: listenerOwner, objectID: deviceID,
+                                                             address: muteAddr, queue: queue, block: block)
+                if let token = registration.token {
+                    registeredListeners.append(token)
                     if elem == kAudioObjectPropertyElementMain { break }
-                }
+                } else { listenerFailure = registration.status }
             }
         }
     }
@@ -1046,7 +1106,10 @@ public final class SystemVolumeController: @unchecked Sendable {
     private var lastPrimaryHardwareMute: Bool?
     private var lastLocalHardwareVolume: Float32?
     private var primaryMutedIndependently = false
-    private var listeners: [(AudioObjectID, AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
+    private let listenerOwner = UUID()
+    private let listenerRegistry = HALPropertyListenerRegistry.shared
+    private var listeners: [UUID] = []
+    private var listenerFailure: OSStatus?
 
     public var onSnapshotChanged: (@Sendable (VolumeSnapshot) -> Void)?
 
@@ -1059,13 +1122,20 @@ public final class SystemVolumeController: @unchecked Sendable {
         stop()
     }
 
+    public var lastListenerError: OSStatus? {
+        lock.lock()
+        defer { lock.unlock() }
+        return listenerFailure
+    }
+
+    @discardableResult
     public func configure(
         primaryDeviceID: AudioDeviceID?,
         localDeviceID: AudioDeviceID?,
         syncEnabled: Bool,
         balanceOffset: Float32? = nil,
         isEngineActive: Bool
-    ) {
+    ) -> Bool {
         ioLock.lock()
         lock.lock()
         let newPrimary = primaryDeviceID ?? kAudioObjectUnknown
@@ -1076,7 +1146,7 @@ public final class SystemVolumeController: @unchecked Sendable {
             : HALProber.getString(newLocal, selector: kAudioDevicePropertyDeviceUID).0
         let devicesChanged = newPrimary != self.primaryDeviceID || newLocal != self.localDeviceID
             || newPrimaryUID != primaryUID || newLocalUID != localUID
-        let listenersChanged = devicesChanged || isEngineActive != self.isEngineActive
+        let listenersChanged = devicesChanged || isEngineActive != self.isEngineActive || listenerFailure != nil
         primaryUID = newPrimaryUID
         localUID = newLocalUID
         if listenersChanged { listenerGeneration &+= 1 }
@@ -1096,36 +1166,41 @@ public final class SystemVolumeController: @unchecked Sendable {
         }
         self.isEngineActive = isEngineActive
         let oldListeners = listenersChanged ? listeners : []
-        if listenersChanged {
-            listeners.removeAll()
-        }
         lock.unlock()
 
         if listenersChanged {
-            for (objID, var addr, block) in oldListeners {
-                AudioObjectRemovePropertyListenerBlock(objID, &addr, queue, block)
-            }
+            let removed = listenerRegistry.remove(oldListeners)
             lock.lock()
-            if !isEngineActive && newPrimary != kAudioObjectUnknown {
+            listeners = oldListeners.filter { listenerRegistry.contains($0) }
+            listenerFailure = removed ? nil : (listenerRegistry.removalError(for: oldListeners) ?? kAudioHardwareUnspecifiedError)
+            if removed && !isEngineActive && newPrimary != kAudioObjectUnknown {
                 registerListenersLocked(deviceID: newPrimary, isPrimary: true)
             }
-            if !isEngineActive && newLocal != kAudioObjectUnknown && newLocal != newPrimary {
+            if removed && !isEngineActive && newLocal != kAudioObjectUnknown && newLocal != newPrimary {
                 registerListenersLocked(deviceID: newLocal, isPrimary: false)
             }
+            let failedTokens = listenerFailure == nil ? [] : listeners
+            if listenerFailure != nil { listenerGeneration &+= 1 }
             lock.unlock()
+            // A partially installed observation set must never continue mirroring.
+            if !failedTokens.isEmpty { _ = listenerRegistry.remove(failedTokens) }
         }
 
         let snap = readAndStoreLockedSnapshot()
+        lock.lock()
+        let configured = listenerFailure == nil
+        lock.unlock()
         ioLock.unlock()
         onSnapshotChanged?(snap)
+        return configured
     }
 
-    public func stop() {
+    @discardableResult
+    public func stop() -> Bool {
         ioLock.lock()
         lock.lock()
         listenerGeneration &+= 1
         let old = listeners
-        listeners.removeAll()
         primaryAvailable = false
         localAvailable = false
         primaryVolume = 0
@@ -1142,10 +1217,13 @@ public final class SystemVolumeController: @unchecked Sendable {
         primaryDeviceID = kAudioObjectUnknown
         localDeviceID = kAudioObjectUnknown
         lock.unlock()
-        for (objID, var addr, block) in old {
-            AudioObjectRemovePropertyListenerBlock(objID, &addr, queue, block)
-        }
+        let removed = listenerRegistry.remove(old)
+        lock.lock()
+        listeners = old.filter { listenerRegistry.contains($0) }
+        listenerFailure = removed ? nil : (listenerRegistry.removalError(for: old) ?? kAudioHardwareUnspecifiedError)
+        lock.unlock()
         ioLock.unlock()
+        return removed
     }
 
     public func currentSnapshot() -> VolumeSnapshot {
@@ -1171,7 +1249,7 @@ public final class SystemVolumeController: @unchecked Sendable {
     public func setMasterVolume(_ master: Float32) {
         ioLock.lock()
         lock.lock()
-        guard !isEngineActive else {
+        guard !isEngineActive, listenerFailure == nil else {
             lock.unlock()
             ioLock.unlock()
             return
@@ -1234,7 +1312,7 @@ public final class SystemVolumeController: @unchecked Sendable {
     public func setMasterMute(_ muted: Bool) {
         ioLock.lock()
         lock.lock()
-        guard !isEngineActive else {
+        guard !isEngineActive, listenerFailure == nil else {
             lock.unlock()
             ioLock.unlock()
             return
@@ -1265,7 +1343,7 @@ public final class SystemVolumeController: @unchecked Sendable {
         let clamped = VolumeSyncMath.clampUnit(value)
         ioLock.lock()
         lock.lock()
-        guard !isEngineActive else {
+        guard !isEngineActive, listenerFailure == nil else {
             lock.unlock()
             ioLock.unlock()
             return
@@ -1303,7 +1381,7 @@ public final class SystemVolumeController: @unchecked Sendable {
     public func setPrimaryMute(_ muted: Bool) {
         ioLock.lock()
         lock.lock()
-        guard !isEngineActive else {
+        guard !isEngineActive, listenerFailure == nil else {
             lock.unlock()
             ioLock.unlock()
             return
@@ -1334,7 +1412,7 @@ public final class SystemVolumeController: @unchecked Sendable {
         let clamped = VolumeSyncMath.clampUnit(value)
         ioLock.lock()
         lock.lock()
-        guard !isEngineActive else {
+        guard !isEngineActive, listenerFailure == nil else {
             lock.unlock()
             ioLock.unlock()
             return
@@ -1372,7 +1450,7 @@ public final class SystemVolumeController: @unchecked Sendable {
     public func setLocalMute(_ muted: Bool) {
         ioLock.lock()
         lock.lock()
-        guard !isEngineActive else {
+        guard !isEngineActive, listenerFailure == nil else {
             lock.unlock()
             ioLock.unlock()
             return
@@ -1401,7 +1479,7 @@ public final class SystemVolumeController: @unchecked Sendable {
     public func alignEqual() {
         ioLock.lock()
         lock.lock()
-        guard !isEngineActive else {
+        guard !isEngineActive, listenerFailure == nil else {
             lock.unlock()
             ioLock.unlock()
             return
@@ -1465,9 +1543,10 @@ public final class SystemVolumeController: @unchecked Sendable {
                 let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
                     self?.handleHardwareEvent(isPrimary: isPrimary, generation: generation)
                 }
-                if AudioObjectAddPropertyListenerBlock(deviceID, &addr, queue, block) == noErr {
-                    listeners.append((deviceID, addr, block))
-                }
+                let registration = listenerRegistry.register(owner: listenerOwner, objectID: deviceID,
+                                                             address: addr, queue: queue, block: block)
+                if let token = registration.token { listeners.append(token) }
+                else { listenerFailure = registration.status }
             }
         }
 
@@ -1477,10 +1556,12 @@ public final class SystemVolumeController: @unchecked Sendable {
                 let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
                     self?.handleHardwareEvent(isPrimary: isPrimary, generation: generation)
                 }
-                if AudioObjectAddPropertyListenerBlock(deviceID, &muteAddr, queue, block) == noErr {
-                    listeners.append((deviceID, muteAddr, block))
+                let registration = listenerRegistry.register(owner: listenerOwner, objectID: deviceID,
+                                                             address: muteAddr, queue: queue, block: block)
+                if let token = registration.token {
+                    listeners.append(token)
                     if elem == kAudioObjectPropertyElementMain { break }
-                }
+                } else { listenerFailure = registration.status }
             }
         }
     }
@@ -1488,7 +1569,7 @@ public final class SystemVolumeController: @unchecked Sendable {
     private func handleHardwareEvent(isPrimary: Bool, generation: UInt64) {
         ioLock.lock()
         lock.lock()
-        guard generation == listenerGeneration else {
+        guard generation == listenerGeneration, listenerFailure == nil else {
             lock.unlock()
             ioLock.unlock()
             return
@@ -1593,16 +1674,18 @@ public final class SystemVolumeController: @unchecked Sendable {
     }
 
     private func makeSnapshotLocked() -> VolumeSnapshot {
-        VolumeSnapshot(
-            primaryAvailable: primaryAvailable,
+        let hasPrimary = primaryAvailable && listenerFailure == nil
+        let hasLocal = localAvailable && listenerFailure == nil
+        return VolumeSnapshot(
+            primaryAvailable: hasPrimary,
             primaryVolume: primaryVolume,
             primaryMuted: primaryMuted,
-            localAvailable: localAvailable,
+            localAvailable: hasLocal,
             localVolume: localVolume,
             localMuted: localMuted,
             masterVolume: VolumeSyncMath.masterVolume(
-                primary: primaryAvailable ? primaryVolume : nil,
-                local: localAvailable ? localVolume : nil
+                primary: hasPrimary ? primaryVolume : nil,
+                local: hasLocal ? localVolume : nil
             ),
             syncEnabled: syncEnabled,
             balanceOffset: balanceOffset,

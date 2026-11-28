@@ -27,6 +27,9 @@ public final class HALMonitor: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.airsync.hal-monitor")
     private let queueKey = DispatchSpecificKey<UInt8>()
     private let onEvent: @Sendable (HALEvent) -> Void
+    private let listenerRegistry: HALPropertyListenerRegistry
+    private let listenerOwner = UUID()
+    private let hasProperty: @Sendable (AudioObjectID, AudioObjectPropertyAddress) -> Bool
     private var generation: UInt64 = 0
     private var deviceGeneration: UInt64 = 0
     private var registrationFailures: [OSStatus] = []
@@ -36,8 +39,8 @@ public final class HALMonitor: @unchecked Sendable {
     private var includesVolume = false
     private struct Registration {
         let objectID: AudioObjectID
-        var address: AudioObjectPropertyAddress
-        let block: AudioObjectPropertyListenerBlock
+        let address: AudioObjectPropertyAddress
+        let token: UUID
         let isDevice: Bool
         let generation: UInt64
         let deviceGeneration: UInt64
@@ -49,7 +52,17 @@ public final class HALMonitor: @unchecked Sendable {
         return f
     }()
 
-    public init(onEvent: @escaping @Sendable (HALEvent) -> Void) {
+    public convenience init(onEvent: @escaping @Sendable (HALEvent) -> Void) {
+        self.init(registry: .shared, onEvent: onEvent)
+    }
+
+    init(registry: HALPropertyListenerRegistry,
+         hasProperty: @escaping @Sendable (AudioObjectID, AudioObjectPropertyAddress) -> Bool = { object, address in
+             var address = address
+             return AudioObjectHasProperty(object, &address)
+         }, onEvent: @escaping @Sendable (HALEvent) -> Void) {
+        self.listenerRegistry = registry
+        self.hasProperty = hasProperty
         self.onEvent = onEvent
         queue.setSpecific(key: queueKey, value: 1)
     }
@@ -61,9 +74,11 @@ public final class HALMonitor: @unchecked Sendable {
         return queue.sync(execute: body)
     }
 
-    public func start(watchDeviceIDs: [AudioDeviceID] = []) {
+    @discardableResult
+    public func start(watchDeviceIDs: [AudioDeviceID] = []) -> Bool {
         serialized {
             startInternal(deviceIDs: watchDeviceIDs, allDevices: watchDeviceIDs.isEmpty, includeVolume: true)
+            return operationalOnQueue
         }
     }
 
@@ -71,7 +86,7 @@ public final class HALMonitor: @unchecked Sendable {
     func startWatchingRoutes(_ deviceIDs: [AudioDeviceID]) -> Bool {
         serialized {
             startInternal(deviceIDs: deviceIDs, allDevices: false, includeVolume: false)
-            return registrationFailures.isEmpty
+            return operationalOnQueue
         }
     }
 
@@ -79,13 +94,26 @@ public final class HALMonitor: @unchecked Sendable {
     public func startWatchingSystem() -> Bool {
         serialized {
             startInternal(deviceIDs: [], allDevices: false, includeVolume: false)
-            return registrationFailures.isEmpty
+            return operationalOnQueue
+        }
+    }
+
+    /// True only while required system route listeners are installed and no registration
+    /// or removal error has invalidated this generation. Reads share the registration queue.
+    public var isOperational: Bool { serialized { operationalOnQueue } }
+
+    private var operationalOnQueue: Bool {
+        guard !isStopped, registrationFailures.isEmpty else { return false }
+        return [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultOutputDevice].allSatisfy { required in
+            registeredListeners.contains {
+                !$0.isDevice && $0.generation == generation && $0.address.mSelector == required
+            }
         }
     }
 
     private func startInternal(deviceIDs: [AudioDeviceID], allDevices: Bool, includeVolume: Bool) {
-        stopInternal()
-        registrationFailures = []
+        let removed = stopInternal()
+        registrationFailures = removed ? [] : [listenerRegistry.removalError(for: registeredListeners.map(\.token)) ?? kAudioHardwareIllegalOperationError]
         isStopped = false
         watchesAllDevices = allDevices
         includesVolume = includeVolume
@@ -146,41 +174,50 @@ public final class HALMonitor: @unchecked Sendable {
         }
     }
 
-    public func stop() { serialized { stopInternal() } }
+    @discardableResult
+    public func stop() -> Bool { serialized { stopInternal() } }
 
     var activeListenerCount: Int { serialized { registeredListeners.filter { $0.generation == generation && (!$0.isDevice || $0.deviceGeneration == deviceGeneration) }.count } }
 
-    private func stopInternal() {
+    @discardableResult
+    private func stopInternal() -> Bool {
         isStopped = true
         generation &+= 1
-        removeListeners(devicesOnly: false)
+        let removed = removeListeners(devicesOnly: false)
         watchedDeviceIDs = []
         watchesAllDevices = false
+        return removed
     }
 
-    private func removeListeners(devicesOnly: Bool) {
+    @discardableResult
+    private func removeListeners(devicesOnly: Bool) -> Bool {
         deviceGeneration &+= 1
-        var retained: [Registration] = []
-        for var registration in registeredListeners {
-            if devicesOnly && !registration.isDevice {
-                retained.append(registration)
-                continue
-            }
-            let status = AudioObjectRemovePropertyListenerBlock(
-                registration.objectID, &registration.address, queue, registration.block)
-            // A destroyed HAL object has already discarded its listeners. For other failures,
-            // retain the exact block for retry rather than losing the only removal handle.
-            if status != noErr && status != kAudioHardwareBadObjectError {
-                retained.append(registration)
-            }
+        let tokens = registeredListeners.filter { !devicesOnly || $0.isDevice }.map(\.token)
+        let removed = listenerRegistry.remove(tokens)
+        registeredListeners.removeAll { !listenerRegistry.contains($0.token) }
+        if !removed, !isStopped {
+            let status = listenerRegistry.removalError(for: tokens) ?? kAudioHardwareIllegalOperationError
+            registrationFailures.append(status)
+            onEvent(HALEvent(timestampISO8601: formatter.string(from: Date()), source: "Monitor:RegistrationFailed",
+                             selector: "listenerRemoval", detail: HALProber.statusString(status)))
         }
-        registeredListeners = retained
+        return removed
     }
 
     private func addListener(objectID: AudioObjectID, selector: AudioObjectPropertySelector,
                              scope: AudioObjectPropertyScope, label: String, isDevice: Bool) {
-        var address = HALProber.address(selector, scope: scope)
-        guard AudioObjectHasProperty(objectID, &address) else { return }
+        let address = HALProber.address(selector, scope: scope)
+        guard hasProperty(objectID, address) else {
+            if objectID == kAudioObjectSystemObject,
+               selector == kAudioHardwarePropertyDevices || selector == kAudioHardwarePropertyDefaultOutputDevice {
+                let status = kAudioHardwareUnknownPropertyError
+                registrationFailures.append(status)
+                onEvent(HALEvent(timestampISO8601: formatter.string(from: Date()), source: "Monitor:RegistrationFailed",
+                                 selector: HALProber.fourCC(selector), detail: "Required system route property is unavailable",
+                                 objectID: objectID, selectors: [selector]))
+            }
+            return
+        }
         guard !registeredListeners.contains(where: {
             $0.generation == generation && (!$0.isDevice || $0.deviceGeneration == deviceGeneration)
                 && $0.objectID == objectID && $0.address.mSelector == selector && $0.address.mScope == scope
@@ -214,10 +251,11 @@ public final class HALMonitor: @unchecked Sendable {
                 self.watchDevices()
             }
         }
-        let status = AudioObjectAddPropertyListenerBlock(objectID, &address, queue, block)
-        if status == noErr {
-            registeredListeners.append(Registration(objectID: objectID, address: address, block: block, isDevice: isDevice, generation: registeredGeneration, deviceGeneration: registeredDeviceGeneration))
+        let result = listenerRegistry.register(owner: listenerOwner, objectID: objectID, address: address, queue: queue, block: block)
+        if let token = result.token, result.status == noErr {
+            registeredListeners.append(Registration(objectID: objectID, address: address, token: token, isDevice: isDevice, generation: registeredGeneration, deviceGeneration: registeredDeviceGeneration))
         } else {
+            let status = result.status
             registrationFailures.append(status)
             onEvent(HALEvent(timestampISO8601: formatter.string(from: Date()), source: "Monitor:RegistrationFailed",
                              selector: HALProber.fourCC(selector), detail: HALProber.statusString(status),

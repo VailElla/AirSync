@@ -14,15 +14,16 @@
 | 清理过程终止用户自己的设置窗口或误关新窗口 | 不终止 System Settings，不发送全局 Escape，不关闭无法证明归属的输出面板；最多保留一份 pending AX 引用直到确认 | 源码审查；真机交互待验证 |
 | 校准值和手动 trim 跨 HomePod/本地输出/路由模式误用 | 按物理接收器 ID、两个 UID、路由模式、采样率、声道和 buffer 格式保存；旧全局配置不迁移 | `CalibrationProfileTests` |
 | 格式变化后把新测量保存到旧 UI 快照的 key | 开始、成功启动、校准完成时读取实际设备格式；引擎复核启动上下文及测量期间的格式/延迟变化 | `CalibrationProfileTests`、`EngineLifecycleRegressionTests` |
-| 断线/睡眠失效事件被 UI generation 丢弃 | 持久校准同步失效，UI 更新单独校验会话版本；配置 30 天有效期，时间回退与损坏数据均拒绝使用 | `CalibrationProfileTests` |
+| 断线/睡眠失效事件被 UI generation 丢弃；旧 ACK 又把失效值写回 | 持久校准同步失效，按设备组合/模式递增 revision；异步校准与 trim 只有在同一锁内通过 revision 校验才保存；UI 更新另校验会话版本；配置 30 天有效期 | `CalibrationProfileTests` |
 | 旧启动、旧校准、旧监听器回调污染新会话 | 分离 session、pipeline、calibration 的 generation；界面也在启动、停止、选设备、取消和退出时更换 generation | `EngineLifecycleRegressionTests` |
-| HAL 监听重复注册、旧 stream ID 留存、遗漏 buffer/safety/format 通知 | 生命周期在同一队列执行，去重注册、重绑 stream、过滤过期回调；监听失败不会继续显示受监测的有效桥接 | `EngineLifecycleRegressionTests` |
+| HAL 监听重复注册、旧 stream ID 留存、遗漏 buffer/safety/format 通知 | 生命周期在同一队列执行，去重注册、重绑 stream、过滤过期回调；保留删除失败的 block/queue，禁止同地址重复注册并有限重试；监听失败不继续显示受监测的有效桥接 | `EngineLifecycleRegressionTests` 与监听故障注入测试 |
 | 重连、唤醒自动选择第一个 AirPlay；用户外部切换被抢回 | 恢复前重新验证原目标；外部默认输出选择受到尊重；离线目标保留选择并撤销确认状态 | 状态机/路由模拟；物理循环待验证 |
 | 设备级 tap 失败后静默降级为全局 tap | 直接报告失败，避免系统提示音回声、错误采集范围及原生路径语义改变 | 源码审查、错误路径回归 |
 | 音量监听旧回调、对象 ID 复用、失败写入被当成成功 | 控制器串行化并核对 UID；引擎与空闲控制器交接所有权；只同步实际发生变化的属性，读取硬件实际结果 | `AudioSafetyRegressionTests` |
 | 消费者复制期间生产者环绕覆盖形成数据竞争 | 每个回调一次无等待预约/保护；生产者不等待消费者，样本拷贝及插值循环不加锁 | 并发覆盖回归、Thread Sanitizer、交错性能基准 |
 | NaN、无穷值、异常格式或容量导致崩溃/错误音频 | DSP 输入防护；启动前校验 Float32 格式、有限采样率及缓冲容量；不可实现的校准不报告成功 | `AudioSafetyRegressionTests`、`EngineLifecycleRegressionTests` |
 | P1-B 请求延迟低于环形缓冲下界，DSP 实际夹限而 UI 仍显示请求值 | 所有启动、手动、HAL 自适应及重连路径统一校验有效总延迟；base/trim 支持原子更新；UI 只保存引擎确认后的实际 trim | `EngineLifecycleRegressionTests`；GUI 交互待验证 |
+| 大 HAL block 超过固定 ring 预算；混合多缓冲布局被误当作普通 stereo | 保留 25 ms 默认 ring，启动要求 producer + consumer + 8 frames 不超过目标填充；只接受明确支持的布局；驱动实际回调越界时即时静音、记录 fault，再由控制路径清理 | `EngineLifecycleRegressionTests` 的真实 C callback 模拟 |
 | 麦克风/afplay 取消后继续运行或资源释放失败仍报成功 | 单调时钟超时、每阶段取消检查、defer 复位；停止完成等待校准清理，清理失败返回错误 | 早取消/无权限路径模拟；真实 TCC/设备清理待验证 |
 | 模拟和真机工具缺数据、超时或写证据失败却退出成功 | 失败返回非零；声学试次必须完整；soak 检查时长、非静音比例、UR/OR、所有检查点及 P95；临时文件安全创建 | `Tests/ToolingTests` 与 CI CLI 检查 |
 | 旧单偏移方法把 160 ms 误差/房间回声误判为对齐 | 三个实际生效的 80/120/160 ms 偏移交叉求解；保留全部原始试次；从完整遥测重新检查物理 ID、模式、音量/静音、实际延迟和每个探测阶段 | `Tests/ToolingTests`；真实声学结果待验证 |
@@ -54,6 +55,8 @@ CoreAudio 的同步驱动/TCC 调用也不能由应用强制撤销。将它们�
 `tools/compare-dsp-performance.py` 在同一 runner 对基线与修复版各预热一次，再交错运行 7 次 Release 60 分钟模拟，保存每次 wall/CPU 时间、误差、UR/OR 和重连状态机结果。CPU 配对中位数比值上限为 1.10，wall 为 1.15，模拟 P95 相对基线增加不得超过 0.001 ms。阈值用于容纳 CI 噪声；通过不等于证明所有硬件上绝无回退。
 
 另以同一份 XCTest 在修复版和历史工作树执行真实 P1-B C IOProc 函数，预分配模拟音频缓冲，测量 callback 内的复制、峰值、ring、PI、ASRC、delay 与 gain 路径。该项标为 `SIMULATED_CALLBACK`，不触碰 HAL 驱动或扬声器，不代表系统调度、真机 CPU/RSS 或音质。
+
+修复读写竞争后发现的复制开销，采用按 ring wrap 拆分连续区间来优化，保留原有原子保护及 ASRC/PI/Hermite/gain 数学。`RingCopyRegressionTests` 核对环绕、超容量写入、声道布局及 Float32 位模式，性能结论以最终同机测量为准。callback 基准比较每个 block 的抽样 checksum、最终 RMS/声道对称性、完整回调计数与 UR/OR，不宣称整段 PCM 已逐样本比较。
 
 原 PR 的 10 ms HAL 扫描基准只测快照读取，不能代表加入必要目标身份确认之后的整个启动过程。通用 AirPlay UID 需要 AX 确认，整体启动延迟必须单独在真机测量。音频实时路径、AX 控制路径、声学同步分别报告，不互相代替。
 

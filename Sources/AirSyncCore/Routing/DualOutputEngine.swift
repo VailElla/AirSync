@@ -133,6 +133,18 @@ public enum DualOutputError: Error, CustomStringConvertible, Sendable {
     }
 }
 
+enum RTCallbackFault: UInt8, Sendable {
+    case inputBlockChanged = 1
+    case outputBlockChanged = 2
+
+    var description: String {
+        switch self {
+        case .inputBlockChanged: return "Audio input callback exceeded its validated frame count or mono/stereo layout"
+        case .outputBlockChanged: return "Audio output callback exceeded its validated frame count or mono/stereo layout"
+        }
+    }
+}
+
 /// Real-time callback context shared lock-free between control plane and CoreAudio RT thread(s).
 /// Allocated before `AudioDeviceStart`, destroyed only AFTER `AudioDeviceStop` + `AudioDeviceDestroyIOProcID`.
 ///
@@ -155,6 +167,10 @@ final class RTContext: @unchecked Sendable {
     let consumerScratch: UnsafeMutablePointer<Float>
     let p2HomePodScratch: UnsafeMutablePointer<Float>
     let scratchCapacityFrames: Int
+    let producerFrameLimit: Int
+    let consumerFrameLimit: Int
+    let callbackFault = Atomic<UInt8>(0)
+    let callbackFaultReported = Atomic<Bool>(false)
 
     let active = Atomic<Bool>(true)
     let tapCallbacks = Atomic<UInt64>(0)
@@ -189,9 +205,13 @@ final class RTContext: @unchecked Sendable {
         p2LocalBufferStart: Int = 0,
         p2LocalBufferCount: Int = 1,
         p2HomePodBufferStart: Int = 1,
-        p2HomePodBufferCount: Int = 1
+        p2HomePodBufferCount: Int = 1,
+        producerFrameLimit: Int = 8192,
+        consumerFrameLimit: Int = 8192
     ) {
         self.sampleRate = sampleRate
+        self.producerFrameLimit = max(1, min(8192, producerFrameLimit))
+        self.consumerFrameLimit = max(1, min(8192, consumerFrameLimit))
         let maxDelayF = Int(sampleRate * 3.0)
         // In decoupled ring mode, hold a steady 25 ms (1200f @ 48kHz) ring buffer for jitter + PI ASRC
         // stability, and put the remaining delay in FractionalDelayLine so live trim/recalibration never
@@ -262,6 +282,13 @@ final class RTContext: @unchecked Sendable {
         p2HomePodScratch.deallocate()
     }
 
+    /// Error-only atomics: never allocate, log or schedule control work from a HAL callback.
+    @inline(__always)
+    func stopForCallbackFault(_ fault: RTCallbackFault) {
+        _ = callbackFault.compareExchange(expected: 0, desired: fault.rawValue, ordering: .relaxed)
+        active.store(false, ordering: .releasing)
+    }
+
     @inline(__always)
     func ticksToSeconds(_ dt: UInt64) -> Double {
         Double(dt) * Double(tb.numer) / Double(tb.denom) / 1e9
@@ -282,6 +309,27 @@ final class RTContext: @unchecked Sendable {
 
 // MARK: - Pure C-convention Real-Time IOProcs (never MainActor-isolated!)
 
+/// Validates the byte stride and the only layouts this stereo DSP can represent.
+/// This reuses the frame-count calculation needed by each callback and never allocates.
+@inline(__always)
+private func stereoFrameCount(_ buffers: UnsafeMutableAudioBufferListPointer,
+                              start: Int = 0, count: Int? = nil, limit: Int) -> Int? {
+    let count = count ?? buffers.count
+    guard start >= 0, count >= 1, count <= 2, start + count <= buffers.count else { return nil }
+    let first = buffers[start]
+    let channels = Int(first.mNumberChannels)
+    guard channels == 1 || (count == 1 && channels == 2) else { return nil }
+    let stride = MemoryLayout<Float>.size * channels
+    guard Int(first.mDataByteSize) % stride == 0 else { return nil }
+    let frames = Int(first.mDataByteSize) / stride
+    guard frames <= limit else { return nil }
+    if count == 2 {
+        let second = buffers[start + 1]
+        guard second.mNumberChannels == 1, second.mDataByteSize == first.mDataByteSize else { return nil }
+    }
+    return frames
+}
+
 private func extractTapToScratch(
     _ inInputData: UnsafePointer<AudioBufferList>,
     scratch: UnsafeMutablePointer<Float>,
@@ -292,9 +340,8 @@ private func extractTapToScratch(
         return (0, 0)
     }
     var peak: Float = 0
-    let ch0 = max(1, Int(inABL[0].mNumberChannels))
-    let framesRaw = (Int(inABL[0].mDataByteSize) / MemoryLayout<Float>.size) / ch0
-    var frames = min(framesRaw, maxFrames)
+    let ch0 = Int(inABL[0].mNumberChannels)
+    guard var frames = stereoFrameCount(inABL, limit: maxFrames) else { return (-1, 0) }
     if inABL.count == 1 && ch0 >= 2 {
         // Interleaved stereo/multi-channel
         let src = b0Data.assumingMemoryBound(to: Float.self)
@@ -402,9 +449,14 @@ private func p1SingleAggregateIOProc(
     guard ctx.active.load(ordering: .acquiring) else { return noErr }
     ctx.outputCallbacks.wrappingAdd(1, ordering: .relaxed)
 
-    let (frames, peak) = extractTapToScratch(inInputData, scratch: ctx.producerScratch, maxFrames: ctx.scratchCapacityFrames)
+    let (frames, peak) = extractTapToScratch(inInputData, scratch: ctx.producerScratch, maxFrames: ctx.producerFrameLimit)
+    guard frames >= 0 else { ctx.stopForCallbackFault(.inputBlockChanged); return noErr }
     ctx.recordTapPeak(peak)
     guard frames > 0, !outABL.isEmpty else { return noErr }
+    guard let outputFrames = stereoFrameCount(outABL, limit: ctx.consumerFrameLimit), outputFrames == frames else {
+        ctx.stopForCallbackFault(.outputBlockChanged)
+        return noErr
+    }
 
     ctx.delayLineLocal.processInterleaved(
         input: ctx.producerScratch,
@@ -431,7 +483,8 @@ func p1RingProducerIOProc(
     guard let inClientData else { return noErr }
     let ctx = Unmanaged<RTContext>.fromOpaque(inClientData).takeUnretainedValue()
     guard ctx.active.load(ordering: .acquiring) else { return noErr }
-    let (frames, peak) = extractTapToScratch(inInputData, scratch: ctx.producerScratch, maxFrames: ctx.scratchCapacityFrames)
+    let (frames, peak) = extractTapToScratch(inInputData, scratch: ctx.producerScratch, maxFrames: ctx.producerFrameLimit)
+    guard frames >= 0 else { ctx.stopForCallbackFault(.inputBlockChanged); return noErr }
     ctx.recordTapPeak(peak)
     if frames > 0 {
         let ht = inNow.pointee.mFlags.contains(.hostTimeValid) ? inNow.pointee.mHostTime : mach_absolute_time()
@@ -462,8 +515,10 @@ func p1RingConsumerIOProc(
     ctx.outputCallbacks.wrappingAdd(1, ordering: .relaxed)
     guard let reader = ctx.reader, let controller = ctx.driftController, !outABL.isEmpty else { return noErr }
 
-    let ch0 = max(1, Int(outABL[0].mNumberChannels))
-    let frames = min((Int(outABL[0].mDataByteSize) / MemoryLayout<Float>.size) / ch0, ctx.scratchCapacityFrames)
+    guard let frames = stereoFrameCount(outABL, limit: ctx.consumerFrameLimit) else {
+        ctx.stopForCallbackFault(.outputBlockChanged)
+        return noErr
+    }
     guard frames > 0 else { return noErr }
 
     let targetF = Int(controller.config.targetFillFrames.rounded())
@@ -543,9 +598,19 @@ func p2MutedFanOutIOProc(
     guard ctx.active.load(ordering: .acquiring) else { return noErr }
     ctx.outputCallbacks.wrappingAdd(1, ordering: .relaxed)
 
-    let (frames, peak) = extractTapToScratch(inInputData, scratch: ctx.producerScratch, maxFrames: ctx.scratchCapacityFrames)
+    let (frames, peak) = extractTapToScratch(inInputData, scratch: ctx.producerScratch, maxFrames: ctx.producerFrameLimit)
+    guard frames >= 0 else { ctx.stopForCallbackFault(.inputBlockChanged); return noErr }
     ctx.recordTapPeak(peak)
-    guard frames > 0, outABL.count >= (ctx.p2LocalBufferCount + ctx.p2HomePodBufferCount) else { return noErr }
+    guard frames > 0, !outABL.isEmpty else { return noErr }
+    guard outABL.count == ctx.p2LocalBufferCount + ctx.p2HomePodBufferCount,
+          let localFrames = stereoFrameCount(outABL, start: ctx.p2LocalBufferStart,
+              count: ctx.p2LocalBufferCount, limit: ctx.consumerFrameLimit),
+          let homepodFrames = stereoFrameCount(outABL, start: ctx.p2HomePodBufferStart,
+              count: ctx.p2HomePodBufferCount, limit: ctx.consumerFrameLimit),
+          localFrames == frames, homepodFrames == frames else {
+        ctx.stopForCallbackFault(.outputBlockChanged)
+        return noErr
+    }
 
     // 1. Render HomePod slot into dedicated `p2HomePodScratch` before local delay mutates `producerScratch`
     if let dlHP = ctx.delayLineHomePod {
@@ -752,10 +817,28 @@ public final class DualOutputEngine: @unchecked Sendable {
 
     /// Non-blocking state read (safe to call from `@MainActor` even while `AudioDeviceCreateIOProcID` awaits TCC!).
     public var currentState: SyncState {
+        let pipeline = pipelineEpoch.current
         stateLock.lock()
-        let s = stateMachine.state
+        let state = stateMachine.state
+        let ctx = rtContext
         stateLock.unlock()
-        return s
+        if let reason = reportCallbackFaultIfNeeded(ctx, pipeline: pipeline) { return .error(reason) }
+        return state
+    }
+
+    /// Only non-realtime callers enter here. The first observer schedules one control-queue
+    /// cleanup; a stale pipeline's fault cannot tear down its replacement.
+    private func reportCallbackFaultIfNeeded(_ ctx: RTContext?, pipeline: UInt64) -> String? {
+        guard let ctx, let fault = RTCallbackFault(rawValue: ctx.callbackFault.load(ordering: .acquiring)) else { return nil }
+        if !ctx.callbackFaultReported.exchange(true, ordering: .acquiringAndReleasing) {
+            controlQueue.async { [weak self] in
+                guard let self, self.pipelineEpoch.matches(pipeline), self.sessionCanContinue else { return }
+                self.invalidateCalibration("unexpectedCallbackFormat")
+                let actions = self.mutateStateMachine { $0.handle(.pipelineFailed(fault.description)) }
+                self.executeActions(actions)
+            }
+        }
+        return fault.description
     }
 
     /// Current calibrated acoustic residual relative to HAL auto alignment, if calibrated.
@@ -1313,7 +1396,7 @@ public final class DualOutputEngine: @unchecked Sendable {
     public func telemetrySnapshot() -> DualOutputTelemetry {
         let telemetryPipeline = pipelineEpoch.current
         stateLock.lock()
-        let curState = stateMachine.state
+        var curState = stateMachine.state
         let cfg = config
         let sr = sampleRate
         let ctx = rtContext
@@ -1321,6 +1404,7 @@ public final class DualOutputEngine: @unchecked Sendable {
         let hpSR = cachedHomePodSR
         let hpLat = cachedHomePodStreamLat
         stateLock.unlock()
+        if let reason = reportCallbackFaultIfNeeded(ctx, pipeline: telemetryPipeline) { curState = .error(reason) }
 
         let mode = cfg?.mode ?? .p1SingleAggregate
         let tapCbs = ctx?.tapCallbacks.load(ordering: .relaxed) ?? 0
@@ -1463,6 +1547,19 @@ public final class DualOutputEngine: @unchecked Sendable {
             baseDelayMs = -basePlan.uncompensatedLocalLagMs
         }
         return (displayPlan, baseDelayMs)
+    }
+
+    static func supportsOutputLayout(_ layout: [Int]) -> Bool {
+        layout == [1] || layout == [2] || layout == [1, 1]
+    }
+
+    /// Independent callback phases need one producer block plus one consumer block in
+    /// the fixed 25 ms ring, with 8 frames reserved for cubic lookahead and rate correction.
+    static func supportsRingCallbackBudget(sampleRate: Double, producerFrames: Int, consumerFrames: Int) -> Bool {
+        guard sampleRate.isFinite, sampleRate > 0, sampleRate <= 768_000,
+              (1...8192).contains(producerFrames), (1...8192).contains(consumerFrames) else { return false }
+        let target = max(512, Int((sampleRate * 0.025).rounded()))
+        return producerFrames + consumerFrames + 8 <= target
     }
 
     public static func minimumLocalDelayMs(mode: RoutingMode, sampleRate: Double) -> Double {
@@ -1854,17 +1951,23 @@ public final class DualOutputEngine: @unchecked Sendable {
         self.sampleRate = activeSR
         stateLock.unlock()
 
+        let localLayout = HALProber.channelCounts(locID, scope: kAudioDevicePropertyScopeOutput).buffers
+        let homepodLayout = HALProber.channelCounts(hpID, scope: kAudioDevicePropertyScopeOutput).buffers
+        guard Self.supportsOutputLayout(localLayout), Self.supportsOutputLayout(homepodLayout) else {
+            throw DualOutputError.unsupportedFormat("Only mono [1], stereo [2], or planar stereo [1,1] outputs are supported")
+        }
         // Compute dynamic P2 buffer spans (works for interleaved [2,2] AND non-interleaved [1,1,2] interfaces!)
         var p2LocalStart = 0
         var p2LocalCount = 1
         var p2HPStart = 1
         var p2HPCount = 1
         if config.mode == .p2MutedFanOut {
-            let locBufCount = max(1, HALProber.channelCounts(locID, scope: kAudioDevicePropertyScopeOutput).buffers.count)
-            let hpBufCount = max(1, HALProber.channelCounts(hpID, scope: kAudioDevicePropertyScopeOutput).buffers.count)
-            let outBufCount = HALProber.channelCounts(newAggID, scope: kAudioDevicePropertyScopeOutput).buffers.count
+            let locBufCount = localLayout.count
+            let hpBufCount = homepodLayout.count
+            let aggregateLayout = HALProber.channelCounts(newAggID, scope: kAudioDevicePropertyScopeOutput).buffers
+            let outBufCount = aggregateLayout.count
             let expected = locBufCount + hpBufCount
-            guard outBufCount >= expected else {
+            guard aggregateLayout == localLayout + homepodLayout else {
                 throw DualOutputError.invalidAggregateLayout(expectedBuffers: expected, actualBuffers: outBufCount)
             }
             p2LocalStart = 0
@@ -1873,10 +1976,21 @@ public final class DualOutputEngine: @unchecked Sendable {
             p2HPCount = hpBufCount
         }
 
-        for device in [locID, newAggID] {
-            if let frames = HALProber.getUInt32(device, selector: kAudioDevicePropertyBufferFrameSize).0,
-               frames > 8192 {
-                throw DualOutputError.unsupportedFormat("HAL buffer exceeds the preallocated 8192-frame scratch capacity")
+        guard let aggregateFrames = HALProber.getUInt32(newAggID, selector: kAudioDevicePropertyBufferFrameSize).0,
+              let localFrames = HALProber.getUInt32(locID, selector: kAudioDevicePropertyBufferFrameSize).0,
+              (1...8192).contains(aggregateFrames), (1...8192).contains(localFrames) else {
+            throw DualOutputError.unsupportedFormat("HAL callback frame counts must be known and within the 8192-frame scratch capacity")
+        }
+        let producerFrames = Int(aggregateFrames)
+        let consumerFrames = config.mode == .p1DecoupledRing ? Int(localFrames) : Int(aggregateFrames)
+        if config.mode == .p1DecoupledRing,
+           !Self.supportsRingCallbackBudget(sampleRate: activeSR, producerFrames: producerFrames, consumerFrames: consumerFrames) {
+            throw DualOutputError.unsupportedFormat("Producer + consumer callback frames + 8-frame interpolation margin exceed the fixed 25 ms ring budget")
+        }
+        if config.mode == .p1SingleAggregate {
+            let aggregateLayout = HALProber.channelCounts(newAggID, scope: kAudioDevicePropertyScopeOutput).buffers
+            guard aggregateLayout == localLayout else {
+                throw DualOutputError.unsupportedFormat("Aggregate output layout does not match the selected local mono/stereo output")
             }
         }
         guard Self.updatingAlignment(config, sampleRate: activeSR,
@@ -1897,7 +2011,9 @@ public final class DualOutputEngine: @unchecked Sendable {
             p2LocalBufferStart: p2LocalStart,
             p2LocalBufferCount: p2LocalCount,
             p2HomePodBufferStart: p2HPStart,
-            p2HomePodBufferCount: p2HPCount
+            p2HomePodBufferCount: p2HPCount,
+            producerFrameLimit: producerFrames,
+            consumerFrameLimit: consumerFrames
         )
         stateLock.lock()
         self.rtContext = ctx
@@ -1945,7 +2061,7 @@ public final class DualOutputEngine: @unchecked Sendable {
             }
             self.tapIOProcID = validProc
             try verifySelectedRoute(config: config, homepodID: hpID, localID: locID)
-            vf.start()
+            guard vf.start() else { throw DualOutputError.monitoringFailed }
             let sSt = AudioDeviceStart(newAggID, validProc)
             guard sSt == noErr else { throw DualOutputError.deviceStartFailed(sSt) }
 
@@ -1969,7 +2085,7 @@ public final class DualOutputEngine: @unchecked Sendable {
             if !sessionCanContinue { throw DualOutputError.cancelled }
 
             try verifySelectedRoute(config: config, homepodID: hpID, localID: locID)
-            vf.start()
+            guard vf.start() else { throw DualOutputError.monitoringFailed }
             let s1 = AudioDeviceStart(newAggID, validProd)
             guard s1 == noErr else { throw DualOutputError.deviceStartFailed(s1) }
             try verifySelectedRoute(config: config, homepodID: hpID, localID: locID)
@@ -1985,7 +2101,7 @@ public final class DualOutputEngine: @unchecked Sendable {
             }
             self.tapIOProcID = validProc
             try verifySelectedRoute(config: config, homepodID: hpID, localID: locID)
-            vf.start()
+            guard vf.start() else { throw DualOutputError.monitoringFailed }
             let sSt = AudioDeviceStart(newAggID, validProc)
             guard sSt == noErr else { throw DualOutputError.deviceStartFailed(sSt) }
         }
@@ -2069,7 +2185,9 @@ public final class DualOutputEngine: @unchecked Sendable {
             let curState = self.stateMachine.state
             let cfg = self.config
             let curSR = self.sampleRate
+            let ctx = self.rtContext
             self.stateLock.unlock()
+            if self.reportCallbackFaultIfNeeded(ctx, pipeline: self.pipelineEpoch.current) != nil { return }
             guard curState != .idle, curState != .sleeping, let cfg else { return }
             self.onLog?("HAL event: \(event.source) \(event.selector) -> \(event.detail)")
 
@@ -2371,7 +2489,10 @@ public final class DualOutputEngine: @unchecked Sendable {
         }
 
         if stopMonitor {
-            halMonitor?.stop()
+            if let monitor = halMonitor, !monitor.stop() {
+                driverCleanupFailed = true
+                onLog?("HAL listener cleanup remains pending; this session did not stop cleanly")
+            }
             halMonitor = nil
         }
 
@@ -2420,7 +2541,10 @@ public final class DualOutputEngine: @unchecked Sendable {
         rtContext = nil
         stateLock.unlock()
 
-        vf?.stop(restoreLocalHardware: false)
+        if let vf, !vf.stop(restoreLocalHardware: false) {
+            driverCleanupFailed = true
+            onLog?("Volume listener cleanup remains pending; this session did not stop cleanly")
+        }
 
         if restoreLocalHardware {
             let liveLocalID = preSessionLocalUID.flatMap { HALProber.findLiveOutputDevice(uid: $0) }

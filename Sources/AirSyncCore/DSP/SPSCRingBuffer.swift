@@ -393,20 +393,18 @@ public final class SPSCRingBuffer: @unchecked Sendable {
         let w = writePos.load(ordering: .relaxed)
         let frameCount = reserveWrite(at: w, requestedFrames: frameCount)
         guard frameCount > 0 else { return }
-        let m = mask
-        if channels >= 2 {
-            for i in 0..<frameCount {
-                let idx = Int((w &+ UInt64(i)) & m)
-                left[idx] = src[i * channels]
-                right[idx] = src[i * channels + 1]
-            }
-        } else {
-            for i in 0..<frameCount {
-                let idx = Int((w &+ UInt64(i)) & m)
-                let v = src[i]
-                left[idx] = v
-                right[idx] = v
-            }
+        // Only the final capacity-sized window survives an oversized write. Keep
+        // the original logical advance/reservation, but avoid repeatedly writing
+        // slots that the same call would immediately overwrite.
+        let skipped = max(0, frameCount - capacityFrames)
+        let count = frameCount - skipped
+        let start = Int((w &+ UInt64(skipped)) & mask)
+        let firstCount = min(count, capacityFrames - start)
+        let source = src.advanced(by: skipped * channels)
+        writeInterleavedSpan(from: source, channels: channels, destination: start, count: firstCount)
+        if firstCount < count {
+            writeInterleavedSpan(from: source.advanced(by: firstCount * channels), channels: channels,
+                                 destination: 0, count: count - firstCount)
         }
         let nextW = w &+ UInt64(frameCount)
         writePos.store(nextW, ordering: .releasing)
@@ -424,20 +422,17 @@ public final class SPSCRingBuffer: @unchecked Sendable {
         let w = writePos.load(ordering: .relaxed)
         let frameCount = reserveWrite(at: w, requestedFrames: frameCount)
         guard frameCount > 0 else { return }
-        let m = mask
-        if let srcR {
-            for i in 0..<frameCount {
-                let idx = Int((w &+ UInt64(i)) & m)
-                left[idx] = srcL[i]
-                right[idx] = srcR[i]
-            }
-        } else {
-            for i in 0..<frameCount {
-                let idx = Int((w &+ UInt64(i)) & m)
-                let v = srcL[i]
-                left[idx] = v
-                right[idx] = v
-            }
+        let skipped = max(0, frameCount - capacityFrames)
+        let count = frameCount - skipped
+        let start = Int((w &+ UInt64(skipped)) & mask)
+        let firstCount = min(count, capacityFrames - start)
+        let sourceL = srcL.advanced(by: skipped)
+        let sourceR = (srcR ?? srcL).advanced(by: skipped)
+        left.advanced(by: start).update(from: sourceL, count: firstCount)
+        right.advanced(by: start).update(from: sourceR, count: firstCount)
+        if firstCount < count {
+            left.update(from: sourceL.advanced(by: firstCount), count: count - firstCount)
+            right.update(from: sourceR.advanced(by: firstCount), count: count - firstCount)
         }
         let nextW = w &+ UInt64(frameCount)
         writePos.store(nextW, ordering: .releasing)
@@ -450,12 +445,39 @@ public final class SPSCRingBuffer: @unchecked Sendable {
         let w = writePos.load(ordering: .relaxed)
         let frameCount = reserveWrite(at: w, requestedFrames: frameCount)
         guard frameCount > 0 else { return }
-        let m = mask
-        for i in 0..<frameCount {
-            let idx = Int((w &+ UInt64(i)) & m)
-            left[idx] = 0
-            right[idx] = 0
+        let skipped = max(0, frameCount - capacityFrames)
+        let count = frameCount - skipped
+        let start = Int((w &+ UInt64(skipped)) & mask)
+        let firstCount = min(count, capacityFrames - start)
+        memset(left.advanced(by: start), 0, firstCount * MemoryLayout<Float>.size)
+        memset(right.advanced(by: start), 0, firstCount * MemoryLayout<Float>.size)
+        if firstCount < count {
+            memset(left, 0, (count - firstCount) * MemoryLayout<Float>.size)
+            memset(right, 0, (count - firstCount) * MemoryLayout<Float>.size)
         }
         writePos.store(w &+ UInt64(frameCount), ordering: .releasing)
+    }
+
+    /// A contiguous destination span needs no per-frame wrap mask. The common
+    /// stereo stride is explicit so the compiler can vectorize deinterleaving.
+    @inline(__always)
+    private func writeInterleavedSpan(from src: UnsafePointer<Float>, channels: Int,
+                                      destination: Int, count: Int) {
+        let dstL = left.advanced(by: destination)
+        let dstR = right.advanced(by: destination)
+        if channels == 2 {
+            for index in 0..<count {
+                dstL[index] = src[index * 2]
+                dstR[index] = src[index * 2 + 1]
+            }
+        } else if channels == 1 {
+            dstL.update(from: src, count: count)
+            dstR.update(from: src, count: count)
+        } else {
+            for index in 0..<count {
+                dstL[index] = src[index * channels]
+                dstR[index] = src[index * channels + 1]
+            }
+        }
     }
 }

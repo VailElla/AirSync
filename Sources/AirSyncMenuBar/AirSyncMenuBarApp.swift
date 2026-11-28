@@ -105,6 +105,7 @@ final class AirSyncViewModel: ObservableObject {
     private var isQuitting = false
     private var systemSleeping = false
     private var awaitingReceiverValidation = false
+    private var lastVolumeListenerError: OSStatus?
 
     var controlsBusy: Bool { isStarting || isStopping || isSwitchingOutput || isQuitting }
     var canStop: Bool { wantsDualOutput || awaitingReceiverValidation || isRunning || controlsBusy }
@@ -232,6 +233,18 @@ final class AirSyncViewModel: ObservableObject {
         let halMon = HALMonitor { [weak self] event in
             Task { @MainActor in
                 guard let self, !self.isQuitting else { return }
+                if event.source == "Monitor:RegistrationFailed" {
+                    // Read current health: a failure notification from an older registration
+                    // may be delivered after a successful explicit retry.
+                    guard self.idleHALMonitor?.isOperational != true else { return }
+                    self.confirmedTargetID = nil
+                    self.isHomePodDefaultOutput = false
+                    if self.canStop { self.stop() }
+                    self.reconfigureVolumeController()
+                    self.lastError = "HAL route monitoring failed: \(event.detail)"
+                    self.appendLog(self.lastError ?? "HAL route monitoring failed")
+                    return
+                }
                 if event.selectors.contains(kAudioHardwarePropertyDefaultOutputDevice), !self.isSwitchingOutput {
                     self.confirmedTargetID = nil
                     self.isHomePodDefaultOutput = false
@@ -512,13 +525,22 @@ final class AirSyncViewModel: ObservableObject {
         let hpID = confirmedTargetID == selectedTargetHomePodID
             ? homepodDevices.first(where: { $0.uid == selectedHomePodUID })?.objectID : nil
         let locID = localDevices.first(where: { $0.uid == selectedLocalUID })?.objectID
-        systemVolumeController.configure(
+        let configured = systemVolumeController.configure(
             primaryDeviceID: hpID,
             localDeviceID: locID,
             syncEnabled: syncVolumes,
             balanceOffset: Float32(volumeBalanceOffset),
             isEngineActive: isRunning || isStarting || isStopping || isSwitchingOutput
         )
+        if !configured, let status = systemVolumeController.lastListenerError {
+            if lastVolumeListenerError != status {
+                lastVolumeListenerError = status
+                lastError = "HAL volume monitoring failed: \(HALProber.statusString(status))"
+                appendLog(lastError ?? "HAL volume monitoring failed")
+            }
+        } else {
+            lastVolumeListenerError = nil
+        }
         if isRunning, let engSnap = engine.currentVolumeSnapshot() {
             applyVolumeSnapshot(engSnap)
         }
@@ -577,6 +599,14 @@ final class AirSyncViewModel: ObservableObject {
 
     func switchSpeakerToHomePod(autoStartDualOutput: Bool = false) {
         guard !isQuitting, !isSwitchingOutput, !systemSleeping else { return }
+        guard let monitor = idleHALMonitor,
+              monitor.isOperational || monitor.startWatchingSystem() else {
+            confirmedTargetID = nil
+            isHomePodDefaultOutput = false
+            reconfigureVolumeController()
+            lastError = "Cannot confirm a HomePod route while HAL route monitoring is unavailable"
+            return
+        }
         guard let selected = selectedTargetHomePod,
               let liveTarget = bonjourHomePods.first(where: { $0.id == selected.id }) else {
             lastError = tr(.noHomePodOrLocalError)
@@ -1074,6 +1104,7 @@ final class AirSyncViewModel: ObservableObject {
         calibrationGeneration &+= 1
         let calibrationID = calibrationGeneration
         let generation = operationGeneration
+        let profileRevision = calibrationProfiles.revision(for: context)
         engine.runInteractiveAcousticCalibration(amplitude: 0.30) { [weak self] result in
             Task { @MainActor in
                 guard let self, self.operationGeneration == generation,
@@ -1091,10 +1122,15 @@ final class AirSyncViewModel: ObservableObject {
                 self.isCalibrating = false
                 switch result {
                 case .success(let res):
-                    self.baseDelayMs = res.newBaseDelayMs
-                    if let offset = self.engine.currentCalibratedHALOffsetMs {
-                        self.hasSavedCalibration = self.calibrationProfiles.save(offsetMs: offset, for: context)
+                    guard let offset = self.engine.currentCalibratedHALOffsetMs,
+                          self.calibrationProfiles.save(offsetMs: offset, for: context,
+                                                        expectedRevision: profileRevision) else {
+                        self.hasSavedCalibration = false
+                        self.calibrationStatus = nil
+                        return
                     }
+                    self.baseDelayMs = res.newBaseDelayMs
+                    self.hasSavedCalibration = true
                     self.calibrationStatus = self.fmt(
                         .calibrationCompleteFormat,
                         res.residualErrorMs,
@@ -1116,19 +1152,22 @@ final class AirSyncViewModel: ObservableObject {
         delayEditGeneration &+= 1
         let editID = delayEditGeneration
         let generation = operationGeneration
+        let profileRevision = calibrationProfiles.revision(for: context)
         if isRunning {
             engine.setManualTrimMs(bounded) { [weak self] applied in
                 Task { @MainActor in
                     guard let self, let applied, self.operationGeneration == generation,
                           self.delayEditGeneration == editID, self.isRunning,
                           self.calibrationContext() == context else { return }
+                    guard self.calibrationProfiles.saveManualTrim(applied, for: context,
+                                                                  expectedRevision: profileRevision) else { return }
                     self.manualTrimMs = applied
-                    self.calibrationProfiles.saveManualTrim(applied, for: context)
                 }
             }
         } else {
-            manualTrimMs = bounded
-            calibrationProfiles.saveManualTrim(bounded, for: context)
+            if calibrationProfiles.saveManualTrim(bounded, for: context, expectedRevision: profileRevision) {
+                manualTrimMs = bounded
+            }
         }
     }
 

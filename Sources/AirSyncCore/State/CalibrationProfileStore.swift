@@ -70,10 +70,32 @@ public final class CalibrationProfileStore: @unchecked Sendable {
         let trimMs: Double
         let measuredAt: Date
     }
+    private struct Scope: Hashable {
+        let receiverIdentity: String
+        let homePodUID: String
+        let localUID: String
+        let mode: String
+
+        init(_ context: CalibrationProfileContext) {
+            receiverIdentity = context.receiverIdentity
+            homePodUID = context.homePodUID
+            localUID = context.localUID
+            mode = context.mode.rawValue
+        }
+    }
     private let defaults: UserDefaults
     private let lock = NSLock()
+    private var invalidationRevisions: [Scope: UInt64] = [:]
 
     public init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+
+    /// Capture before asynchronous measurement or a control update. Invalidating any format
+    /// of this pair/mode revokes all earlier receipts; an old UI callback cannot re-save it.
+    public func revision(for context: CalibrationProfileContext) -> UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        return invalidationRevisions[Scope(context), default: 0]
+    }
 
     public func offset(for context: CalibrationProfileContext, now: Date = Date()) -> Double? {
         guard context.isValid else { return nil }
@@ -83,11 +105,15 @@ public final class CalibrationProfileStore: @unchecked Sendable {
     }
 
     @discardableResult
-    public func save(offsetMs: Double, for context: CalibrationProfileContext, now: Date = Date()) -> Bool {
+    public func save(offsetMs: Double, for context: CalibrationProfileContext, now: Date = Date(),
+                     expectedRevision: UInt64? = nil) -> Bool {
         guard context.isValid, offsetMs.isFinite, abs(offsetMs) <= 3000,
               now.timeIntervalSince1970.isFinite else { return false }
         lock.lock()
         defer { lock.unlock() }
+        if let expectedRevision, invalidationRevisions[Scope(context), default: 0] != expectedRevision {
+            return false
+        }
         var current = records().filter { $0.context != context && valid($0, now: now) }
         current.append(Record(context: context, offsetMs: offsetMs, measuredAt: now))
         // Bound preference growth when devices and formats change repeatedly.
@@ -101,6 +127,7 @@ public final class CalibrationProfileStore: @unchecked Sendable {
     public func invalidate(_ context: CalibrationProfileContext) {
         lock.lock()
         defer { lock.unlock() }
+        invalidationRevisions[Scope(context), default: 0] &+= 1
         let retained = records().filter { !$0.context.isSamePairAndMode(as: context) }
         if let data = try? JSONEncoder().encode(retained) {
             defaults.set(data, forKey: Self.storageKey)
@@ -123,15 +150,20 @@ public final class CalibrationProfileStore: @unchecked Sendable {
         })?.trimMs
     }
 
-    public func saveManualTrim(_ trimMs: Double, for context: CalibrationProfileContext, now: Date = Date()) {
-        guard context.isValid, trimMs.isFinite, abs(trimMs) <= 50, now.timeIntervalSince1970.isFinite else { return }
+    @discardableResult
+    public func saveManualTrim(_ trimMs: Double, for context: CalibrationProfileContext, now: Date = Date(),
+                               expectedRevision: UInt64? = nil) -> Bool {
+        guard context.isValid, trimMs.isFinite, abs(trimMs) <= 50, now.timeIntervalSince1970.isFinite else { return false }
         lock.lock()
         defer { lock.unlock() }
+        if let expectedRevision, invalidationRevisions[Scope(context), default: 0] != expectedRevision {
+            return false
+        }
         var records = trimRecords().filter { $0.context != context }
         records.append(TrimRecord(context: context, trimMs: trimMs, measuredAt: now))
-        if let data = try? JSONEncoder().encode(Array(records.suffix(32))) {
-            defaults.set(data, forKey: Self.trimStorageKey)
-        }
+        guard let data = try? JSONEncoder().encode(Array(records.suffix(32))) else { return false }
+        defaults.set(data, forKey: Self.trimStorageKey)
+        return true
     }
 
     private func trimRecords() -> [TrimRecord] {
