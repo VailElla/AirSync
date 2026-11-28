@@ -1103,4 +1103,170 @@ final class DSPUnitTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(r.fillFrames, 0.0)
         XCTAssertEqual(r.underrunCount, 1)
     }
+
+    func testApplyAutoHALDelayAtomicallyResetsTrimCalibrationAndSyncsStreamLatency() {
+        let sr = 48_000.0
+        // 1. P1-B decoupled ring mode: start with stale 15600f latency, saved calibration offset, and +14.5ms manual trim
+        let engine = DualOutputEngine()
+        let ringCtx = RTContext(
+            sampleRate: sr,
+            initialLocalDelayFrames: 365.0 * sr / 1000.0,
+            initialHomePodDelayFrames: 0.0,
+            localGain: 1.0,
+            localMuted: false,
+            useDecoupledRing: true,
+            useP2: false
+        )
+        let ringCfg = DualOutputConfig(
+            mode: .p1DecoupledRing,
+            homepodUID: "hp-test",
+            localUID: "BuiltInSpeakerDevice",
+            initialDelayMs: 320.0,
+            manualTrimMs: 14.5,
+            initialCalibratedHALOffsetMs: 24.0
+        )
+        engine.installTestContextForUnitTests(
+            config: ringCfg,
+            rtContext: ringCtx,
+            sampleRate: sr,
+            calibratedHALOffsetMs: 24.0,
+            cachedHomePodStreamLat: 15_600,
+            cachedHomePodSR: sr
+        )
+
+        let exp1 = expectation(description: "applyAutoHALDelay P1-B")
+        nonisolated(unsafe) var snap1: DualOutputTelemetry?
+        engine.applyAutoHALDelay(
+            341.21,
+            resetManualTrim: true,
+            homepodStreamLatencyFrames: 17_760,
+            homepodSampleRate: 48_000.0
+        ) { snap in
+            snap1 = snap
+            exp1.fulfill()
+        }
+        wait(for: [exp1], timeout: 2.0)
+
+        guard let t1 = snap1 else {
+            return XCTFail("Expected telemetry snapshot from applyAutoHALDelay")
+        }
+        XCTAssertEqual(t1.baseDelayMs, 341.21, accuracy: 1e-6)
+        XCTAssertEqual(t1.manualTrimMs, 0.0, accuracy: 1e-6)
+        XCTAssertNil(engine.currentCalibratedHALOffsetMs)
+        XCTAssertEqual(t1.homepodStreamLatencyFrames, 17_760)
+        XCTAssertEqual(t1.homepodSampleRate, 48_000.0, accuracy: 1e-6)
+        // Total target local delay in P1-B = 25ms ring + (341.21 - 25) delayLine = 341.21ms
+        XCTAssertEqual(t1.targetLocalDelayMs, 341.21, accuracy: 0.05)
+        XCTAssertEqual(ringCtx.delayLineLocal.targetDelaySamples / sr * 1000.0, 316.21, accuracy: 0.05)
+
+        // 2. P2 mode with negative signed auto delay (local slower than HomePod) routes delay to HomePod delay line
+        let engineP2 = DualOutputEngine()
+        let p2Ctx = RTContext(
+            sampleRate: sr,
+            initialLocalDelayFrames: 100.0 * sr / 1000.0,
+            initialHomePodDelayFrames: 0.0,
+            localGain: 1.0,
+            localMuted: false,
+            useDecoupledRing: false,
+            useP2: true
+        )
+        let p2Cfg = DualOutputConfig(
+            mode: .p2MutedFanOut,
+            homepodUID: "hp-test",
+            localUID: "BuiltInSpeakerDevice",
+            initialDelayMs: 100.0,
+            manualTrimMs: 10.0
+        )
+        engineP2.installTestContextForUnitTests(
+            config: p2Cfg,
+            rtContext: p2Ctx,
+            sampleRate: sr,
+            calibratedHALOffsetMs: 5.0,
+            cachedHomePodStreamLat: 15_600,
+            cachedHomePodSR: sr
+        )
+
+        let exp2 = expectation(description: "applyAutoHALDelay P2")
+        nonisolated(unsafe) var snap2: DualOutputTelemetry?
+        engineP2.applyAutoHALDelay(
+            -18.5,
+            resetManualTrim: true,
+            homepodStreamLatencyFrames: 15_600,
+            homepodSampleRate: 48_000.0
+        ) { snap in
+            snap2 = snap
+            exp2.fulfill()
+        }
+        wait(for: [exp2], timeout: 2.0)
+
+        guard let t2 = snap2 else {
+            return XCTFail("Expected telemetry snapshot from P2 applyAutoHALDelay")
+        }
+        XCTAssertEqual(t2.baseDelayMs, -18.5, accuracy: 1e-6)
+        XCTAssertEqual(t2.manualTrimMs, 0.0, accuracy: 1e-6)
+        XCTAssertNil(engineP2.currentCalibratedHALOffsetMs)
+        XCTAssertEqual(t2.targetLocalDelayMs, 0.0, accuracy: 0.05)
+        XCTAssertEqual(t2.targetHomePodDelayMs, 18.5, accuracy: 0.05)
+    }
+
+    func testZeroDelayLocalPassthroughToggleAndRestoreDelay() {
+        let sr = 48_000.0
+        let engine = DualOutputEngine()
+        let ringCtx = RTContext(
+            sampleRate: sr,
+            initialLocalDelayFrames: 330.0 * sr / 1000.0,
+            initialHomePodDelayFrames: 0.0,
+            localGain: 1.0,
+            localMuted: false,
+            useDecoupledRing: true,
+            useP2: false
+        )
+        let cfg = DualOutputConfig(
+            mode: .p1DecoupledRing,
+            homepodUID: "hp-test",
+            localUID: "BuiltInSpeakerDevice",
+            initialDelayMs: 325.0,
+            manualTrimMs: 5.0
+        )
+        engine.installTestContextForUnitTests(
+            config: cfg,
+            rtContext: ringCtx,
+            sampleRate: sr,
+            cachedHomePodStreamLat: 15_600,
+            cachedHomePodSR: sr
+        )
+
+        // 1. Toggle into Mac-only zero-delay passthrough -> delay line drops straight to 0 ms (ring 25 ms remains)
+        let expOn = expectation(description: "passthrough ON")
+        nonisolated(unsafe) var snapOn: DualOutputTelemetry?
+        engine.setZeroDelayLocalPassthrough(true) { snap in
+            snapOn = snap
+            expOn.fulfill()
+        }
+        wait(for: [expOn], timeout: 2.0)
+
+        guard let tOn = snapOn else { return XCTFail("Expected telemetry on passthrough enable") }
+        XCTAssertTrue(tOn.zeroDelayLocalPassthrough)
+        XCTAssertTrue(engine.isZeroDelayLocalPassthrough)
+        XCTAssertEqual(ringCtx.delayLineLocal.targetDelaySamples, 0.0, accuracy: 1e-6)
+        // Base delay and manual trim are preserved untouched while in Mac-only passthrough
+        XCTAssertEqual(tOn.baseDelayMs, 325.0, accuracy: 1e-6)
+        XCTAssertEqual(tOn.manualTrimMs, 5.0, accuracy: 1e-6)
+        XCTAssertEqual(tOn.targetLocalDelayMs, 25.0, accuracy: 0.05)
+
+        // 2. Toggle back to Dual Sync -> delay line smoothly restores to exact 330.0 - 25.0 = 305.0 ms!
+        let expOff = expectation(description: "passthrough OFF")
+        nonisolated(unsafe) var snapOff: DualOutputTelemetry?
+        engine.setZeroDelayLocalPassthrough(false) { snap in
+            snapOff = snap
+            expOff.fulfill()
+        }
+        wait(for: [expOff], timeout: 2.0)
+
+        guard let tOff = snapOff else { return XCTFail("Expected telemetry on passthrough disable") }
+        XCTAssertFalse(tOff.zeroDelayLocalPassthrough)
+        XCTAssertFalse(engine.isZeroDelayLocalPassthrough)
+        XCTAssertEqual(ringCtx.delayLineLocal.targetDelaySamples / sr * 1000.0, 305.0, accuracy: 0.05)
+        XCTAssertEqual(tOff.targetLocalDelayMs, 330.0, accuracy: 0.05)
+    }
 }

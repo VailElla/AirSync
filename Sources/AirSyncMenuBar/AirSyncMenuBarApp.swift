@@ -17,6 +17,7 @@ private enum PrefKeys {
     static let volumeBalanceOffset = "airsync.volumeBalanceOffset"
     static let preferredHomePodName = "airsync.preferredHomePodName"
     static let language = "airsync.language"
+    static let preferAccessibilityAutoSwitch = "airsync.preferAccessibilityAutoSwitch"
     static func calibratedHALOffset(for mode: RoutingMode) -> String {
         "airsync.calibratedHALOffsetMs.\(mode.rawValue)"
     }
@@ -32,11 +33,12 @@ final class AirSyncViewModel: ObservableObject {
     @Published var isRunning = false
     @Published var isStarting = false
     @Published var isCalibrating = false
+    @Published var isMacOnlyPassthrough = false
     @Published var engineState: SyncState = .idle
     @Published var statusText = ""
     @Published var mode: RoutingMode = .p1DecoupledRing
 
-    // Devices & Route Switching
+    // Devices & Route Switching (Scheme A tri-mode + Scheme B auto-takeover + retained Accessibility option)
     @Published var homepodDevices: [HALDeviceInfo] = []
     @Published var localDevices: [HALDeviceInfo] = []
     @Published var bonjourHomePods: [BonjourAirPlayDevice] = []
@@ -47,6 +49,8 @@ final class AirSyncViewModel: ObservableObject {
     @Published var defaultOutputName: String = ""
     @Published var isHomePodDefaultOutput: Bool = false
     @Published var isSwitchingOutput: Bool = false
+    @Published var pendingAutoTakeoverMode: OutputListeningMode?
+    @Published var preferAccessibilityAutoSwitch: Bool = false
     @Published var routeStatusMessage: String?
     @Published var needsAccessibilityPrompt: Bool = false
 
@@ -86,6 +90,11 @@ final class AirSyncViewModel: ObservableObject {
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return f
     }()
+    private let shortTimeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
+        return f
+    }()
     nonisolated(unsafe) private var pollTimer: Timer?
     nonisolated(unsafe) private var sleepObserver: NSObjectProtocol?
     nonisolated(unsafe) private var wakeObserver: NSObjectProtocol?
@@ -123,6 +132,26 @@ final class AirSyncViewModel: ObservableObject {
 
     var isLocalDefaultOutput: Bool {
         !selectedLocalUID.isEmpty && defaultOutputUID == selectedLocalUID
+    }
+
+    var hasMountedHomePod: Bool {
+        !homepodDevices.isEmpty
+    }
+
+    /// Active tri-mode selection when HomePod is mounted in HAL.
+    var activeListeningMode: OutputListeningMode {
+        if isRunning || isStarting {
+            return isMacOnlyPassthrough ? .macOnlyPassthrough : .dualSync
+        }
+        return .homePodOnly
+    }
+
+    func displayName(for listeningMode: OutputListeningMode) -> String {
+        switch listeningMode {
+        case .macOnlyPassthrough: return tr(.modeMacOnly)
+        case .dualSync: return tr(.modeDualSync)
+        case .homePodOnly: return tr(.modeHomePodOnly)
+        }
     }
 
     var isMasterMuted: Bool {
@@ -165,7 +194,9 @@ final class AirSyncViewModel: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 self.engineState = state
-                self.statusText = self.formatState(state)
+                self.statusText = (state == .active && self.isMacOnlyPassthrough)
+                    ? self.tr(.stateMacOnlyPassthrough)
+                    : self.formatState(state)
                 if state != .calibrating && self.isCalibrating {
                     self.isCalibrating = false
                 }
@@ -279,6 +310,14 @@ final class AirSyncViewModel: ObservableObject {
         if let savedName = defaults.string(forKey: PrefKeys.preferredHomePodName), !savedName.isEmpty {
             selectedTargetHomePodName = savedName
         }
+        if defaults.object(forKey: PrefKeys.preferAccessibilityAutoSwitch) != nil {
+            preferAccessibilityAutoSwitch = defaults.bool(forKey: PrefKeys.preferAccessibilityAutoSwitch)
+        }
+    }
+
+    func setPreferAccessibilityAutoSwitch(_ enabled: Bool) {
+        preferAccessibilityAutoSwitch = enabled
+        defaults.set(enabled, forKey: PrefKeys.preferAccessibilityAutoSwitch)
     }
 
     func setLanguage(_ selection: AppLanguage) {
@@ -286,7 +325,9 @@ final class AirSyncViewModel: ObservableObject {
         defaults.set(selection.rawValue, forKey: PrefKeys.language)
         L10n.language = selection
         resolvedLanguage = L10n.resolved
-        statusText = formatState(engineState)
+        statusText = (engineState == .active && isMacOnlyPassthrough)
+            ? tr(.stateMacOnlyPassthrough)
+            : formatState(engineState)
         if !isRunning && !isStarting {
             recomputeAutoDelay(clearSavedCalibration: false)
         }
@@ -382,6 +423,14 @@ final class AirSyncViewModel: ObservableObject {
         if shouldRecompute {
             recomputeAutoDelay(clearSavedCalibration: false)
         }
+
+        // Scheme B: Automatic cold-start takeover as soon as HomePod mounts & becomes system Default Output!
+        if let targetMode = pendingAutoTakeoverMode, isHomePodDefaultOutput, !selectedHomePodUID.isEmpty {
+            pendingAutoTakeoverMode = nil
+            routeStatusMessage = fmt(.autoTakeoverCompletedFormat, preferredHomePodDisplayName, displayName(for: targetMode))
+            appendLog(routeStatusMessage ?? "")
+            selectTriMode(targetMode)
+        }
     }
 
     private func reconfigureVolumeController() {
@@ -436,17 +485,111 @@ final class AirSyncViewModel: ObservableObject {
         defaults.set(volumeBalanceOffset, forKey: PrefKeys.volumeBalanceOffset)
     }
 
-    // MARK: - Speaker Output Switching (Mac <-> HomePod)
+    // MARK: - Speaker Output Switching (Scheme A Tri-Mode + Scheme B Auto-Takeover + Retained Accessibility)
 
     func selectPreferredHomePodName(_ name: String) {
         selectedTargetHomePodName = name
         defaults.set(name, forKey: PrefKeys.preferredHomePodName)
     }
 
-    func switchSpeakerToHomePod(autoStartDualOutput: Bool = false) {
+    /// Scheme A: Seamless zero-disconnect switch across Mac Only / Dual Sync / HomePod Only while HomePod stays mounted.
+    func selectTriMode(_ target: OutputListeningMode) {
         guard !isSwitchingOutput else { return }
         lastError = nil
         needsAccessibilityPrompt = false
+
+        // If HomePod is not mounted in CoreAudio HAL yet, route via Scheme B (or retained AX option if user prefers it)
+        if homepodDevices.isEmpty {
+            if preferAccessibilityAutoSwitch && AirPlayRouteSwitcher.isAccessibilityTrusted(prompt: false) {
+                switchSpeakerToHomePod(targetModeAfterSwitch: target)
+            } else {
+                beginGracefulAutoTakeover(targetMode: target)
+            }
+            return
+        }
+
+        // HomePod IS mounted in HAL: ensure it is Default Output via instant pure CoreAudio HAL (0 ms, no AX!)
+        if !isHomePodDefaultOutput {
+            if let hpDev = homepodDevices.first(where: { $0.uid == selectedHomePodUID }) ?? homepodDevices.first {
+                let st = HALProber.setDefaultOutputDevice(hpDev.objectID)
+                if st != noErr {
+                    lastError = "\(AirPlayRouteSwitchError.halSetDefaultFailed(st))"
+                    return
+                }
+                refreshDevices(recomputeDelay: false)
+            }
+        }
+
+        switch target {
+        case .homePodOnly:
+            pendingAutoTakeoverMode = nil
+            if isRunning || isStarting {
+                stop()
+            } else {
+                isMacOnlyPassthrough = false
+                statusText = formatState(.idle)
+            }
+            routeStatusMessage = tr(.triModeHomePodHint)
+
+        case .dualSync:
+            pendingAutoTakeoverMode = nil
+            if isRunning {
+                if isMacOnlyPassthrough {
+                    isMacOnlyPassthrough = false
+                    statusText = formatState(engineState)
+                    routeStatusMessage = tr(.triModeDualHint)
+                    engine.setZeroDelayLocalPassthrough(false) { [weak self] snap in
+                        Task { @MainActor in
+                            self?.telemetry = snap
+                        }
+                    }
+                }
+            } else if !isStarting {
+                startPipelineDirectly(zeroDelayLocalPassthrough: false)
+            }
+
+        case .macOnlyPassthrough:
+            pendingAutoTakeoverMode = nil
+            if isRunning {
+                if !isMacOnlyPassthrough {
+                    isMacOnlyPassthrough = true
+                    statusText = tr(.stateMacOnlyPassthrough)
+                    routeStatusMessage = tr(.triModeMacOnlyHint)
+                    engine.setZeroDelayLocalPassthrough(true) { [weak self] snap in
+                        Task { @MainActor in
+                            self?.telemetry = snap
+                        }
+                    }
+                }
+            } else if !isStarting {
+                startPipelineDirectly(zeroDelayLocalPassthrough: true)
+            }
+        }
+    }
+
+    /// Scheme B: Opens macOS Sound Settings without requiring Accessibility permission and passively listens
+    /// via CoreAudio HAL so AirSync automatically takes over the instant the user picks HomePod once.
+    func beginGracefulAutoTakeover(targetMode: OutputListeningMode = .dualSync) {
+        lastError = nil
+        needsAccessibilityPrompt = false
+        pendingAutoTakeoverMode = targetMode
+        let name = preferredHomePodDisplayName
+        routeStatusMessage = fmt(.waitingForHomePodTakeoverFormat, name)
+        appendLog(routeStatusMessage ?? "")
+        openSoundSettings()
+    }
+
+    func cancelAutoTakeover() {
+        pendingAutoTakeoverMode = nil
+        routeStatusMessage = nil
+    }
+
+    /// Retained Accessibility one-click auto-switch (also uses instant CoreAudio HAL whenever already mounted).
+    func switchSpeakerToHomePod(targetModeAfterSwitch: OutputListeningMode? = nil) {
+        guard !isSwitchingOutput else { return }
+        lastError = nil
+        needsAccessibilityPrompt = false
+        pendingAutoTakeoverMode = nil
 
         let targetName = preferredHomePodDisplayName
         let preferredUID = selectedHomePodUID.isEmpty ? nil : selectedHomePodUID
@@ -470,31 +613,23 @@ final class AirSyncViewModel: ObservableObject {
             self.isSwitchingOutput = false
             self.refreshDevices(recomputeDelay: !self.isRunning && !self.isStarting)
 
+            let finishSuccess: @MainActor (String, String) -> Void = { uid, status in
+                self.selectedHomePodUID = uid
+                self.routeStatusMessage = status
+                if let targetMode = targetModeAfterSwitch {
+                    self.selectTriMode(targetMode)
+                }
+            }
+
             switch result {
             case .alreadyActive(let uid):
-                self.selectedHomePodUID = uid
-                self.routeStatusMessage = self.fmt(.routeAlreadyActiveFormat, self.preferredHomePodDisplayName)
-                if autoStartDualOutput {
-                    self.startPipelineDirectly()
-                }
+                finishSuccess(uid, self.fmt(.routeAlreadyActiveFormat, self.preferredHomePodDisplayName))
             case .switchedViaHAL(let uid):
-                self.selectedHomePodUID = uid
-                self.routeStatusMessage = self.fmt(.routeSwitchedViaHALFormat, self.preferredHomePodDisplayName)
-                if autoStartDualOutput {
-                    self.startPipelineDirectly()
-                }
+                finishSuccess(uid, self.fmt(.routeSwitchedViaHALFormat, self.preferredHomePodDisplayName))
             case .switchedViaControlCenter(let uid, let name):
-                self.selectedHomePodUID = uid
-                self.routeStatusMessage = self.fmt(.routeSwitchedViaControlCenterFormat, name)
-                if autoStartDualOutput {
-                    self.startPipelineDirectly()
-                }
+                finishSuccess(uid, self.fmt(.routeSwitchedViaControlCenterFormat, name))
             case .switchedViaSystemSettings(let uid, let name):
-                self.selectedHomePodUID = uid
-                self.routeStatusMessage = self.fmt(.routeSwitchedViaSystemSettingsFormat, name)
-                if autoStartDualOutput {
-                    self.startPipelineDirectly()
-                }
+                finishSuccess(uid, self.fmt(.routeSwitchedViaSystemSettingsFormat, name))
             case .needsAccessibilityPermission(let name):
                 self.needsAccessibilityPrompt = true
                 self.routeStatusMessage = nil
@@ -510,6 +645,7 @@ final class AirSyncViewModel: ObservableObject {
         guard !isSwitchingOutput else { return }
         lastError = nil
         needsAccessibilityPrompt = false
+        pendingAutoTakeoverMode = nil
         let localUID = selectedLocalUID
         guard !localUID.isEmpty else {
             lastError = tr(.noLocalSpeakerError)
@@ -535,6 +671,7 @@ final class AirSyncViewModel: ObservableObject {
             isRunning = false
             isStarting = false
             isCalibrating = false
+            isMacOnlyPassthrough = false
             calibrationStatus = nil
             telemetry = nil
             statusText = tr(.statusSwitchingToMac)
@@ -720,6 +857,67 @@ final class AirSyncViewModel: ObservableObject {
         }
     }
 
+    /// Re-probes live CoreAudio HAL latency properties, clears any saved calibration and manual trim,
+    /// recalculates the automatic HAL alignment delay, and immediately applies it.
+    func reapplyAutoHALDelay() {
+        guard !isCalibrating, !isStarting else { return }
+        lastError = nil
+
+        // Always take a fresh HAL snapshot so dynamic AirPlay streamLatency / buffer / SR changes are reflected.
+        refreshDevices(recomputeDelay: false)
+
+        // Reset saved acoustic calibration and manual fine trim so effective delay snaps to fresh Auto HAL.
+        saveCalibratedOffset(nil, for: mode)
+        manualTrimMs = 0.0
+        defaults.set(0.0, forKey: PrefKeys.manualTrimMs)
+
+        guard let hp = homepodDevices.first(where: { $0.uid == selectedHomePodUID }),
+              let loc = localDevices.first(where: { $0.uid == selectedLocalUID }) else {
+            calibrationStatus = nil
+            if let discovered = bonjourHomePods.first {
+                alignmentSummary = fmt(.bonjourDiscoveredSummaryFormat, discovered.name)
+            } else {
+                alignmentSummary = tr(.noDeviceSummary)
+            }
+            appendLog(alignmentSummary)
+            return
+        }
+
+        let (plan, autoBase) = DualOutputEngine.computeAutoAlignment(
+            mode: mode,
+            homepod: hp,
+            local: loc,
+            manualTrimMs: 0.0
+        )
+        baseDelayMs = autoBase
+        alignmentSummary = plan.explanation
+
+        let hpStreamLat = hp.primaryOutputStreamLatency ?? 0
+        let timeStr = shortTimeFormatter.string(from: Date())
+        let statusMsg = fmt(
+            .autoHALAppliedFormat,
+            autoBase,
+            hpStreamLat,
+            hp.streamLatencyMs,
+            timeStr
+        )
+        calibrationStatus = statusMsg
+        appendLog(statusMsg)
+
+        if isRunning {
+            engine.applyAutoHALDelay(
+                autoBase,
+                resetManualTrim: true,
+                homepodStreamLatencyFrames: hp.primaryOutputStreamLatency,
+                homepodSampleRate: hp.nominalSampleRate
+            ) { [weak self] snap in
+                Task { @MainActor in
+                    self?.telemetry = snap
+                }
+            }
+        }
+    }
+
     func toggleStartStop() {
         if isRunning || isStarting {
             stop()
@@ -731,13 +929,20 @@ final class AirSyncViewModel: ObservableObject {
     func start() {
         refreshDevices(recomputeDelay: true)
         if !isHomePodDefaultOutput || selectedHomePodUID.isEmpty {
-            switchSpeakerToHomePod(autoStartDualOutput: true)
+            if !homepodDevices.isEmpty {
+                // Already mounted in HAL -> instant CoreAudio switch + start
+                selectTriMode(.dualSync)
+            } else if preferAccessibilityAutoSwitch {
+                switchSpeakerToHomePod(targetModeAfterSwitch: .dualSync)
+            } else {
+                beginGracefulAutoTakeover(targetMode: .dualSync)
+            }
             return
         }
-        startPipelineDirectly()
+        startPipelineDirectly(zeroDelayLocalPassthrough: false)
     }
 
-    private func startPipelineDirectly() {
+    private func startPipelineDirectly(zeroDelayLocalPassthrough: Bool = false) {
         refreshDevices(recomputeDelay: true)
         guard !selectedHomePodUID.isEmpty, !selectedLocalUID.isEmpty else {
             lastError = tr(.noHomePodOrLocalError)
@@ -746,6 +951,8 @@ final class AirSyncViewModel: ObservableObject {
         lastError = nil
         calibrationStatus = nil
         needsAccessibilityPrompt = false
+        pendingAutoTakeoverMode = nil
+        isMacOnlyPassthrough = zeroDelayLocalPassthrough
         isStarting = true
         statusText = tr(.statusStartingWithTCCPrompt)
 
@@ -758,10 +965,11 @@ final class AirSyncViewModel: ObservableObject {
             manualTrimMs: manualTrimMs,
             initialCalibratedHALOffsetMs: savedOffset,
             localGain: Float(localGain),
-            localMuted: macMuted,
+            localMuted: zeroDelayLocalPassthrough ? false : macMuted,
             followSystemVolume: syncVolumes,
             initialLocalVolumeOffset: Float(volumeBalanceOffset),
-            restoreLocalHardwareOnStop: false
+            restoreLocalHardwareOnStop: false,
+            zeroDelayLocalPassthrough: zeroDelayLocalPassthrough
         )
 
         engine.startAsync(config: cfg) { [weak self] result in
@@ -771,10 +979,17 @@ final class AirSyncViewModel: ObservableObject {
                 switch result {
                 case .success:
                     self.isRunning = true
+                    self.statusText = self.isMacOnlyPassthrough
+                        ? self.tr(.stateMacOnlyPassthrough)
+                        : self.formatState(self.engineState)
+                    self.routeStatusMessage = self.isMacOnlyPassthrough
+                        ? self.tr(.triModeMacOnlyHint)
+                        : self.tr(.triModeDualHint)
                     self.reconfigureVolumeController()
                     self.startPolling()
                 case .failure(let err):
                     self.isRunning = false
+                    self.isMacOnlyPassthrough = false
                     self.reconfigureVolumeController()
                     if case DualOutputError.cancelled = err {
                         return
@@ -792,6 +1007,7 @@ final class AirSyncViewModel: ObservableObject {
         isRunning = false
         isStarting = false
         isCalibrating = false
+        isMacOnlyPassthrough = false
         calibrationStatus = nil
         lastError = nil
         statusText = tr(.statusStopping)
@@ -993,11 +1209,11 @@ struct AirSyncMenuView: View {
                 .help(vm.tr(.languageMenuTitle))
             }
 
-            // 1. Output Switcher Card
+            // 1. Output Mode & Switcher Card (Scheme A Tri-Mode + Scheme B Auto-Takeover + Retained Accessibility)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(vm.isHomePodDefaultOutput ? Color.green : Color.secondary.opacity(0.6))
+                        .fill(vm.isHomePodDefaultOutput ? Color.green : (vm.pendingAutoTakeoverMode != nil ? Color.blue : Color.secondary.opacity(0.6)))
                         .frame(width: 7, height: 7)
                     Text(vm.fmt(.systemOutputPrefix, vm.activeSystemOutputDescription))
                         .font(.caption)
@@ -1013,43 +1229,117 @@ struct AirSyncMenuView: View {
                         }
                         .controlSize(.mini)
                     }
+                    if vm.isHomePodDefaultOutput || vm.hasMountedHomePod {
+                        Button(vm.tr(.disconnectHomePodButton)) {
+                            vm.switchSpeakerToLocal()
+                        }
+                        .buttonStyle(.link)
+                        .font(.caption2)
+                        .disabled(vm.isSwitchingOutput)
+                        .help(vm.tr(.disconnectHomePodHelp))
+                    }
                 }
 
-                HStack(spacing: 8) {
-                    Button {
-                        vm.switchSpeakerToHomePod(autoStartDualOutput: false)
-                    } label: {
-                        Label(
-                            vm.isHomePodDefaultOutput
-                                ? vm.fmt(.activeTargetFormat, vm.preferredHomePodDisplayName)
-                                : vm.fmt(.switchToTargetFormat, vm.preferredHomePodDisplayName),
-                            systemImage: vm.isHomePodDefaultOutput ? "checkmark.circle.fill" : "hifispeaker.fill"
-                        )
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity)
+                if vm.isHomePodDefaultOutput {
+                    // Scheme A: Instant zero-disconnect 3-way selector while HomePod is Default Output
+                    Picker("", selection: Binding(
+                        get: { vm.activeListeningMode },
+                        set: { vm.selectTriMode($0) }
+                    )) {
+                        Text(vm.tr(.modeMacOnly)).tag(OutputListeningMode.macOnlyPassthrough)
+                        Text(vm.tr(.modeDualSync)).tag(OutputListeningMode.dualSync)
+                        Text(vm.tr(.modeHomePodOnly)).tag(OutputListeningMode.homePodOnly)
                     }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
                     .controlSize(.small)
-                    .buttonStyle(.bordered)
-                    .tint(vm.isHomePodDefaultOutput ? .green : .accentColor)
-                    .disabled(vm.isSwitchingOutput || vm.isHomePodDefaultOutput)
+                    .disabled(vm.isSwitchingOutput || vm.isStarting)
 
-                    Button {
-                        vm.switchSpeakerToLocal()
-                    } label: {
-                        Label(
-                            vm.isLocalDefaultOutput ? vm.tr(.activeMac) : vm.tr(.switchToMac),
-                            systemImage: vm.isLocalDefaultOutput ? "checkmark.circle.fill" : "laptopcomputer"
-                        )
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity)
+                    Text(vm.tr(
+                        vm.activeListeningMode == .macOnlyPassthrough
+                            ? .triModeMacOnlyHint
+                            : (vm.activeListeningMode == .dualSync ? .triModeDualHint : .triModeHomePodHint)
+                    ))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                } else if vm.hasMountedHomePod {
+                    // HomePod is already mounted in CoreAudio HAL -> instant pure CoreAudio switch (0 ms, no AX!)
+                    HStack(spacing: 8) {
+                        Button {
+                            vm.selectTriMode(.dualSync)
+                        } label: {
+                            Label(vm.tr(.switchAndStartDualOutput), systemImage: "hifispeaker.2.fill")
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                        .disabled(vm.isSwitchingOutput)
+
+                        Button {
+                            vm.selectTriMode(.homePodOnly)
+                        } label: {
+                            Label(vm.fmt(.switchToTargetFormat, vm.preferredHomePodDisplayName), systemImage: "hifispeaker.fill")
+                                .lineLimit(1)
+                        }
+                        .controlSize(.small)
+                        .buttonStyle(.bordered)
+                        .disabled(vm.isSwitchingOutput)
                     }
-                    .controlSize(.small)
-                    .buttonStyle(.bordered)
-                    .tint(vm.isLocalDefaultOutput ? .green : .secondary)
-                    .disabled(vm.isSwitchingOutput || (vm.isLocalDefaultOutput && !vm.isRunning))
+                } else {
+                    // Scheme B (default): Graceful Sound Settings + Auto-Takeover, plus retained Accessibility quick-switch
+                    HStack(spacing: 8) {
+                        Button {
+                            vm.beginGracefulAutoTakeover(targetMode: .dualSync)
+                        } label: {
+                            Label(
+                                vm.fmt(.connectHomePodAutoTakeoverFormat, vm.preferredHomePodDisplayName),
+                                systemImage: "hifispeaker.fill"
+                            )
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity)
+                        }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                        .disabled(vm.isSwitchingOutput)
+
+                        Button {
+                            vm.switchSpeakerToHomePod(targetModeAfterSwitch: .dualSync)
+                        } label: {
+                            Label(vm.tr(.accessibilityQuickSwitchButton), systemImage: "bolt.fill")
+                                .lineLimit(1)
+                        }
+                        .controlSize(.small)
+                        .buttonStyle(.bordered)
+                        .disabled(vm.isSwitchingOutput)
+                    }
+
+                    if vm.pendingAutoTakeoverMode != nil {
+                        HStack(spacing: 6) {
+                            ProgressView()
+                                .controlSize(.mini)
+                            Text(vm.fmt(.waitingForHomePodTakeoverFormat, vm.preferredHomePodDisplayName))
+                                .font(.caption2)
+                                .foregroundStyle(.blue)
+                                .lineLimit(2)
+                            Spacer()
+                            Button(vm.tr(.cancelWaitingButton)) {
+                                vm.cancelAutoTakeover()
+                            }
+                            .controlSize(.mini)
+                        }
+                    }
+
+                    Toggle(vm.tr(.accessibilityAutoSwitchToggle), isOn: Binding(
+                        get: { vm.preferAccessibilityAutoSwitch },
+                        set: { vm.setPreferAccessibilityAutoSwitch($0) }
+                    ))
+                    .controlSize(.mini)
+                    .font(.caption2)
                 }
 
-                if let routeMsg = vm.routeStatusMessage {
+                if let routeMsg = vm.routeStatusMessage, vm.pendingAutoTakeoverMode == nil, !vm.isHomePodDefaultOutput {
                     Text(routeMsg)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
@@ -1207,15 +1497,16 @@ struct AirSyncMenuView: View {
                         .font(.caption.monospacedDigit())
                     Spacer()
                     Button(vm.tr(vm.hasSavedCalibration ? .resetHALButton : .autoHALButton)) {
-                        vm.recomputeAutoDelay(clearSavedCalibration: true)
+                        vm.reapplyAutoHALDelay()
                     }
                     .controlSize(.mini)
-                    .disabled(vm.isCalibrating)
+                    .disabled(vm.isCalibrating || vm.isStarting)
+                    .help(vm.tr(.autoHALTooltip))
                     Button(vm.tr(vm.isCalibrating ? .cancelCalibrateButton : .micCalibrateButton)) {
                         vm.runAcousticCalibration()
                     }
                     .controlSize(.mini)
-                    .disabled(!vm.isCalibrating && (!vm.isRunning || vm.isStarting || vm.engineState != .active))
+                    .disabled(!vm.isCalibrating && (!vm.isRunning || vm.isStarting || vm.engineState != .active || vm.isMacOnlyPassthrough))
                 }
                 Slider(value: Binding(
                     get: { vm.manualTrimMs },

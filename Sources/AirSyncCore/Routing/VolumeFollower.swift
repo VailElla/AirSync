@@ -75,6 +75,8 @@ public struct VolumeSnapshot: Equatable, Sendable {
     /// True when a primary mute event should also mute the DSP local path (`localGainSmoother`),
     /// and false when the user explicitly muted HomePod alone while keeping Mac playing.
     public let shouldMirrorMuteToLocal: Bool
+    /// True while HomePod is intentionally kept mounted & muted for instant zero-disconnect Mac-only passthrough.
+    public let primarySilencedForLocalOnly: Bool
 
     public init(
         primaryAvailable: Bool,
@@ -86,7 +88,8 @@ public struct VolumeSnapshot: Equatable, Sendable {
         masterVolume: Float32,
         syncEnabled: Bool,
         balanceOffset: Float32,
-        shouldMirrorMuteToLocal: Bool
+        shouldMirrorMuteToLocal: Bool,
+        primarySilencedForLocalOnly: Bool = false
     ) {
         self.primaryAvailable = primaryAvailable
         self.primaryVolume = primaryVolume
@@ -98,6 +101,7 @@ public struct VolumeSnapshot: Equatable, Sendable {
         self.syncEnabled = syncEnabled
         self.balanceOffset = balanceOffset
         self.shouldMirrorMuteToLocal = shouldMirrorMuteToLocal
+        self.primarySilencedForLocalOnly = primarySilencedForLocalOnly
     }
 }
 
@@ -148,6 +152,8 @@ public final class VolumeFollower: @unchecked Sendable {
     private var balanceOffset: Float32
     private var primaryMutedIndependently: Bool = false
     private var lastMirroredMuteToLocal: Bool = false
+    private var primarySilencedForLocalOnly: Bool
+    private var preLocalOnlyPrimaryMuted: Bool?
 
     private var savedLocalVolume: Float32?
     private var savedLocalMuted: Bool?
@@ -175,12 +181,17 @@ public final class VolumeFollower: @unchecked Sendable {
         primaryDeviceID: AudioDeviceID,
         localDeviceID: AudioDeviceID,
         mirrorHardwareVolumeToLocal: Bool = true,
-        initialBalanceOffset: Float32 = 0.0
+        initialBalanceOffset: Float32 = 0.0,
+        initialPrimarySilencedForLocalOnly: Bool = false
     ) {
         self.primaryDeviceID = primaryDeviceID
         self.localDeviceID = localDeviceID
         self.mirrorHardwareVolumeToLocal = mirrorHardwareVolumeToLocal
         self.balanceOffset = VolumeSyncMath.clampOffset(initialBalanceOffset)
+        self.primarySilencedForLocalOnly = initialPrimarySilencedForLocalOnly
+        if initialPrimarySilencedForLocalOnly {
+            self.primaryMutedIndependently = true
+        }
     }
 
     deinit {
@@ -265,6 +276,7 @@ public final class VolumeFollower: @unchecked Sendable {
         let sync = mirrorHardwareVolumeToLocal
         let off = balanceOffset
         let mirrorMute = lastMirroredMuteToLocal
+        let localOnlySilence = primarySilencedForLocalOnly
         lock.unlock()
 
         let hasP = hasPrimaryVolume.load(ordering: .acquiring)
@@ -284,7 +296,8 @@ public final class VolumeFollower: @unchecked Sendable {
             masterVolume: VolumeSyncMath.masterVolume(primary: hasP ? pVol : nil, local: hasL ? lVol : nil),
             syncEnabled: sync,
             balanceOffset: off,
-            shouldMirrorMuteToLocal: mirrorMute
+            shouldMirrorMuteToLocal: mirrorMute,
+            primarySilencedForLocalOnly: localOnlySilence
         )
     }
 
@@ -317,7 +330,23 @@ public final class VolumeFollower: @unchecked Sendable {
                 self?.handleLocalHardwareChange()
             }
         }
+        let startLocalOnly = primarySilencedForLocalOnly
+        if startLocalOnly {
+            preLocalOnlyPrimaryMuted = Self.readMuteStatic(primaryDeviceID) ?? false
+            let now = CFAbsoluteTimeGetCurrent()
+            primaryEcho.recordMuteWrite(true, now: now)
+            localEcho.recordMuteWrite(false, now: now)
+            primaryMutedIndependently = true
+            lastMirroredMuteToLocal = false
+        }
         lock.unlock()
+
+        if startLocalOnly {
+            _ = Self.writeMuteStatic(primaryDeviceID, muted: true)
+            _ = Self.writeMuteStatic(localDeviceID, muted: false)
+            primaryMutedAtomic.store(true, ordering: .releasing)
+            localMutedAtomic.store(false, ordering: .releasing)
+        }
 
         // Initial read & sync
         syncFromPrimary(initialSync: true)
@@ -579,6 +608,83 @@ public final class VolumeFollower: @unchecked Sendable {
         detailCb?(currentSnapshot())
     }
 
+    /// Enters or exits zero-disconnect Mac-only mode: keeps HomePod mounted & muted while
+    /// forwarding hardware volume keys to Mac speakers, and cleanly restores HomePod's previous
+    /// mute state upon exiting.
+    public func setPrimarySilencedForLocalOnly(_ enabled: Bool) {
+        ioLock.lock()
+        lock.lock()
+        guard active else {
+            primarySilencedForLocalOnly = enabled
+            if enabled { primaryMutedIndependently = true }
+            lock.unlock()
+            ioLock.unlock()
+            return
+        }
+        guard primarySilencedForLocalOnly != enabled else {
+            lock.unlock()
+            ioLock.unlock()
+            return
+        }
+        let now = CFAbsoluteTimeGetCurrent()
+        let legacyCb = onVolumeStateChanged
+        let detailCb = onDetailedVolumeChanged
+
+        if enabled {
+            preLocalOnlyPrimaryMuted = isPrimaryMuted
+            primarySilencedForLocalOnly = true
+            primaryMutedIndependently = true
+            lastMirroredMuteToLocal = false
+            primaryEcho.recordMuteWrite(true, now: now)
+            localEcho.recordMuteWrite(false, now: now)
+            lock.unlock()
+
+            _ = Self.writeMuteStatic(primaryDeviceID, muted: true)
+            _ = Self.writeMuteStatic(localDeviceID, muted: false)
+            primaryMutedAtomic.store(true, ordering: .releasing)
+            localMutedAtomic.store(false, ordering: .releasing)
+            ioLock.unlock()
+        } else {
+            let restoreMuted = preLocalOnlyPrimaryMuted ?? false
+            preLocalOnlyPrimaryMuted = nil
+            primarySilencedForLocalOnly = false
+            primaryMutedIndependently = restoreMuted
+            lastMirroredMuteToLocal = false
+            primaryEcho.recordMuteWrite(restoreMuted, now: now)
+            lock.unlock()
+
+            _ = Self.writeMuteStatic(primaryDeviceID, muted: restoreMuted)
+            primaryMutedAtomic.store(restoreMuted, ordering: .releasing)
+            ioLock.unlock()
+        }
+
+        let snap = currentSnapshot()
+        legacyCb?(snap.primaryVolume, snap.shouldMirrorMuteToLocal)
+        detailCb?(snap)
+    }
+
+    /// Restores HomePod hardware mute state if this follower silenced HomePod for Mac-only passthrough.
+    /// Call before stopping/tearing down so stopping or quitting never leaves HomePod stuck muted.
+    public func restorePrimaryMuteIfSilencedForLocalOnly() {
+        ioLock.lock()
+        lock.lock()
+        guard primarySilencedForLocalOnly else {
+            lock.unlock()
+            ioLock.unlock()
+            return
+        }
+        let restoreMuted = preLocalOnlyPrimaryMuted ?? false
+        preLocalOnlyPrimaryMuted = nil
+        primarySilencedForLocalOnly = false
+        primaryMutedIndependently = false
+        primaryEcho.recordMuteWrite(restoreMuted, now: CFAbsoluteTimeGetCurrent())
+        lock.unlock()
+
+        _ = Self.writeMuteStatic(primaryDeviceID, muted: restoreMuted)
+        primaryMutedAtomic.store(restoreMuted, ordering: .releasing)
+        ioLock.unlock()
+    }
+
     /// Resets balance offset to 0 and aligns Mac hardware volume equal to HomePod volume.
     public func alignEqualToPrimary() {
         ioLock.lock()
@@ -699,6 +805,7 @@ public final class VolumeFollower: @unchecked Sendable {
         let off = balanceOffset
         let echoGuard = primaryEcho
         let independentMute = primaryMutedIndependently
+        let localOnlySilence = primarySilencedForLocalOnly
         let now = CFAbsoluteTimeGetCurrent()
         let legacyCb = onVolumeStateChanged
         let detailCb = onDetailedVolumeChanged
@@ -713,7 +820,7 @@ public final class VolumeFollower: @unchecked Sendable {
             if let muted = readMuted {
                 let isMuteEcho = !initialSync && echoGuard.matchesMuteEcho(muted, now: now)
                 primaryMutedAtomic.store(muted, ordering: .releasing)
-                if mirror && !isMuteEcho && !(independentMute && muted) {
+                if !localOnlySilence && mirror && !isMuteEcho && !(independentMute && muted) {
                     lock.lock()
                     localEcho.recordMuteWrite(muted, now: now)
                     primaryMutedIndependently = false
@@ -739,6 +846,36 @@ public final class VolumeFollower: @unchecked Sendable {
 
         primaryVolumeBits.store(vol.bitPattern, ordering: .releasing)
         hasPrimaryVolume.store(true, ordering: .releasing)
+
+        // In zero-disconnect Mac-only passthrough mode, keyboard volume keys (F11/F12) target the muted
+        // DefaultOutputDevice (AirPlay) and macOS automatically clears AirPlay's mute flag on Volume Up.
+        // Forward those volume steps directly to Mac speakers while immediately keeping HomePod silent!
+        if localOnlySilence {
+            if !initialSync && !muted && !isMuteEcho {
+                lock.lock()
+                primaryEcho.recordMuteWrite(true, now: now)
+                lock.unlock()
+                _ = Self.writeMuteStatic(primaryDeviceID, muted: true)
+            }
+            primaryMutedAtomic.store(true, ordering: .releasing)
+
+            if initialSync || !isVolEcho {
+                let localTarget = VolumeSyncMath.mirroredLocalVolume(fromPrimary: vol, balanceOffset: off)
+                lock.lock()
+                localEcho.recordVolumeWrite(localTarget, now: now)
+                lastMirroredMuteToLocal = false
+                lock.unlock()
+                _ = Self.writeVolumeStatic(localDeviceID, value: localTarget)
+                localVolumeBits.store(localTarget.bitPattern, ordering: .releasing)
+                hasLocalVolume.store(true, ordering: .releasing)
+            }
+            ioLock.unlock()
+            let snap = currentSnapshot()
+            legacyCb?(snap.primaryVolume, false)
+            detailCb?(snap)
+            return
+        }
+
         primaryMutedAtomic.store(effectiveMuted, ordering: .releasing)
 
         // Mirror external changes (e.g. macOS keyboard volume/mute keys, HomePod touch, Control Center)

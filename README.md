@@ -23,10 +23,10 @@
   - Live **Master (Synced)**, **HomePod**, and **Mac** hardware volume sliders and independent mute controls (works both while syncing and while idle).
   - Switch live between **Synced** (volume keys & Master move both speakers while preserving individual balance offset) and **Separate** (control Mac and HomePod completely independently — because Process Tap is pre-mute, muting HomePod alone lets Mac continue playing cleanly).
   - One-click **Match** button aligns Mac and HomePod volumes instantly.
-- **Proactive HomePod / Mac Speaker Switching**
-  - Automatically discovers nearby HomePods on your LAN via Bonjour (`_airplay._tcp`, `NWBrowser`).
-  - One-click switching between HomePod and Mac: uses instant CoreAudio HAL switching whenever available, and automatically activates dormant HomePods via macOS Control Center / Sound Settings (using standard user-approved Accessibility permission) when needed.
-  - Clicking **Switch to HomePod & Start** routes output to HomePod first and automatically starts dual-output sync once connected.
+- **Zero-Disconnect Tri-Mode Switching & Graceful Cold-Start Takeover**
+  - Once HomePod is mounted, switch instantaneously between **Mac Only** (keeps HomePod mounted & muted via pre-mute Process Tap while bypassing local delay to `0 ms` and forwarding keyboard volume keys to Mac), **Dual Sync** (acoustically aligned Mac + HomePod), and **HomePod** (stops local bridge for zero CPU) with **zero reconnect lag and zero Accessibility prompts**.
+  - Includes a secondary **Disconnect HomePod** button to switch macOS Default Output completely back to Mac speakers whenever desired (e.g., low-latency gaming).
+  - Automatically discovers nearby HomePods via Bonjour (`_airplay._tcp`, `NWBrowser`). For dormant HomePods not yet mounted in CoreAudio HAL, defaults to **Graceful Auto-Takeover** (opens Sound Settings with zero Accessibility prompts and automatically takes over the instant HomePod mounts), while retaining optional **Accessibility one-click auto-switch** (`AXUIElement`) for power users who opt in.
 - **Optional One-Click Acoustic Mic Calibration**
   - Built-in two-offset chirp correlator measures exact physical speaker-to-mic arrival offset in ~5 seconds, persists your calibrated offset per mode, and closes the microphone immediately afterward (never opens the mic during normal playback).
 - **Automatic System Language Detection (i18n)**

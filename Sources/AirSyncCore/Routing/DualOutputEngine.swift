@@ -18,6 +18,16 @@ public enum RoutingMode: String, Codable, Sendable, CaseIterable {
     case p2MutedFanOut
 }
 
+/// High-level listening mode for seamless zero-disconnect switching while HomePod stays mounted in HAL.
+public enum OutputListeningMode: String, Codable, CaseIterable, Sendable {
+    /// Instant zero-disconnect Mac-only playback (HomePod stays mounted & silenced; local delay bypassed).
+    case macOnlyPassthrough
+    /// Acoustically time-aligned Mac + HomePod simultaneous dual-speaker playback.
+    case dualSync
+    /// Pure Apple native HomePod output only (local Process Tap bridge stopped, zero CPU overhead).
+    case homePodOnly
+}
+
 public struct DualOutputConfig: Codable, Sendable, Equatable {
     public var mode: RoutingMode
     public var homepodUID: String
@@ -37,6 +47,9 @@ public struct DualOutputConfig: Codable, Sendable, Equatable {
     /// When true (default for headless CLI), stopping restores pre-session Mac hardware volume.
     /// GUI apps with explicit system volume controls pass false so user-adjusted listening levels persist.
     public var restoreLocalHardwareOnStop: Bool
+    /// When true, bypasses local alignment delay (0 ms FractionalDelayLine) and silences HomePod while keeping
+    /// HomePod mounted as Default Output for instant zero-disconnect Mac-only listening.
+    public var zeroDelayLocalPassthrough: Bool
     public var silenceTCCThresholdCallbacks: Int
 
     public init(
@@ -51,6 +64,7 @@ public struct DualOutputConfig: Codable, Sendable, Equatable {
         followSystemVolume: Bool = true,
         initialLocalVolumeOffset: Float = 0.0,
         restoreLocalHardwareOnStop: Bool = true,
+        zeroDelayLocalPassthrough: Bool = false,
         silenceTCCThresholdCallbacks: Int = 250
     ) {
         self.mode = mode
@@ -64,6 +78,7 @@ public struct DualOutputConfig: Codable, Sendable, Equatable {
         self.followSystemVolume = followSystemVolume
         self.initialLocalVolumeOffset = initialLocalVolumeOffset
         self.restoreLocalHardwareOnStop = restoreLocalHardwareOnStop
+        self.zeroDelayLocalPassthrough = zeroDelayLocalPassthrough
         self.silenceTCCThresholdCallbacks = silenceTCCThresholdCallbacks
     }
 }
@@ -94,6 +109,7 @@ public struct DualOutputTelemetry: Codable, Sendable {
     public let localVolume: Float
     public let localMuted: Bool
     public let followSystemVolume: Bool
+    public let zeroDelayLocalPassthrough: Bool
 }
 
 public enum DualOutputError: Error, CustomStringConvertible, Sendable {
@@ -574,6 +590,7 @@ public final class DualOutputEngine: @unchecked Sendable {
     private var cachedHomePodSR: Double = 0
     private var cachedHomePodStreamLat: UInt32 = 0
     private var calibrationProbeOffsetMs: Double = 0.0
+    private var passthroughZeroDelay: Bool = false
     /// Measured acoustic residual relative to HAL auto alignment (`calibratedBase - halAutoBase`), preserved across reconnects.
     private var calibratedHALOffsetMs: Double?
     private var preSessionLocalDeviceID = AudioObjectID(kAudioObjectUnknown)
@@ -620,6 +637,14 @@ public final class DualOutputEngine: @unchecked Sendable {
     public var currentCalibratedHALOffsetMs: Double? {
         stateLock.lock()
         let v = calibratedHALOffsetMs
+        stateLock.unlock()
+        return v
+    }
+
+    /// True while running in instant zero-disconnect Mac-only passthrough mode (delay bypassed, HomePod silenced).
+    public var isZeroDelayLocalPassthrough: Bool {
+        stateLock.lock()
+        let v = passthroughZeroDelay
         stateLock.unlock()
         return v
     }
@@ -735,6 +760,118 @@ public final class DualOutputEngine: @unchecked Sendable {
             self.stateLock.unlock()
             if let cfg, let ctx {
                 self.applyDelayTargets(cfg: cfg, ctx: ctx, sampleRate: sr)
+            }
+        }
+    }
+
+    /// Atomically applies a freshly probed HAL auto-alignment delay, clearing any saved acoustic offset,
+    /// optionally resetting `manualTrimMs` to `0.0`, and syncing cached HomePod `streamLatency` / `sampleRate`
+    /// so subsequent adaptive HAL events compute deltas from this exact snapshot.
+    public func applyAutoHALDelay(
+        _ baseDelayMs: Double,
+        resetManualTrim: Bool = true,
+        homepodStreamLatencyFrames: UInt32? = nil,
+        homepodSampleRate: Double? = nil,
+        completion: (@Sendable (DualOutputTelemetry) -> Void)? = nil
+    ) {
+        controlQueue.async { [weak self] in
+            guard let self else { return }
+            let finiteBase = baseDelayMs.isFinite ? baseDelayMs : 0.0
+            self.stateLock.lock()
+            if var cfg = self.config {
+                if resetManualTrim {
+                    cfg.manualTrimMs = 0.0
+                }
+                if cfg.mode == .p2MutedFanOut {
+                    cfg.initialDelayMs = max(-3000.0, min(3000.0, finiteBase))
+                } else {
+                    cfg.initialDelayMs = max(min(0.0, -cfg.manualTrimMs), min(3000.0, finiteBase))
+                }
+                self.config = cfg
+            }
+            self.calibratedHALOffsetMs = nil
+            if let hpLat = homepodStreamLatencyFrames, hpLat > 0 {
+                self.cachedHomePodStreamLat = hpLat
+            }
+            if let hpSR = homepodSampleRate, hpSR > 0 {
+                self.cachedHomePodSR = hpSR
+            }
+            let updatedCfg = self.config
+            let ctx = self.rtContext
+            let sr = self.sampleRate
+            let liveLat = self.cachedHomePodStreamLat
+            let liveSR = self.cachedHomePodSR
+            self.stateLock.unlock()
+
+            if let updatedCfg, let ctx {
+                self.applyDelayTargets(cfg: updatedCfg, ctx: ctx, sampleRate: sr)
+                self.onLog?(String(
+                    format: "Auto HAL delay applied: base=%.2f ms, trim=%+.2f ms (HomePod %uf @ %.0f Hz)",
+                    updatedCfg.initialDelayMs, updatedCfg.manualTrimMs, liveLat, liveSR
+                ))
+            }
+            if let completion {
+                completion(self.telemetrySnapshot())
+            }
+        }
+    }
+
+    internal func installTestContextForUnitTests(
+        config: DualOutputConfig,
+        rtContext: RTContext,
+        sampleRate: Double = 48_000.0,
+        calibratedHALOffsetMs: Double? = nil,
+        cachedHomePodStreamLat: UInt32 = 0,
+        cachedHomePodSR: Double = 48_000.0
+    ) {
+        controlQueue.sync {
+            stateLock.lock()
+            self.config = config
+            self.rtContext = rtContext
+            self.sampleRate = sampleRate
+            self.calibratedHALOffsetMs = calibratedHALOffsetMs
+            self.cachedHomePodStreamLat = cachedHomePodStreamLat
+            self.cachedHomePodSR = cachedHomePodSR
+            self.passthroughZeroDelay = config.zeroDelayLocalPassthrough
+            stateLock.unlock()
+        }
+    }
+
+    /// Seamlessly toggles instant zero-disconnect Mac-only passthrough mode while running:
+    /// - `true`: silences HomePod (preserving HAL mount & pre-mute tap), unmutes Mac, and crossfades
+    ///   `FractionalDelayLine` smoothly down to 0 ms for low-latency Mac speaker listening.
+    /// - `false`: restores HomePod's previous mute state and smoothly crossfades `FractionalDelayLine`
+    ///   back to the calibrated dual-speaker alignment delay (`baseDelayMs + manualTrimMs`).
+    public func setZeroDelayLocalPassthrough(
+        _ enabled: Bool,
+        completion: (@Sendable (DualOutputTelemetry) -> Void)? = nil
+    ) {
+        controlQueue.async { [weak self] in
+            guard let self else { return }
+            self.stateLock.lock()
+            self.passthroughZeroDelay = enabled
+            self.config?.zeroDelayLocalPassthrough = enabled
+            if enabled {
+                self.config?.localMuted = false
+            }
+            let cfg = self.config
+            let ctx = self.rtContext
+            let sr = self.sampleRate
+            let vf = self.volumeFollower
+            self.stateLock.unlock()
+
+            if let cfg, let ctx {
+                self.applyDelayTargets(cfg: cfg, ctx: ctx, sampleRate: sr)
+                if enabled {
+                    ctx.localGainSmoother.setMuted(false)
+                }
+            }
+            vf?.setPrimarySilencedForLocalOnly(enabled)
+            self.onLog?(enabled
+                ? "Switched instantaneously to Mac-only zero-delay passthrough (HomePod kept mounted & muted)"
+                : "Switched instantaneously back to synchronized Mac + HomePod dual output")
+            if let completion {
+                completion(self.telemetrySnapshot())
             }
         }
     }
@@ -921,7 +1058,8 @@ public final class DualOutputEngine: @unchecked Sendable {
             }
             let primaryMuted = vf?.isPrimaryMuted ?? false
             let localMutedHW = vf?.isLocalMuted ?? false
-            if cfg.localMuted || localMutedHW || cfg.localGain < 0.05 || primaryMuted {
+            let localOnly = self.isZeroDelayLocalPassthrough
+            if localOnly || cfg.localMuted || localMutedHW || cfg.localGain < 0.05 || primaryMuted {
                 completion(.failure(AcousticCalibrationError.localMutedOrZeroGain))
                 return
             }
@@ -1147,7 +1285,8 @@ public final class DualOutputEngine: @unchecked Sendable {
             primaryMuted: vf?.isPrimaryMuted ?? false,
             localVolume: vf?.currentLocalVolume ?? 0.0,
             localMuted: (cfg?.localMuted ?? false) || (vf?.isLocalMuted ?? false),
-            followSystemVolume: cfg?.followSystemVolume ?? true
+            followSystemVolume: cfg?.followSystemVolume ?? true,
+            zeroDelayLocalPassthrough: isZeroDelayLocalPassthrough
         )
     }
 
@@ -1244,7 +1383,13 @@ public final class DualOutputEngine: @unchecked Sendable {
     private func applyDelayTargets(cfg: DualOutputConfig, ctx: RTContext, sampleRate: Double) {
         stateLock.lock()
         let probeOffset = calibrationProbeOffsetMs
+        let passthrough = passthroughZeroDelay
         stateLock.unlock()
+        if passthrough {
+            ctx.delayLineLocal.setTargetDelaySamples(0.0)
+            ctx.delayLineHomePod?.setTargetDelaySamples(0.0)
+            return
+        }
         let signedMs = cfg.initialDelayMs + cfg.manualTrimMs + probeOffset
         let (localMs, hpMs) = Self.splitSignedDelay(mode: cfg.mode, signedDelayMs: signedMs)
         let ringMs = (cfg.mode == .p1DecoupledRing)
@@ -1365,6 +1510,7 @@ public final class DualOutputEngine: @unchecked Sendable {
         stateLock.lock()
         self.config = config
         self.calibrationProbeOffsetMs = 0.0
+        self.passthroughZeroDelay = config.zeroDelayLocalPassthrough
         if isInitialUserStart {
             self.calibratedHALOffsetMs = config.initialCalibratedHALOffsetMs
         }
@@ -1532,12 +1678,24 @@ public final class DualOutputEngine: @unchecked Sendable {
         // 3. Allocate RTContext (pre-allocated delay lines, ring buffer, gain smoothers, separate per-thread scratch)
         let signedDelayMs = config.initialDelayMs + config.manualTrimMs
         let (localDelayMs, hpDelayMs) = Self.splitSignedDelay(mode: config.mode, signedDelayMs: signedDelayMs)
+        let initialLocalFrames: Double
+        let initialHomePodFrames: Double
+        if config.zeroDelayLocalPassthrough {
+            // Bypass FractionalDelayLine completely on startup when launching straight into Mac-only passthrough
+            initialLocalFrames = (config.mode == .p1DecoupledRing)
+                ? Double(max(512, Int((activeSR * 0.025).rounded())))
+                : 0.0
+            initialHomePodFrames = 0.0
+        } else {
+            initialLocalFrames = localDelayMs * activeSR / 1000.0
+            initialHomePodFrames = hpDelayMs * activeSR / 1000.0
+        }
         let ctx = RTContext(
             sampleRate: activeSR,
-            initialLocalDelayFrames: localDelayMs * activeSR / 1000.0,
-            initialHomePodDelayFrames: hpDelayMs * activeSR / 1000.0,
+            initialLocalDelayFrames: initialLocalFrames,
+            initialHomePodDelayFrames: initialHomePodFrames,
             localGain: config.localGain,
-            localMuted: config.localMuted,
+            localMuted: config.zeroDelayLocalPassthrough ? false : config.localMuted,
             useDecoupledRing: config.mode == .p1DecoupledRing,
             useP2: config.mode == .p2MutedFanOut,
             p2LocalBufferStart: p2LocalStart,
@@ -1555,7 +1713,8 @@ public final class DualOutputEngine: @unchecked Sendable {
             primaryDeviceID: hpID,
             localDeviceID: locID,
             mirrorHardwareVolumeToLocal: config.followSystemVolume,
-            initialBalanceOffset: config.initialLocalVolumeOffset
+            initialBalanceOffset: config.initialLocalVolumeOffset,
+            initialPrimarySilencedForLocalOnly: config.zeroDelayLocalPassthrough
         )
         vf.onDetailedVolumeChanged = { [weak self] snap in
             guard let self else { return }
@@ -1565,8 +1724,13 @@ public final class DualOutputEngine: @unchecked Sendable {
             let follow = self.config?.followSystemVolume ?? true
             let liveCtx = self.rtContext
             self.stateLock.unlock()
-            liveCtx?.localGainSmoother.setMuted(userMuted || snap.localMuted || (follow && snap.shouldMirrorMuteToLocal))
-            liveCtx?.homepodGainSmoother?.setMuted(snap.primaryMuted)
+            if snap.primarySilencedForLocalOnly {
+                liveCtx?.localGainSmoother.setMuted(userMuted || snap.localMuted)
+                liveCtx?.homepodGainSmoother?.setMuted(true)
+            } else {
+                liveCtx?.localGainSmoother.setMuted(userMuted || snap.localMuted || (follow && snap.shouldMirrorMuteToLocal))
+                liveCtx?.homepodGainSmoother?.setMuted(snap.primaryMuted)
+            }
             self.onVolumeChanged?(snap)
         }
         stateLock.lock()
@@ -1926,8 +2090,10 @@ public final class DualOutputEngine: @unchecked Sendable {
         let vf = volumeFollower
         volumeFollower = nil
         rtContext = nil
+        passthroughZeroDelay = false
         stateLock.unlock()
 
+        vf?.restorePrimaryMuteIfSilencedForLocalOnly()
         vf?.stop(restoreLocalHardware: false)
 
         if restoreLocalHardware {
