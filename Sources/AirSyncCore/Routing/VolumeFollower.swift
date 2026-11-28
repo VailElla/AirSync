@@ -101,7 +101,7 @@ public struct VolumeSnapshot: Equatable, Sendable {
     }
 }
 
-private struct EchoGuardState {
+struct EchoGuardState {
     var expectedVolume: Float32?
     var volumeUntil: Double = 0
     var expectedMute: Bool?
@@ -125,6 +125,28 @@ private struct EchoGuardState {
     func matchesMuteEcho(_ muted: Bool, now: Double) -> Bool {
         guard now <= muteUntil, let exp = expectedMute else { return false }
         return muted == exp
+    }
+}
+
+/// HAL frequently coalesces volume and mute notifications. Only a property that actually
+/// changed may overwrite independent speaker controls; an unrelated notification is not intent.
+struct VolumeMirrorDecision: Equatable {
+    let volume: Bool
+    let mute: Bool
+
+    init(previousVolume: Float32?, previousMute: Bool?, volume: Float32?, mute: Bool?,
+         initial: Bool, volumeEcho: Bool, muteEcho: Bool, independentlyMuted: Bool) {
+        let volumeChanged = volume.map { value in
+            previousVolume.map { abs(value - $0) > 0.0001 } ?? true
+        } ?? false
+        let muteChanged = mute.map { $0 != previousMute } ?? false
+        let wasSilent = (previousMute ?? false) || (previousVolume.map { $0 <= 0.0001 } ?? false)
+        let isSilent = (mute ?? previousMute ?? false) || (volume.map { $0 <= 0.0001 } ?? false)
+        self.volume = volume != nil && (initial || (volumeChanged && !volumeEcho))
+        self.mute = !(independentlyMuted && (mute ?? previousMute ?? false)) && (
+            initial || (muteChanged && !muteEcho)
+            || (volumeChanged && !volumeEcho && wasSilent != isSilent)
+        )
     }
 }
 
@@ -165,6 +187,10 @@ public final class VolumeFollower: @unchecked Sendable {
 
     private var registeredListeners: [(AudioObjectID, AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
     private var active = false
+    private var listenerGeneration: UInt64 = 0
+    private var lastPrimaryHardwareVolume: Float32?
+    private var lastPrimaryHardwareMute: Bool?
+    private var savedLocalUID: String?
 
     /// Legacy callback kept for backwards compatibility (fired with `(primaryVolume, shouldMirrorMuteToLocal)`).
     public var onVolumeStateChanged: (@Sendable (Float32, Bool) -> Void)?
@@ -234,6 +260,7 @@ public final class VolumeFollower: @unchecked Sendable {
 
     public var isPrimaryMuted: Bool {
         primaryMutedAtomic.load(ordering: .acquiring)
+            || (hasPrimaryVolume.load(ordering: .acquiring) && currentPrimaryVolume <= 0.0001)
     }
 
     public var currentLocalVolume: Float32 {
@@ -244,6 +271,7 @@ public final class VolumeFollower: @unchecked Sendable {
 
     public var isLocalMuted: Bool {
         localMutedAtomic.load(ordering: .acquiring)
+            || (hasLocalVolume.load(ordering: .acquiring) && currentLocalVolume <= 0.0001)
     }
 
     public var isMirrorEnabled: Bool {
@@ -269,10 +297,10 @@ public final class VolumeFollower: @unchecked Sendable {
 
         let hasP = hasPrimaryVolume.load(ordering: .acquiring)
         let pVol = hasP ? Float32(bitPattern: primaryVolumeBits.load(ordering: .acquiring)) : 0.0
-        let pMuted = primaryMutedAtomic.load(ordering: .acquiring)
+        let pMuted = primaryMutedAtomic.load(ordering: .acquiring) || (hasP && pVol <= 0.0001)
         let hasL = hasLocalVolume.load(ordering: .acquiring)
         let lVol = hasL ? Float32(bitPattern: localVolumeBits.load(ordering: .acquiring)) : 0.0
-        let lMuted = localMutedAtomic.load(ordering: .acquiring)
+        let lMuted = localMutedAtomic.load(ordering: .acquiring) || (hasL && lVol <= 0.0001)
 
         return VolumeSnapshot(
             primaryAvailable: hasP,
@@ -291,12 +319,23 @@ public final class VolumeFollower: @unchecked Sendable {
     // MARK: - Lifecycle
 
     public func start() {
+        ioLock.lock()
         lock.lock()
         guard !active else {
             lock.unlock()
+            ioLock.unlock()
             return
         }
         active = true
+        listenerGeneration &+= 1
+        let generation = listenerGeneration
+        primaryEcho = EchoGuardState()
+        localEcho = EchoGuardState()
+        lastPrimaryHardwareVolume = nil
+        lastPrimaryHardwareMute = nil
+        primaryMutedIndependently = false
+        lastMirroredMuteToLocal = false
+        savedLocalUID = HALProber.getString(localDeviceID, selector: kAudioDevicePropertyDeviceUID).0
 
         savedLocalVolume = Self.readVolumeStatic(localDeviceID)
         savedLocalMuted = Self.readMuteStatic(localDeviceID)
@@ -310,17 +349,18 @@ public final class VolumeFollower: @unchecked Sendable {
         }
 
         registerVolumeAndMuteListenersLocked(deviceID: primaryDeviceID) { [weak self] in
-            self?.handlePrimaryHardwareChange()
+            self?.syncFromPrimary(initialSync: false, generation: generation)
         }
         if localDeviceID != primaryDeviceID {
             registerVolumeAndMuteListenersLocked(deviceID: localDeviceID) { [weak self] in
-                self?.handleLocalHardwareChange()
+                self?.handleLocalHardwareChange(generation: generation)
             }
         }
         lock.unlock()
 
-        // Initial read & sync
-        syncFromPrimary(initialSync: true)
+        ioLock.unlock()
+        // Initial read & sync belongs to this lifecycle, even if stop/start raced the unlock.
+        syncFromPrimary(initialSync: true, generation: generation)
     }
 
     public func stopAndRestore() {
@@ -336,9 +376,10 @@ public final class VolumeFollower: @unchecked Sendable {
             return
         }
         active = false
+        listenerGeneration &+= 1
         let listeners = registeredListeners
         registeredListeners.removeAll()
-        let shouldRestore = restoreLocalHardware && mirrorHardwareVolumeToLocal && hasSavedLocal
+        let shouldRestore = restoreLocalHardware && hasSavedLocal
         let restoreVol = savedLocalVolume
         let restoreMute = savedLocalMuted
         hasSavedLocal = false
@@ -348,7 +389,8 @@ public final class VolumeFollower: @unchecked Sendable {
             AudioObjectRemovePropertyListenerBlock(objID, &addr, queue, block)
         }
 
-        if shouldRestore {
+        if shouldRestore, let savedLocalUID,
+           HALProber.getString(localDeviceID, selector: kAudioDevicePropertyDeviceUID).0 == savedLocalUID {
             Self.restoreHardwareState(localDeviceID, volume: restoreVol, muted: restoreMute)
         }
         ioLock.unlock()
@@ -394,7 +436,7 @@ public final class VolumeFollower: @unchecked Sendable {
             return
         }
         let off = balanceOffset
-        let now = CFAbsoluteTimeGetCurrent()
+        let now = ProcessInfo.processInfo.systemUptime
         let (pTarget, lTarget) = VolumeSyncMath.splitMasterVolume(master, balanceOffset: off)
         let unmute = master > 0.001
 
@@ -413,18 +455,13 @@ public final class VolumeFollower: @unchecked Sendable {
         lock.unlock()
 
         if unmute {
-            _ = Self.writeMuteStatic(primaryDeviceID, muted: false)
-            _ = Self.writeMuteStatic(localDeviceID, muted: false)
-            primaryMutedAtomic.store(false, ordering: .releasing)
-            localMutedAtomic.store(false, ordering: .releasing)
-        }
-        _ = Self.writeVolumeStatic(primaryDeviceID, value: pTarget)
-        _ = Self.writeVolumeStatic(localDeviceID, value: lTarget)
+            writePrimaryMute(false)
+            writeLocalMute(false)
 
-        primaryVolumeBits.store(pTarget.bitPattern, ordering: .releasing)
-        hasPrimaryVolume.store(true, ordering: .releasing)
-        localVolumeBits.store(lTarget.bitPattern, ordering: .releasing)
-        hasLocalVolume.store(true, ordering: .releasing)
+        }
+        writePrimaryVolume(pTarget)
+        writeLocalVolume(lTarget)
+
         ioLock.unlock()
 
         let snap = currentSnapshot()
@@ -441,7 +478,7 @@ public final class VolumeFollower: @unchecked Sendable {
             ioLock.unlock()
             return
         }
-        let now = CFAbsoluteTimeGetCurrent()
+        let now = ProcessInfo.processInfo.systemUptime
         primaryEcho.recordMuteWrite(muted, now: now)
         localEcho.recordMuteWrite(muted, now: now)
         primaryMutedIndependently = false
@@ -450,10 +487,9 @@ public final class VolumeFollower: @unchecked Sendable {
         let detailCb = onDetailedVolumeChanged
         lock.unlock()
 
-        _ = Self.writeMuteStatic(primaryDeviceID, muted: muted)
-        _ = Self.writeMuteStatic(localDeviceID, muted: muted)
-        primaryMutedAtomic.store(muted, ordering: .releasing)
-        localMutedAtomic.store(muted, ordering: .releasing)
+        writePrimaryMute(muted)
+        writeLocalMute(muted)
+
         ioLock.unlock()
 
         let snap = currentSnapshot()
@@ -471,7 +507,7 @@ public final class VolumeFollower: @unchecked Sendable {
             ioLock.unlock()
             return
         }
-        let now = CFAbsoluteTimeGetCurrent()
+        let now = ProcessInfo.processInfo.systemUptime
         let unmute = clamped > 0.001 && isPrimaryMuted
         primaryEcho.recordVolumeWrite(clamped, now: now)
         if unmute {
@@ -485,12 +521,11 @@ public final class VolumeFollower: @unchecked Sendable {
         lock.unlock()
 
         if unmute {
-            _ = Self.writeMuteStatic(primaryDeviceID, muted: false)
-            primaryMutedAtomic.store(false, ordering: .releasing)
+            writePrimaryMute(false)
+
         }
-        _ = Self.writeVolumeStatic(primaryDeviceID, value: clamped)
-        primaryVolumeBits.store(clamped.bitPattern, ordering: .releasing)
-        hasPrimaryVolume.store(true, ordering: .releasing)
+        writePrimaryVolume(clamped)
+
         ioLock.unlock()
 
         let snap = currentSnapshot()
@@ -507,7 +542,7 @@ public final class VolumeFollower: @unchecked Sendable {
             ioLock.unlock()
             return
         }
-        let now = CFAbsoluteTimeGetCurrent()
+        let now = ProcessInfo.processInfo.systemUptime
         primaryEcho.recordMuteWrite(muted, now: now)
         primaryMutedIndependently = muted
         // Explicitly do NOT mirror independent HomePod mute onto Mac!
@@ -516,8 +551,8 @@ public final class VolumeFollower: @unchecked Sendable {
         let detailCb = onDetailedVolumeChanged
         lock.unlock()
 
-        _ = Self.writeMuteStatic(primaryDeviceID, muted: muted)
-        primaryMutedAtomic.store(muted, ordering: .releasing)
+        writePrimaryMute(muted)
+
         ioLock.unlock()
 
         let snap = currentSnapshot()
@@ -535,11 +570,13 @@ public final class VolumeFollower: @unchecked Sendable {
             ioLock.unlock()
             return
         }
-        let now = CFAbsoluteTimeGetCurrent()
+        let now = ProcessInfo.processInfo.systemUptime
         let unmute = clamped > 0.001 && isLocalMuted
         localEcho.recordVolumeWrite(clamped, now: now)
         if unmute {
             localEcho.recordMuteWrite(false, now: now)
+            lastMirroredMuteToLocal = false
+            primaryMutedIndependently = isPrimaryMuted
         }
         let primaryVol = hasPrimaryVolume.load(ordering: .acquiring) ? currentPrimaryVolume : clamped
         balanceOffset = VolumeSyncMath.balanceOffset(primary: primaryVol, local: clamped)
@@ -547,12 +584,11 @@ public final class VolumeFollower: @unchecked Sendable {
         lock.unlock()
 
         if unmute {
-            _ = Self.writeMuteStatic(localDeviceID, muted: false)
-            localMutedAtomic.store(false, ordering: .releasing)
+            writeLocalMute(false)
+
         }
-        _ = Self.writeVolumeStatic(localDeviceID, value: clamped)
-        localVolumeBits.store(clamped.bitPattern, ordering: .releasing)
-        hasLocalVolume.store(true, ordering: .releasing)
+        writeLocalVolume(clamped)
+
         ioLock.unlock()
 
         detailCb?(currentSnapshot())
@@ -567,13 +603,17 @@ public final class VolumeFollower: @unchecked Sendable {
             ioLock.unlock()
             return
         }
-        let now = CFAbsoluteTimeGetCurrent()
+        let now = ProcessInfo.processInfo.systemUptime
         localEcho.recordMuteWrite(muted, now: now)
+        if !muted {
+            lastMirroredMuteToLocal = false
+            primaryMutedIndependently = isPrimaryMuted
+        }
         let detailCb = onDetailedVolumeChanged
         lock.unlock()
 
-        _ = Self.writeMuteStatic(localDeviceID, muted: muted)
-        localMutedAtomic.store(muted, ordering: .releasing)
+        writeLocalMute(muted)
+
         ioLock.unlock()
 
         detailCb?(currentSnapshot())
@@ -591,15 +631,14 @@ public final class VolumeFollower: @unchecked Sendable {
         let target = hasPrimaryVolume.load(ordering: .acquiring)
             ? currentPrimaryVolume
             : currentLocalVolume
-        let now = CFAbsoluteTimeGetCurrent()
+        let now = ProcessInfo.processInfo.systemUptime
         balanceOffset = 0.0
         localEcho.recordVolumeWrite(target, now: now)
         let detailCb = onDetailedVolumeChanged
         lock.unlock()
 
-        _ = Self.writeVolumeStatic(localDeviceID, value: target)
-        localVolumeBits.store(target.bitPattern, ordering: .releasing)
-        hasLocalVolume.store(true, ordering: .releasing)
+        writeLocalVolume(target)
+
         ioLock.unlock()
 
         detailCb?(currentSnapshot())
@@ -620,22 +659,17 @@ public final class VolumeFollower: @unchecked Sendable {
             (kAudioDevicePropertyVolumeScalar, 1),
             (kAudioDevicePropertyVolumeScalar, 2),
         ]
-        var registeredAnyVol = false
         for (sel, elem) in volSelectors {
             var addr = HALProber.address(sel, scope: kAudioObjectPropertyScopeOutput, element: elem)
             if AudioObjectHasProperty(deviceID, &addr) {
                 let block: AudioObjectPropertyListenerBlock = { _, _ in handler() }
                 if AudioObjectAddPropertyListenerBlock(deviceID, &addr, queue, block) == noErr {
                     registeredListeners.append((deviceID, addr, block))
-                    registeredAnyVol = true
-                }
-                if sel == kAudioDevicePropertyVolumeScalar && elem == kAudioObjectPropertyElementMain && registeredAnyVol {
-                    break
                 }
             }
         }
 
-        for elem in [kAudioObjectPropertyElementMain, 1] as [AudioObjectPropertyElement] {
+        for elem in [kAudioObjectPropertyElementMain, 1, 2] as [AudioObjectPropertyElement] {
             var muteAddr = HALProber.address(
                 kAudioDevicePropertyMute,
                 scope: kAudioObjectPropertyScopeOutput,
@@ -645,31 +679,28 @@ public final class VolumeFollower: @unchecked Sendable {
                 let block: AudioObjectPropertyListenerBlock = { _, _ in handler() }
                 if AudioObjectAddPropertyListenerBlock(deviceID, &muteAddr, queue, block) == noErr {
                     registeredListeners.append((deviceID, muteAddr, block))
+                    if elem == kAudioObjectPropertyElementMain { break }
                 }
-                if elem == kAudioObjectPropertyElementMain { break }
             }
         }
     }
 
-    private func handlePrimaryHardwareChange() {
-        syncFromPrimary(initialSync: false)
-    }
-
-    private func handleLocalHardwareChange() {
+    private func handleLocalHardwareChange(generation: UInt64?) {
         ioLock.lock()
         lock.lock()
-        guard active else {
+        guard active, generation == nil || generation == listenerGeneration else {
             lock.unlock()
             ioLock.unlock()
             return
         }
-        let now = CFAbsoluteTimeGetCurrent()
+        let now = ProcessInfo.processInfo.systemUptime
         let echoGuard = localEcho
         let detailCb = onDetailedVolumeChanged
         lock.unlock()
 
         let readVol = Self.readVolumeStatic(localDeviceID)
         let readMuted = Self.readMuteStatic(localDeviceID)
+        hasLocalVolume.store(readVol != nil, ordering: .releasing)
 
         if let v = readVol {
             localVolumeBits.store(v.bitPattern, ordering: .releasing)
@@ -687,10 +718,10 @@ public final class VolumeFollower: @unchecked Sendable {
         detailCb?(currentSnapshot())
     }
 
-    private func syncFromPrimary(initialSync: Bool) {
+    private func syncFromPrimary(initialSync: Bool, generation: UInt64? = nil) {
         ioLock.lock()
         lock.lock()
-        guard active else {
+        guard active, generation == nil || generation == listenerGeneration else {
             lock.unlock()
             ioLock.unlock()
             return
@@ -699,28 +730,41 @@ public final class VolumeFollower: @unchecked Sendable {
         let off = balanceOffset
         let echoGuard = primaryEcho
         let independentMute = primaryMutedIndependently
-        let now = CFAbsoluteTimeGetCurrent()
+        let previousVolume = lastPrimaryHardwareVolume
+        let previousMute = lastPrimaryHardwareMute
+        let now = ProcessInfo.processInfo.systemUptime
         let legacyCb = onVolumeStateChanged
         let detailCb = onDetailedVolumeChanged
         lock.unlock()
 
         let readVol = Self.readVolumeStatic(primaryDeviceID)
         let readMuted = Self.readMuteStatic(primaryDeviceID)
+        hasPrimaryVolume.store(readVol != nil, ordering: .releasing)
+        let decision = VolumeMirrorDecision(
+            previousVolume: previousVolume, previousMute: previousMute, volume: readVol, mute: readMuted,
+            initial: initialSync,
+            volumeEcho: readVol.map { echoGuard.matchesVolumeEcho($0, now: now) } ?? false,
+            muteEcho: readMuted.map { echoGuard.matchesMuteEcho($0, now: now) } ?? false,
+            independentlyMuted: independentMute
+        )
+        lock.lock()
+        if let readVol { lastPrimaryHardwareVolume = readVol }
+        if let readMuted { lastPrimaryHardwareMute = readMuted }
+        lock.unlock()
 
         // CRITICAL SAFETY GUARD: if primary device disconnected or transiently failed to report volume,
         // NEVER default to 1.0 (full blast)! Retain previous known volume and avoid overwriting local volume.
         guard let vol = readVol else {
             if let muted = readMuted {
-                let isMuteEcho = !initialSync && echoGuard.matchesMuteEcho(muted, now: now)
                 primaryMutedAtomic.store(muted, ordering: .releasing)
-                if mirror && !isMuteEcho && !(independentMute && muted) {
+                if mirror && decision.mute {
                     lock.lock()
                     localEcho.recordMuteWrite(muted, now: now)
                     primaryMutedIndependently = false
                     lastMirroredMuteToLocal = muted
                     lock.unlock()
-                    _ = Self.writeMuteStatic(localDeviceID, muted: muted)
-                    localMutedAtomic.store(muted, ordering: .releasing)
+                    writeLocalMute(muted)
+
                 }
                 ioLock.unlock()
                 let snap = currentSnapshot()
@@ -732,10 +776,8 @@ public final class VolumeFollower: @unchecked Sendable {
             return
         }
 
-        let muted = readMuted ?? false
+        let muted = readMuted ?? previousMute ?? false
         let effectiveMuted = muted || vol <= 0.0001
-        let isVolEcho = !initialSync && echoGuard.matchesVolumeEcho(vol, now: now)
-        let isMuteEcho = !initialSync && echoGuard.matchesMuteEcho(muted, now: now)
 
         primaryVolumeBits.store(vol.bitPattern, ordering: .releasing)
         hasPrimaryVolume.store(true, ordering: .releasing)
@@ -743,8 +785,8 @@ public final class VolumeFollower: @unchecked Sendable {
 
         // Mirror external changes (e.g. macOS keyboard volume/mute keys, HomePod touch, Control Center)
         // while NEVER fighting AirSync's own independent HomePod slider or independent HomePod mute!
-        let shouldMirrorVol = mirror && (initialSync || !isVolEcho)
-        let shouldMirrorMute = mirror && (initialSync || !isMuteEcho) && !(independentMute && muted)
+        let shouldMirrorVol = mirror && decision.volume
+        let shouldMirrorMute = mirror && decision.mute
 
         if shouldMirrorVol || shouldMirrorMute {
             let localTarget = VolumeSyncMath.mirroredLocalVolume(fromPrimary: vol, balanceOffset: off)
@@ -762,17 +804,16 @@ public final class VolumeFollower: @unchecked Sendable {
             lock.unlock()
 
             if shouldMirrorMute && !effectiveMuted {
-                _ = Self.writeMuteStatic(localDeviceID, muted: false)
-                localMutedAtomic.store(false, ordering: .releasing)
+                writeLocalMute(false)
+
             }
             if shouldMirrorVol {
-                _ = Self.writeVolumeStatic(localDeviceID, value: localTarget)
-                localVolumeBits.store(localTarget.bitPattern, ordering: .releasing)
-                hasLocalVolume.store(true, ordering: .releasing)
+                writeLocalVolume(localTarget)
+
             }
             if shouldMirrorMute && effectiveMuted {
-                _ = Self.writeMuteStatic(localDeviceID, muted: true)
-                localMutedAtomic.store(true, ordering: .releasing)
+                writeLocalMute(true)
+
             }
         }
         ioLock.unlock()
@@ -780,6 +821,35 @@ public final class VolumeFollower: @unchecked Sendable {
         let snap = currentSnapshot()
         legacyCb?(snap.primaryVolume, snap.shouldMirrorMuteToLocal)
         detailCb?(snap)
+    }
+
+    // Call only under ioLock. A failed HAL write must never be published as a successful state change.
+    private func writePrimaryVolume(_ value: Float32) {
+        let succeeded = Self.writeVolumeStatic(primaryDeviceID, value: value)
+        let actual = succeeded ? value : Self.readVolumeStatic(primaryDeviceID)
+        hasPrimaryVolume.store(actual != nil, ordering: .releasing)
+        if let actual { primaryVolumeBits.store(actual.bitPattern, ordering: .releasing) }
+    }
+
+    private func writeLocalVolume(_ value: Float32) {
+        let succeeded = Self.writeVolumeStatic(localDeviceID, value: value)
+        let actual = succeeded ? value : Self.readVolumeStatic(localDeviceID)
+        hasLocalVolume.store(actual != nil, ordering: .releasing)
+        if let actual { localVolumeBits.store(actual.bitPattern, ordering: .releasing) }
+    }
+
+    private func writePrimaryMute(_ muted: Bool) {
+        let succeeded = Self.writeMuteStatic(primaryDeviceID, muted: muted)
+        if let actual = succeeded ? muted : Self.readMuteStatic(primaryDeviceID) {
+            primaryMutedAtomic.store(actual, ordering: .releasing)
+        }
+    }
+
+    private func writeLocalMute(_ muted: Bool) {
+        let succeeded = Self.writeMuteStatic(localDeviceID, muted: muted)
+        if let actual = succeeded ? muted : Self.readMuteStatic(localDeviceID) {
+            localMutedAtomic.store(actual, ordering: .releasing)
+        }
     }
 
     // MARK: - Static CoreAudio Volume / Mute Accessors
@@ -808,7 +878,7 @@ public final class VolumeFollower: @unchecked Sendable {
     }
 
     private static func readMuteStatic(_ deviceID: AudioDeviceID) -> Bool? {
-        for elem in [kAudioObjectPropertyElementMain, 1] as [AudioObjectPropertyElement] {
+        for elem in [kAudioObjectPropertyElementMain, 1, 2] as [AudioObjectPropertyElement] {
             if let m = HALProber.getUInt32(
                 deviceID,
                 selector: kAudioDevicePropertyMute,
@@ -935,6 +1005,13 @@ public final class SystemVolumeController: @unchecked Sendable {
 
     private var primaryEcho = EchoGuardState()
     private var localEcho = EchoGuardState()
+    private var listenerGeneration: UInt64 = 0
+    private var primaryUID: String?
+    private var localUID: String?
+    private var lastPrimaryHardwareVolume: Float32?
+    private var lastPrimaryHardwareMute: Bool?
+    private var lastLocalHardwareVolume: Float32?
+    private var primaryMutedIndependently = false
     private var listeners: [(AudioObjectID, AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
 
     public var onSnapshotChanged: (@Sendable (VolumeSnapshot) -> Void)?
@@ -959,7 +1036,24 @@ public final class SystemVolumeController: @unchecked Sendable {
         lock.lock()
         let newPrimary = primaryDeviceID ?? kAudioObjectUnknown
         let newLocal = localDeviceID ?? kAudioObjectUnknown
-        let devicesChanged = (newPrimary != self.primaryDeviceID || newLocal != self.localDeviceID)
+        let newPrimaryUID = newPrimary == kAudioObjectUnknown ? nil
+            : HALProber.getString(newPrimary, selector: kAudioDevicePropertyDeviceUID).0
+        let newLocalUID = newLocal == kAudioObjectUnknown ? nil
+            : HALProber.getString(newLocal, selector: kAudioDevicePropertyDeviceUID).0
+        let devicesChanged = newPrimary != self.primaryDeviceID || newLocal != self.localDeviceID
+            || newPrimaryUID != primaryUID || newLocalUID != localUID
+        let listenersChanged = devicesChanged || isEngineActive != self.isEngineActive
+        primaryUID = newPrimaryUID
+        localUID = newLocalUID
+        if listenersChanged { listenerGeneration &+= 1 }
+        if devicesChanged {
+            primaryEcho = EchoGuardState()
+            localEcho = EchoGuardState()
+            lastPrimaryHardwareVolume = nil
+            lastPrimaryHardwareMute = nil
+            lastLocalHardwareVolume = nil
+            primaryMutedIndependently = false
+        }
         self.primaryDeviceID = newPrimary
         self.localDeviceID = newLocal
         self.syncEnabled = syncEnabled
@@ -967,21 +1061,21 @@ public final class SystemVolumeController: @unchecked Sendable {
             self.balanceOffset = VolumeSyncMath.clampOffset(off)
         }
         self.isEngineActive = isEngineActive
-        let oldListeners = devicesChanged ? listeners : []
-        if devicesChanged {
+        let oldListeners = listenersChanged ? listeners : []
+        if listenersChanged {
             listeners.removeAll()
         }
         lock.unlock()
 
-        if devicesChanged {
+        if listenersChanged {
             for (objID, var addr, block) in oldListeners {
                 AudioObjectRemovePropertyListenerBlock(objID, &addr, queue, block)
             }
             lock.lock()
-            if newPrimary != kAudioObjectUnknown {
+            if !isEngineActive && newPrimary != kAudioObjectUnknown {
                 registerListenersLocked(deviceID: newPrimary, isPrimary: true)
             }
-            if newLocal != kAudioObjectUnknown && newLocal != newPrimary {
+            if !isEngineActive && newLocal != kAudioObjectUnknown && newLocal != newPrimary {
                 registerListenersLocked(deviceID: newLocal, isPrimary: false)
             }
             lock.unlock()
@@ -995,8 +1089,22 @@ public final class SystemVolumeController: @unchecked Sendable {
     public func stop() {
         ioLock.lock()
         lock.lock()
+        listenerGeneration &+= 1
         let old = listeners
         listeners.removeAll()
+        primaryAvailable = false
+        localAvailable = false
+        primaryVolume = 0
+        localVolume = 0
+        primaryMuted = false
+        localMuted = false
+        primaryUID = nil
+        localUID = nil
+        lastPrimaryHardwareVolume = nil
+        lastPrimaryHardwareMute = nil
+        lastLocalHardwareVolume = nil
+        primaryEcho = EchoGuardState()
+        localEcho = EchoGuardState()
         primaryDeviceID = kAudioObjectUnknown
         localDeviceID = kAudioObjectUnknown
         lock.unlock()
@@ -1029,12 +1137,18 @@ public final class SystemVolumeController: @unchecked Sendable {
     public func setMasterVolume(_ master: Float32) {
         ioLock.lock()
         lock.lock()
+        guard !isEngineActive else {
+            lock.unlock()
+            ioLock.unlock()
+            return
+        }
+        var writeFailed = false
         let pID = primaryDeviceID
         let lID = localDeviceID
         let hasP = (pID != kAudioObjectUnknown)
         let hasL = (lID != kAudioObjectUnknown)
         let off = balanceOffset
-        let now = CFAbsoluteTimeGetCurrent()
+        let now = ProcessInfo.processInfo.systemUptime
         let clamped = VolumeSyncMath.clampUnit(master)
         let unmute = clamped > 0.001
 
@@ -1057,12 +1171,12 @@ public final class SystemVolumeController: @unchecked Sendable {
         lock.unlock()
 
         if hasP {
-            if unmute { _ = VolumeFollower.writeHardwareMute(pID, muted: false) }
-            _ = VolumeFollower.writeHardwareVolume(pID, volume: pTarget)
+            if unmute { writeFailed = !VolumeFollower.writeHardwareMute(pID, muted: false) || writeFailed }
+            writeFailed = !VolumeFollower.writeHardwareVolume(pID, volume: pTarget) || writeFailed
         }
         if hasL {
-            if unmute { _ = VolumeFollower.writeHardwareMute(lID, muted: false) }
-            _ = VolumeFollower.writeHardwareVolume(lID, volume: lTarget)
+            if unmute { writeFailed = !VolumeFollower.writeHardwareMute(lID, muted: false) || writeFailed }
+            writeFailed = !VolumeFollower.writeHardwareVolume(lID, volume: lTarget) || writeFailed
         }
 
         lock.lock()
@@ -1076,8 +1190,9 @@ public final class SystemVolumeController: @unchecked Sendable {
             localVolume = lTarget
             if unmute { localMuted = false }
         }
-        let snap = makeSnapshotLocked()
+        let acceptedSnapshot = makeSnapshotLocked()
         lock.unlock()
+        let snap = writeFailed ? readAndStoreLockedSnapshot() : acceptedSnapshot
         ioLock.unlock()
         onSnapshotChanged?(snap)
     }
@@ -1085,21 +1200,29 @@ public final class SystemVolumeController: @unchecked Sendable {
     public func setMasterMute(_ muted: Bool) {
         ioLock.lock()
         lock.lock()
+        guard !isEngineActive else {
+            lock.unlock()
+            ioLock.unlock()
+            return
+        }
+        var writeFailed = false
         let pID = primaryDeviceID
         let lID = localDeviceID
-        let now = CFAbsoluteTimeGetCurrent()
+        let now = ProcessInfo.processInfo.systemUptime
+        primaryMutedIndependently = false
         if pID != kAudioObjectUnknown { primaryEcho.recordMuteWrite(muted, now: now) }
         if lID != kAudioObjectUnknown { localEcho.recordMuteWrite(muted, now: now) }
         lock.unlock()
 
-        if pID != kAudioObjectUnknown { _ = VolumeFollower.writeHardwareMute(pID, muted: muted) }
-        if lID != kAudioObjectUnknown { _ = VolumeFollower.writeHardwareMute(lID, muted: muted) }
+        if pID != kAudioObjectUnknown { writeFailed = !VolumeFollower.writeHardwareMute(pID, muted: muted) || writeFailed }
+        if lID != kAudioObjectUnknown { writeFailed = !VolumeFollower.writeHardwareMute(lID, muted: muted) || writeFailed }
 
         lock.lock()
         if pID != kAudioObjectUnknown { primaryMuted = muted }
         if lID != kAudioObjectUnknown { localMuted = muted }
-        let snap = makeSnapshotLocked()
+        let acceptedSnapshot = makeSnapshotLocked()
         lock.unlock()
+        let snap = writeFailed ? readAndStoreLockedSnapshot() : acceptedSnapshot
         ioLock.unlock()
         onSnapshotChanged?(snap)
     }
@@ -1108,20 +1231,26 @@ public final class SystemVolumeController: @unchecked Sendable {
         let clamped = VolumeSyncMath.clampUnit(value)
         ioLock.lock()
         lock.lock()
+        guard !isEngineActive else {
+            lock.unlock()
+            ioLock.unlock()
+            return
+        }
+        var writeFailed = false
         let pID = primaryDeviceID
         guard pID != kAudioObjectUnknown else {
             lock.unlock()
             ioLock.unlock()
             return
         }
-        let now = CFAbsoluteTimeGetCurrent()
+        let now = ProcessInfo.processInfo.systemUptime
         let unmute = clamped > 0.001 && primaryMuted
         primaryEcho.recordVolumeWrite(clamped, now: now)
         if unmute { primaryEcho.recordMuteWrite(false, now: now) }
         lock.unlock()
 
-        if unmute { _ = VolumeFollower.writeHardwareMute(pID, muted: false) }
-        _ = VolumeFollower.writeHardwareVolume(pID, volume: clamped)
+        if unmute { writeFailed = !VolumeFollower.writeHardwareMute(pID, muted: false) || writeFailed }
+        writeFailed = !VolumeFollower.writeHardwareVolume(pID, volume: clamped) || writeFailed
 
         lock.lock()
         primaryAvailable = true
@@ -1130,8 +1259,9 @@ public final class SystemVolumeController: @unchecked Sendable {
         if localAvailable {
             balanceOffset = VolumeSyncMath.balanceOffset(primary: clamped, local: localVolume)
         }
-        let snap = makeSnapshotLocked()
+        let acceptedSnapshot = makeSnapshotLocked()
         lock.unlock()
+        let snap = writeFailed ? readAndStoreLockedSnapshot() : acceptedSnapshot
         ioLock.unlock()
         onSnapshotChanged?(snap)
     }
@@ -1139,21 +1269,29 @@ public final class SystemVolumeController: @unchecked Sendable {
     public func setPrimaryMute(_ muted: Bool) {
         ioLock.lock()
         lock.lock()
+        guard !isEngineActive else {
+            lock.unlock()
+            ioLock.unlock()
+            return
+        }
+        var writeFailed = false
         let pID = primaryDeviceID
         guard pID != kAudioObjectUnknown else {
             lock.unlock()
             ioLock.unlock()
             return
         }
-        primaryEcho.recordMuteWrite(muted, now: CFAbsoluteTimeGetCurrent())
+        primaryEcho.recordMuteWrite(muted, now: ProcessInfo.processInfo.systemUptime)
+        primaryMutedIndependently = muted
         lock.unlock()
 
-        _ = VolumeFollower.writeHardwareMute(pID, muted: muted)
+        writeFailed = !VolumeFollower.writeHardwareMute(pID, muted: muted) || writeFailed
 
         lock.lock()
         primaryMuted = muted
-        let snap = makeSnapshotLocked()
+        let acceptedSnapshot = makeSnapshotLocked()
         lock.unlock()
+        let snap = writeFailed ? readAndStoreLockedSnapshot() : acceptedSnapshot
         ioLock.unlock()
         onSnapshotChanged?(snap)
     }
@@ -1162,20 +1300,26 @@ public final class SystemVolumeController: @unchecked Sendable {
         let clamped = VolumeSyncMath.clampUnit(value)
         ioLock.lock()
         lock.lock()
+        guard !isEngineActive else {
+            lock.unlock()
+            ioLock.unlock()
+            return
+        }
+        var writeFailed = false
         let lID = localDeviceID
         guard lID != kAudioObjectUnknown else {
             lock.unlock()
             ioLock.unlock()
             return
         }
-        let now = CFAbsoluteTimeGetCurrent()
+        let now = ProcessInfo.processInfo.systemUptime
         let unmute = clamped > 0.001 && localMuted
         localEcho.recordVolumeWrite(clamped, now: now)
         if unmute { localEcho.recordMuteWrite(false, now: now) }
         lock.unlock()
 
-        if unmute { _ = VolumeFollower.writeHardwareMute(lID, muted: false) }
-        _ = VolumeFollower.writeHardwareVolume(lID, volume: clamped)
+        if unmute { writeFailed = !VolumeFollower.writeHardwareMute(lID, muted: false) || writeFailed }
+        writeFailed = !VolumeFollower.writeHardwareVolume(lID, volume: clamped) || writeFailed
 
         lock.lock()
         localAvailable = true
@@ -1184,8 +1328,9 @@ public final class SystemVolumeController: @unchecked Sendable {
         if primaryAvailable {
             balanceOffset = VolumeSyncMath.balanceOffset(primary: primaryVolume, local: clamped)
         }
-        let snap = makeSnapshotLocked()
+        let acceptedSnapshot = makeSnapshotLocked()
         lock.unlock()
+        let snap = writeFailed ? readAndStoreLockedSnapshot() : acceptedSnapshot
         ioLock.unlock()
         onSnapshotChanged?(snap)
     }
@@ -1193,21 +1338,28 @@ public final class SystemVolumeController: @unchecked Sendable {
     public func setLocalMute(_ muted: Bool) {
         ioLock.lock()
         lock.lock()
+        guard !isEngineActive else {
+            lock.unlock()
+            ioLock.unlock()
+            return
+        }
+        var writeFailed = false
         let lID = localDeviceID
         guard lID != kAudioObjectUnknown else {
             lock.unlock()
             ioLock.unlock()
             return
         }
-        localEcho.recordMuteWrite(muted, now: CFAbsoluteTimeGetCurrent())
+        localEcho.recordMuteWrite(muted, now: ProcessInfo.processInfo.systemUptime)
         lock.unlock()
 
-        _ = VolumeFollower.writeHardwareMute(lID, muted: muted)
+        writeFailed = !VolumeFollower.writeHardwareMute(lID, muted: muted) || writeFailed
 
         lock.lock()
         localMuted = muted
-        let snap = makeSnapshotLocked()
+        let acceptedSnapshot = makeSnapshotLocked()
         lock.unlock()
+        let snap = writeFailed ? readAndStoreLockedSnapshot() : acceptedSnapshot
         ioLock.unlock()
         onSnapshotChanged?(snap)
     }
@@ -1215,6 +1367,12 @@ public final class SystemVolumeController: @unchecked Sendable {
     public func alignEqual() {
         ioLock.lock()
         lock.lock()
+        guard !isEngineActive else {
+            lock.unlock()
+            ioLock.unlock()
+            return
+        }
+        var writeFailed = false
         let pID = primaryDeviceID
         let lID = localDeviceID
         guard pID != kAudioObjectUnknown, lID != kAudioObjectUnknown else {
@@ -1224,16 +1382,17 @@ public final class SystemVolumeController: @unchecked Sendable {
         }
         let target = primaryAvailable ? primaryVolume : localVolume
         balanceOffset = 0.0
-        localEcho.recordVolumeWrite(target, now: CFAbsoluteTimeGetCurrent())
+        localEcho.recordVolumeWrite(target, now: ProcessInfo.processInfo.systemUptime)
         lock.unlock()
 
-        _ = VolumeFollower.writeHardwareVolume(lID, volume: target)
+        writeFailed = !VolumeFollower.writeHardwareVolume(lID, volume: target) || writeFailed
 
         lock.lock()
         localAvailable = true
         localVolume = target
-        let snap = makeSnapshotLocked()
+        let acceptedSnapshot = makeSnapshotLocked()
         lock.unlock()
+        let snap = writeFailed ? readAndStoreLockedSnapshot() : acceptedSnapshot
         ioLock.unlock()
         onSnapshotChanged?(snap)
     }
@@ -1241,53 +1400,59 @@ public final class SystemVolumeController: @unchecked Sendable {
     // MARK: - Private Helpers
 
     private func registerListenersLocked(deviceID: AudioDeviceID, isPrimary: Bool) {
+        let generation = listenerGeneration
         let volSelectors: [(AudioObjectPropertySelector, AudioObjectPropertyElement)] = [
             (kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioObjectPropertyElementMain),
             (kAudioDevicePropertyVolumeScalar, kAudioObjectPropertyElementMain),
             (kAudioDevicePropertyVolumeScalar, 1),
             (kAudioDevicePropertyVolumeScalar, 2),
         ]
-        var registeredAnyVol = false
         for (sel, elem) in volSelectors {
             var addr = HALProber.address(sel, scope: kAudioObjectPropertyScopeOutput, element: elem)
             if AudioObjectHasProperty(deviceID, &addr) {
                 let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-                    self?.handleHardwareEvent(isPrimary: isPrimary)
+                    self?.handleHardwareEvent(isPrimary: isPrimary, generation: generation)
                 }
                 if AudioObjectAddPropertyListenerBlock(deviceID, &addr, queue, block) == noErr {
                     listeners.append((deviceID, addr, block))
-                    registeredAnyVol = true
-                }
-                if sel == kAudioDevicePropertyVolumeScalar && elem == kAudioObjectPropertyElementMain && registeredAnyVol {
-                    break
                 }
             }
         }
 
-        for elem in [kAudioObjectPropertyElementMain, 1] as [AudioObjectPropertyElement] {
+        for elem in [kAudioObjectPropertyElementMain, 1, 2] as [AudioObjectPropertyElement] {
             var muteAddr = HALProber.address(kAudioDevicePropertyMute, scope: kAudioObjectPropertyScopeOutput, element: elem)
             if AudioObjectHasProperty(deviceID, &muteAddr) {
                 let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-                    self?.handleHardwareEvent(isPrimary: isPrimary)
+                    self?.handleHardwareEvent(isPrimary: isPrimary, generation: generation)
                 }
                 if AudioObjectAddPropertyListenerBlock(deviceID, &muteAddr, queue, block) == noErr {
                     listeners.append((deviceID, muteAddr, block))
+                    if elem == kAudioObjectPropertyElementMain { break }
                 }
-                if elem == kAudioObjectPropertyElementMain { break }
             }
         }
     }
 
-    private func handleHardwareEvent(isPrimary: Bool) {
+    private func handleHardwareEvent(isPrimary: Bool, generation: UInt64) {
         ioLock.lock()
         lock.lock()
+        guard generation == listenerGeneration else {
+            lock.unlock()
+            ioLock.unlock()
+            return
+        }
         let engineActive = isEngineActive
         let sync = syncEnabled
         let pID = primaryDeviceID
         let lID = localDeviceID
         let off = balanceOffset
         let pEcho = primaryEcho
-        let now = CFAbsoluteTimeGetCurrent()
+        let lEcho = localEcho
+        let previousVolume = lastPrimaryHardwareVolume
+        let previousMute = lastPrimaryHardwareMute
+        let previousLocalVolume = lastLocalHardwareVolume
+        let independentMute = primaryMutedIndependently
+        let now = ProcessInfo.processInfo.systemUptime
         lock.unlock()
 
         // While DualOutputEngine is active, VolumeFollower owns hardware mirroring; we only stay passive.
@@ -1303,22 +1468,35 @@ public final class SystemVolumeController: @unchecked Sendable {
             let isDefaultHP = (HALProber.getDeviceID(forSystemSelector: kAudioHardwarePropertyDefaultOutputDevice) == pID)
             if let v = hw.volume {
                 let muted = (hw.muted ?? false) || v <= 0.0001
-                let volEcho = pEcho.matchesVolumeEcho(v, now: now)
-                let muteEcho = pEcho.matchesMuteEcho(hw.muted ?? false, now: now)
+                let decision = VolumeMirrorDecision(
+                    previousVolume: previousVolume, previousMute: previousMute,
+                    volume: v, mute: hw.muted, initial: false,
+                    volumeEcho: pEcho.matchesVolumeEcho(v, now: now),
+                    muteEcho: hw.muted.map { pEcho.matchesMuteEcho($0, now: now) } ?? false,
+                    independentlyMuted: independentMute
+                )
                 // When idle and HomePod is Default Output with Sync ON, mirror external keyboard volume keys to Mac too.
-                if sync && isDefaultHP && lID != kAudioObjectUnknown && (!volEcho || !muteEcho) {
+                if sync && isDefaultHP && lID != kAudioObjectUnknown && (decision.volume || decision.mute) {
                     let targetLocal = VolumeSyncMath.mirroredLocalVolume(fromPrimary: v, balanceOffset: off)
                     lock.lock()
-                    if !volEcho { localEcho.recordVolumeWrite(targetLocal, now: now) }
-                    if !muteEcho { localEcho.recordMuteWrite(muted, now: now) }
+                    if decision.volume { localEcho.recordVolumeWrite(targetLocal, now: now) }
+                    if decision.mute { localEcho.recordMuteWrite(muted, now: now) }
                     lock.unlock()
-                    if !muteEcho && !muted { _ = VolumeFollower.writeHardwareMute(lID, muted: false) }
-                    if !volEcho { _ = VolumeFollower.writeHardwareVolume(lID, volume: targetLocal) }
-                    if !muteEcho && muted { _ = VolumeFollower.writeHardwareMute(lID, muted: true) }
+                    if decision.mute && !muted { _ = VolumeFollower.writeHardwareMute(lID, muted: false) }
+                    if decision.volume { _ = VolumeFollower.writeHardwareVolume(lID, volume: targetLocal) }
+                    if decision.mute && muted { _ = VolumeFollower.writeHardwareMute(lID, muted: true) }
                 }
             }
         }
 
+        if !isPrimary, lID != kAudioObjectUnknown,
+           let local = VolumeFollower.readHardwareState(lID).volume,
+           previousLocalVolume.map({ abs(local - $0) > 0.0001 }) ?? true,
+           !lEcho.matchesVolumeEcho(local, now: now), let primary = previousVolume {
+            lock.lock()
+            balanceOffset = VolumeSyncMath.balanceOffset(primary: primary, local: local)
+            lock.unlock()
+        }
         let snap = readAndStoreLockedSnapshot()
         ioLock.unlock()
         onSnapshotChanged?(snap)
@@ -1338,6 +1516,9 @@ public final class SystemVolumeController: @unchecked Sendable {
             : (volume: nil, muted: nil)
 
         lock.lock()
+        if let value = pState.volume { lastPrimaryHardwareVolume = value }
+        if let value = pState.muted { lastPrimaryHardwareMute = value }
+        if let value = lState.volume { lastLocalHardwareVolume = value }
         if let pv = pState.volume {
             primaryAvailable = true
             primaryVolume = pv

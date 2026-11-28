@@ -6,17 +6,59 @@ on:
   pull_request:
     branches: [ main ]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: airsync-ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-and-test:
     runs-on: macos-15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Show Swift version
         run: swift --version
 
       - name: Build release targets
-        run: swift build -c release
+        run: |
+          mkdir -p build/ci-evidence
+          swift build -c release 2>&1 | tee build/ci-evidence/release-build.log
 
       - name: Run unit and regression tests
-        run: swift test -c release
+        run: swift test -c release 2>&1 | tee build/ci-evidence/release-tests.log
+
+      - name: Run debug regressions with thread sanitizer
+        run: swift test --sanitize=thread 2>&1 | tee build/ci-evidence/thread-sanitizer.log
+
+      - name: Build historical performance reference
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/airsync-reference" f04cb8cb53035995ec64c7791c2d2a0699d41c4a
+          swift build -c release --package-path "$RUNNER_TEMP/airsync-reference" --product airsync
+
+      - name: Compare interleaved DSP simulation performance
+        run: |
+          python3 tools/compare-dsp-performance.py \
+            --baseline "$RUNNER_TEMP/airsync-reference/.build/release/airsync" \
+            --candidate .build/release/airsync --runs 7 \
+            --baseline-sha f04cb8cb53035995ec64c7791c2d2a0699d41c4a \
+            --candidate-sha "$(git rev-parse HEAD)" \
+            --output build/ci-evidence/dsp-performance.json
+
+      - name: Check app bundle and signature
+        run: |
+          ./tools/build-app-bundle.sh
+          codesign --verify --deep --strict build/AirSync.app
+
+      - name: Upload verification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: airsync-ci-evidence
+          path: build/ci-evidence/

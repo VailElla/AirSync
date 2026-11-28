@@ -12,7 +12,7 @@ func printUsage() {
 
     Options:
       --mode <p1-single|p1-ring|p2>   Routing architecture (default: p1-single)
-      --homepod-uid <UID>             Override AirPlay/HomePod device UID (default: auto)
+      --homepod-uid <UID>             Require this current default AirPlay UID (default: current route)
       --local-uid <UID>               Override local speaker UID (default: BuiltInSpeakerDevice)
       --delay-ms <auto|NUMBER>        Local delay in ms (default: auto from HAL non-overlapping estimate)
       --trim-ms <NUMBER>              Manual fine trim in ms (default: 0.0)
@@ -36,6 +36,37 @@ if args.contains("--help") || args.contains("-h") {
 func argVal(_ flag: String) -> String? {
     guard let idx = args.firstIndex(of: flag), idx + 1 < args.count else { return nil }
     return args[idx + 1]
+}
+
+let valueOptions: Set<String> = ["--mode", "--homepod-uid", "--local-uid", "--delay-ms", "--trim-ms",
+                               "--gain", "--duration", "--status-interval", "--telemetry-jsonl", "--json-out"]
+let switches: Set<String> = ["--no-follow-volume", "--calibrate", "--simulate-60m"]
+var optionIndex = 0
+while optionIndex < args.count {
+    let option = args[optionIndex]
+    if valueOptions.contains(option) {
+        guard optionIndex + 1 < args.count, !args[optionIndex + 1].hasPrefix("--"),
+              !args[optionIndex + 1].isEmpty else {
+            fputs("ERROR: Missing value for \(option).\n", stderr)
+            exit(2)
+        }
+        optionIndex += 2
+    } else if switches.contains(option) {
+        optionIndex += 1
+    } else {
+        fputs("ERROR: Unknown option '\(option)'.\n", stderr)
+        exit(2)
+    }
+}
+for (flag, range) in [("--trim-ms", -3000.0...3000.0), ("--delay-ms", -3000.0...3000.0),
+                      ("--gain", 0.0...1.5), ("--duration", 0.001...604800.0),
+                      ("--status-interval", 0.05...3600.0)] {
+    guard let raw = argVal(flag) else { continue }
+    if flag == "--delay-ms" && raw.lowercased() == "auto" { continue }
+    guard let value = Double(raw), value.isFinite, range.contains(value) else {
+        fputs("ERROR: Invalid \(flag) value '\(raw)' (expected \(range)).\n", stderr)
+        exit(2)
+    }
 }
 
 // MARK: - Accelerated 60-minute DSP & State-Machine Simulation Mode
@@ -192,12 +223,17 @@ if args.contains("--simulate-60m") {
     if let outPath = argVal("--json-out") {
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        if let data = try? enc.encode(report) {
-            try? data.write(to: URL(fileURLWithPath: outPath))
+        do {
+            let data = try enc.encode(report)
+            try data.write(to: URL(fileURLWithPath: outPath), options: .atomic)
             print("Saved simulation JSON to \(outPath)")
+        } catch {
+            fputs("ERROR: Cannot save simulation evidence: \(error)\n", stderr)
+            exit(1)
         }
     }
-    exit(0)
+    exit(report.underruns == 0 && report.overruns == 0 && bypassOK && passedCycles == 12
+         && report.fillErrorP95Ms.isFinite && report.fillErrorP95Ms <= 5 ? 0 : 1)
 }
 
 // MARK: - Live Real-Device Dual-Output Mode
@@ -215,9 +251,11 @@ default:
 let snap = HALProber.snapshot(outputsOnly: true)
 let homepodDev: HALDeviceInfo?
 if let explicitHP = argVal("--homepod-uid") {
-    homepodDev = snap.devices.first(where: { $0.uid == explicitHP })
+    homepodDev = snap.devices.first(where: {
+        $0.uid == explicitHP && $0.transportRaw == kAudioDeviceTransportTypeAirPlay && $0.isDefaultOutput && $0.isAlive
+    })
 } else {
-    homepodDev = snap.devices.first(where: { $0.transportRaw == kAudioDeviceTransportTypeAirPlay })
+    homepodDev = snap.devices.first(where: { $0.transportRaw == kAudioDeviceTransportTypeAirPlay && $0.isDefaultOutput && $0.isAlive })
 }
 
 let localDev: HALDeviceInfo?
@@ -229,7 +267,7 @@ if let explicitLoc = argVal("--local-uid") {
 }
 
 guard let hp = homepodDev else {
-    fputs("ERROR: No AirPlay/HomePod output device found. Connect HomePod in System Settings / Control Center first.\n", stderr)
+    fputs("ERROR: Selected AirPlay UID is not the live default output. Select the intended HomePod in System Settings / Control Center first.\n", stderr)
     exit(1)
 }
 guard let loc = localDev else {
@@ -306,6 +344,7 @@ nonisolated func installSignalSources(
     let shutdown: @Sendable () -> Void = {
         if stopFlag.trigger() {
             engine.cancelAcousticCalibration()
+            engine.stopAsync()
             stopSema.signal()
         }
     }
@@ -386,7 +425,10 @@ if runCalibrateOnStart && !stopFlag.isStopped {
     fflush(stdout)
     let calSema = DispatchSemaphore(value: 0)
     engine.runInteractiveAcousticCalibration(amplitude: 0.30, completion: makeCalibrationCallback(sema: calSema))
-    _ = calSema.wait(timeout: .now() + 30.0)
+    if calSema.wait(timeout: .now() + 30.0) == .timedOut {
+        engine.cancelAcousticCalibration()
+        fputs("WARNING: Calibration exceeded 30 seconds; cancellation requested.\n", stderr)
+    }
 }
 
 struct TelemetryTick: Codable {
@@ -405,11 +447,11 @@ tickDateFmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
 let tickEncoder = JSONEncoder()
 tickEncoder.outputFormatting = [.sortedKeys]
 
-let startTime = Date()
+let startTime = ProcessInfo.processInfo.systemUptime
 while !stopFlag.isStopped {
     var waitSec = max(0.05, statusInterval)
     if let dur = durationSec {
-        let remaining = dur - Date().timeIntervalSince(startTime)
+        let remaining = dur - (ProcessInfo.processInfo.systemUptime - startTime)
         if remaining <= 0 { break }
         waitSec = min(waitSec, remaining)
     }
@@ -418,7 +460,7 @@ while !stopFlag.isStopped {
     }
     if stopFlag.isStopped { break }
     let t = engine.telemetrySnapshot()
-    let elapsed = Date().timeIntervalSince(startTime)
+    let elapsed = ProcessInfo.processInfo.systemUptime - startTime
     let tccWarn = t.suspectedTCCDenied ? " [WARNING: SILENCE — CHECK SYSTEM AUDIO RECORDING PERMISSION]" : ""
     let hpDelayStr = t.activeHomePodDelayMs > 0.01 ? String(format: " hpDelay=%.2fms", t.activeHomePodDelayMs) : ""
     print(String(

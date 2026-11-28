@@ -55,12 +55,12 @@ public final class FractionalDelayLine: @unchecked Sendable {
         self.left.initialize(repeating: 0, count: cap)
         self.right.initialize(repeating: 0, count: cap)
 
-        let initClamped = max(0.0, min(Double(clampedMax), initialDelaySamples))
+        let initClamped = max(0.0, min(Double(clampedMax), initialDelaySamples.isFinite ? initialDelaySamples : 0))
         self.currentDelay = initClamped
         self.targetDelayBits = Atomic<UInt64>(initClamped.bitPattern)
         self.activeDelayBits = Atomic<UInt64>(initClamped.bitPattern)
-        self.slewThresholdSamples = max(1.0, slewThresholdSamples)
-        self.maxSlewPerSample = max(1e-5, maxSlewPerSample)
+        self.slewThresholdSamples = max(1.0, slewThresholdSamples.isFinite ? slewThresholdSamples : 96)
+        self.maxSlewPerSample = max(1e-5, maxSlewPerSample.isFinite ? maxSlewPerSample : 0.002)
         self.crossfadeFrames = max(32, crossfadeFrames)
     }
 
@@ -93,7 +93,7 @@ public final class FractionalDelayLine: @unchecked Sendable {
         writeIndex = 0
         crossfadeRemaining = 0
         if let d = newDelay {
-            let clamped = max(0.0, min(Double(maxDelayFrames), d))
+            let clamped = max(0.0, min(Double(maxDelayFrames), d.isFinite ? d : 0))
             currentDelay = clamped
             targetDelayBits.store(clamped.bitPattern, ordering: .releasing)
             activeDelayBits.store(clamped.bitPattern, ordering: .releasing)

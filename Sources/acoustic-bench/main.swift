@@ -2,6 +2,7 @@ import AirSyncCore
 import AVFoundation
 import CoreAudio
 import Foundation
+import Synchronization
 
 // Mach timebase helper
 private let machTimebase: mach_timebase_info_data_t = {
@@ -261,15 +262,29 @@ let jsonOut = argValue("--json-out")
 let fStart = Double(argValue("--fstart") ?? "700") ?? 700.0
 let fEnd = Double(argValue("--fend") ?? "4200") ?? 4200.0
 
+guard reps > 0, reps <= 100, gapSec.isFinite, gapSec >= 0, gapSec <= 60,
+      recordSec.isFinite, recordSec >= 0.1, recordSec <= 10,
+      amplitude.isFinite, amplitude > 0, amplitude <= 0.30,
+      chirpMs.isFinite, chirpMs > 0, chirpMs <= recordSec * 1000,
+      maxPeaks > 0, maxPeaks <= 8, minSNR.isFinite, minSNR >= 0,
+      minSepMs.isFinite, minSepMs > 0, fStart.isFinite, fEnd.isFinite,
+      fStart > 0, fEnd > fStart, probeOffsetMs?.isFinite != false else {
+    fputs("ERROR: Invalid probe parameters; amplitude must be in (0, 0.30] and durations must be bounded and finite.\n", stderr)
+    exit(2)
+}
+
 // Request microphone permission
 let micSema = DispatchSemaphore(value: 0)
-nonisolated(unsafe) var micGranted = false
+let micGranted = Atomic<Bool>(false)
 AVCaptureDevice.requestAccess(for: .audio) { ok in
-    micGranted = ok
+    micGranted.store(ok, ordering: .releasing)
     micSema.signal()
 }
-_ = micSema.wait(timeout: .now() + 15)
-if !micGranted {
+guard micSema.wait(timeout: .now() + 15) == .success else {
+    fputs("ERROR: Microphone permission request timed out; no probe was started.\n", stderr)
+    exit(2)
+}
+if !micGranted.load(ordering: .acquiring) {
     fputs("ERROR: Microphone permission denied (AVCaptureDevice.requestAccess == false).\n", stderr)
     exit(2)
 }
@@ -282,7 +297,7 @@ case "default":
 case "builtin":
     outDevInfo = snap.devices.first(where: { $0.uid == "BuiltInSpeakerDevice" })
 case "airplay":
-    outDevInfo = snap.devices.first(where: { $0.transportRaw == kAudioDeviceTransportTypeAirPlay && $0.outputChannels > 0 })
+    outDevInfo = snap.devices.first(where: { $0.transportRaw == kAudioDeviceTransportTypeAirPlay && $0.isDefaultOutput && $0.outputChannels > 0 && $0.isAlive })
 default:
     outDevInfo = snap.devices.first(where: { $0.uid == targetArg })
 }
@@ -298,6 +313,18 @@ guard let inDev = snap.devices.first(where: { $0.uid == "BuiltInMicrophoneDevice
 
 let outSR = targetDev.nominalSampleRate
 let inSR = inDev.nominalSampleRate
+guard targetDev.isAlive, inDev.isAlive, outSR.isFinite, inSR.isFinite,
+      outSR >= 8000, outSR <= 384000, inSR >= 8000, inSR <= 384000,
+      fEnd < min(outSR, inSR) / 2,
+      !targetDev.streamsOutput.isEmpty, !inDev.streamsInput.isEmpty,
+      (targetDev.streamsOutput + inDev.streamsInput).allSatisfy({ stream in
+          guard let format = stream.virtualFormat else { return false }
+          return format.formatID == "lpcm" && format.isFloat && format.bitsPerChannel == 32
+              && format.formatFlags & kAudioFormatFlagIsBigEndian == 0
+      }) else {
+    fputs("ERROR: Probe requires live, native-endian Float32 PCM streams and valid sample rates.\n", stderr)
+    exit(2)
+}
 print("acoustic-bench target : \(targetDev.name) (id=\(targetDev.objectID), uid=\(targetDev.uid), sr=\(Int(outSR)), streamLat=\(targetDev.primaryOutputStreamLatency ?? 0)f, devLat=\(targetDev.deviceLatencyOutput ?? 0)f, safety=\(targetDev.safetyOffsetOutput ?? 0)f, buf=\(targetDev.bufferFrameSizeOutput ?? 0)f)")
 print("acoustic-bench input  : \(inDev.name) (id=\(inDev.objectID), sr=\(Int(inSR)))")
 print("acoustic-bench config : reps=\(reps), cold=\(stopBetween), amp=\(amplitude), chirp=\(chirpMs)ms (\(Int(fStart))-\(Int(fEnd))Hz), record=\(recordSec)s, gap=\(gapSec)s")
@@ -390,8 +417,8 @@ for r in 1...reps {
 
     state.armBurst()
     // Wait until recording buffer is full or timeout
-    let deadline = Date().addingTimeInterval(recordSec + 0.6)
-    while Date() < deadline {
+    let deadline = ProcessInfo.processInfo.systemUptime + recordSec + 0.6
+    while ProcessInfo.processInfo.systemUptime < deadline {
         state.lock.lock()
         let done = state.recordedCount >= state.maxRecordSamples && !state.playActive
         state.lock.unlock()
@@ -515,8 +542,19 @@ if let outPath = jsonOut {
     )
     let enc = JSONEncoder()
     enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-    if let data = try? enc.encode(report) {
-        try? data.write(to: URL(fileURLWithPath: outPath))
+    do {
+        let data = try enc.encode(report)
+        try data.write(to: URL(fileURLWithPath: outPath), options: .atomic)
         print("Saved report to \(outPath)")
+    } catch {
+        cleanupAudio()
+        fputs("ERROR: Could not save acoustic evidence: \(error)\n", stderr)
+        exit(1)
     }
+}
+
+if primarySubmitList.count < reps || (probeOffsetMs != nil && dualDeltaList.count < reps) {
+    cleanupAudio()
+    fputs("ERROR: Incomplete acoustic trials; report must not be interpreted as a passing validation.\n", stderr)
+    exit(1)
 }

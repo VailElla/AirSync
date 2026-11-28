@@ -25,12 +25,12 @@ public struct DriftControllerConfig: Codable, Sendable, Equatable {
         maxCorrectionPPM: Double = 500.0,
         halDriftCorrectionActive: Bool = false
     ) {
-        self.sampleRate = sampleRate
-        self.targetFillFrames = targetFillFrames
-        self.errorFilterTauSeconds = max(0.05, errorFilterTauSeconds)
-        self.kp = kp
-        self.ki = ki
-        self.maxCorrectionPPM = max(10.0, min(5000.0, maxCorrectionPPM))
+        self.sampleRate = sampleRate.isFinite && sampleRate > 0 ? sampleRate : 48_000
+        self.targetFillFrames = targetFillFrames.isFinite ? max(0, targetFillFrames) : 2400
+        self.errorFilterTauSeconds = max(0.05, errorFilterTauSeconds.isFinite ? errorFilterTauSeconds : 1.5)
+        self.kp = kp.isFinite && kp >= 0 ? kp : 1.8e-6
+        self.ki = ki.isFinite && ki >= 0 ? ki : 3.0e-8
+        self.maxCorrectionPPM = max(10.0, min(5000.0, maxCorrectionPPM.isFinite ? maxCorrectionPPM : 500))
         self.halDriftCorrectionActive = halDriftCorrectionActive
     }
 }

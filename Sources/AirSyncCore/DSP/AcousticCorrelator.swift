@@ -36,7 +36,12 @@ public enum AcousticCorrelator {
         fEnd: Double = 4200.0,
         amplitude: Float = 0.25
     ) -> [Float] {
-        let count = max(16, Int((sampleRate * durationSeconds).rounded()))
+        let requestedSamples = sampleRate * durationSeconds
+        guard sampleRate.isFinite, sampleRate > 0, durationSeconds.isFinite, durationSeconds > 0,
+              requestedSamples.isFinite, requestedSamples < Double(Int.max),
+              fStart.isFinite, fEnd.isFinite, fStart > 0, fEnd > 0,
+              fStart < sampleRate / 2, fEnd < sampleRate / 2, amplitude.isFinite else { return [] }
+        let count = max(16, Int(requestedSamples.rounded()))
         let T = Double(count) / sampleRate
         var out = [Float](repeating: 0, count: count)
         let ratio = fEnd / fStart
@@ -80,13 +85,18 @@ public enum AcousticCorrelator {
     ) -> [CorrelationPeak] {
         let m = template.count
         let n = recording.count
-        guard m > 0, n >= m, sampleRate > 0 else { return [] }
+        guard m > 0, n >= m, sampleRate.isFinite, sampleRate > 0, maxPeaks > 0,
+              minSeparationMs.isFinite, minSeparationMs >= 0,
+              minSNR.isFinite, minSNR > 0, searchStartMs.isFinite,
+              searchEndMs?.isFinite ?? true,
+              recording.allSatisfy({ $0.isFinite }), template.allSatisfy({ $0.isFinite }) else { return [] }
 
         let corrLen = n - m + 1
-        let startIdx = max(0, min(corrLen - 1, Int((searchStartMs / 1000.0 * sampleRate).rounded(.down))))
+        let startIdx = Int(max(0, min(Double(corrLen - 1), (searchStartMs / 1000.0 * sampleRate).rounded(.down))))
         let endIdx: Int
         if let se = searchEndMs {
-            endIdx = max(startIdx + 1, min(corrLen, Int((se / 1000.0 * sampleRate).rounded(.up))))
+            guard se > searchStartMs else { return [] }
+            endIdx = Int(max(Double(startIdx + 1), min(Double(corrLen), (se / 1000.0 * sampleRate).rounded(.up))))
         } else {
             endIdx = corrLen
         }
@@ -138,7 +148,7 @@ public enum AcousticCorrelator {
         let noiseFloor = max(medianFloor, 1e-7)
 
         // Greedy non-maximum suppression to find top `maxPeaks`
-        let sepSamples = max(1, Int((minSeparationMs / 1000.0 * sampleRate).rounded()))
+        let sepSamples = Int(max(1, min(Double(searchLen), (minSeparationMs / 1000.0 * sampleRate).rounded())))
         var masked = absCorr
         var peaks: [CorrelationPeak] = []
 

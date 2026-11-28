@@ -1,21 +1,48 @@
 import CoreAudio
 import Foundation
-import Synchronization
 
 public struct HALEvent: Sendable {
     public let timestampISO8601: String
     public let source: String
     public let selector: String
     public let detail: String
+    public let objectID: AudioObjectID
+    public let selectors: [AudioObjectPropertySelector]
+
+    public init(timestampISO8601: String, source: String, selector: String, detail: String,
+                objectID: AudioObjectID = kAudioObjectUnknown,
+                selectors: [AudioObjectPropertySelector] = []) {
+        self.timestampISO8601 = timestampISO8601
+        self.source = source
+        self.selector = selector
+        self.detail = detail
+        self.objectID = objectID
+        self.selectors = selectors
+    }
 }
 
-/// Read-only CoreAudio HAL property listener for device list, default routes, sample rate, alive/running state, and volume.
+/// Read-only HAL observer. Registration, removal, delivery and stream rebinding share one queue.
+/// A generation rejects callbacks already queued by HAL before a stop/restart.
 public final class HALMonitor: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.airsync.hal-monitor")
-    private let lock = NSLock()
-    private let isStopped = Atomic<Bool>(true)
+    private let queueKey = DispatchSpecificKey<UInt8>()
     private let onEvent: @Sendable (HALEvent) -> Void
-    private var registeredListeners: [(AudioObjectID, AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
+    private var generation: UInt64 = 0
+    private var deviceGeneration: UInt64 = 0
+    private var registrationFailures: [OSStatus] = []
+    private var isStopped = true
+    private var watchedDeviceIDs: [AudioDeviceID] = []
+    private var watchesAllDevices = false
+    private var includesVolume = false
+    private struct Registration {
+        let objectID: AudioObjectID
+        var address: AudioObjectPropertyAddress
+        let block: AudioObjectPropertyListenerBlock
+        let isDevice: Bool
+        let generation: UInt64
+        let deviceGeneration: UInt64
+    }
+    private var registeredListeners: [Registration] = []
     private let formatter: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -24,39 +51,52 @@ public final class HALMonitor: @unchecked Sendable {
 
     public init(onEvent: @escaping @Sendable (HALEvent) -> Void) {
         self.onEvent = onEvent
+        queue.setSpecific(key: queueKey, value: 1)
     }
 
-    deinit {
-        stop()
+    deinit { stop() }
+
+    private func serialized<T>(_ body: () -> T) -> T {
+        if DispatchQueue.getSpecific(key: queueKey) != nil { return body() }
+        return queue.sync(execute: body)
     }
 
     public func start(watchDeviceIDs: [AudioDeviceID] = []) {
-        startWatchingSystem()
-        let ids = watchDeviceIDs.isEmpty ? HALProber.allDeviceIDs() : watchDeviceIDs
-        watchDevices(ids, includeVolume: true)
+        serialized {
+            startInternal(deviceIDs: watchDeviceIDs, allDevices: watchDeviceIDs.isEmpty, includeVolume: true)
+        }
     }
 
-    func startWatchingRoutes(_ deviceIDs: [AudioDeviceID]) {
-        startWatchingSystem()
-        // VolumeFollower owns volume and mute during playback.
-        watchDevices(deviceIDs, includeVolume: false)
+    @discardableResult
+    func startWatchingRoutes(_ deviceIDs: [AudioDeviceID]) -> Bool {
+        serialized {
+            startInternal(deviceIDs: deviceIDs, allDevices: false, includeVolume: false)
+            return registrationFailures.isEmpty
+        }
     }
 
     public func startWatchingSystem() {
-        // Always clean up any previous listeners first so rewatch across reconnects never leaks duplicates.
-        stop()
-        isStopped.store(false, ordering: .releasing)
+        serialized { startInternal(deviceIDs: [], allDevices: false, includeVolume: false) }
+    }
 
-        let sys = AudioObjectID(kAudioObjectSystemObject)
+    private func startInternal(deviceIDs: [AudioDeviceID], allDevices: Bool, includeVolume: Bool) {
+        stopInternal()
+        registrationFailures = []
+        isStopped = false
+        watchesAllDevices = allDevices
+        includesVolume = includeVolume
+        watchedDeviceIDs = Array(Set(deviceIDs)).filter { $0 != kAudioObjectUnknown }.sorted()
         let systemSelectors: [(AudioObjectPropertySelector, String)] = [
             (kAudioHardwarePropertyDevices, "DevicesListChanged"),
             (kAudioHardwarePropertyDefaultOutputDevice, "DefaultOutputChanged"),
             (kAudioHardwarePropertyDefaultSystemOutputDevice, "DefaultSystemOutputChanged"),
             (kAudioHardwarePropertyDefaultInputDevice, "DefaultInputChanged"),
         ]
-        for (sel, label) in systemSelectors {
-            addListener(objectID: sys, selector: sel, scope: kAudioObjectPropertyScopeGlobal, label: "System:\(label)")
+        for (selector, label) in systemSelectors {
+            addListener(objectID: AudioObjectID(kAudioObjectSystemObject), selector: selector,
+                        scope: kAudioObjectPropertyScopeGlobal, label: "System:\(label)", isDevice: false)
         }
+        watchDevices()
     }
 
     typealias DeviceProperty = (AudioObjectPropertySelector, AudioObjectPropertyScope, String)
@@ -64,11 +104,14 @@ public final class HALMonitor: @unchecked Sendable {
     static func deviceProperties(includeVolume: Bool) -> [DeviceProperty] {
         var properties: [DeviceProperty] = [
             (kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, "NominalSampleRate"),
-            (kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeOutput, "BufferFrameSize"),
+            (kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeGlobal, "BufferFrameSize"),
             (kAudioDevicePropertyDeviceIsAlive, kAudioObjectPropertyScopeGlobal, "IsAlive"),
             (kAudioDevicePropertyDeviceIsRunningSomewhere, kAudioObjectPropertyScopeGlobal, "IsRunningSomewhere"),
+            (kAudioDevicePropertyStreams, kAudioDevicePropertyScopeOutput, "StreamsOutput"),
             (kAudioDevicePropertyStreamConfiguration, kAudioDevicePropertyScopeOutput, "StreamConfigOutput"),
             (kAudioDevicePropertyLatency, kAudioDevicePropertyScopeOutput, "DeviceLatency"),
+            (kAudioDevicePropertySafetyOffset, kAudioDevicePropertyScopeOutput, "SafetyOffset"),
+            (kAudioDevicePropertyClockDomain, kAudioObjectPropertyScopeGlobal, "ClockDomain"),
         ]
         if includeVolume {
             properties.append((kAudioDevicePropertyVolumeScalar, kAudioObjectPropertyScopeOutput, "VolumeScalar"))
@@ -77,88 +120,104 @@ public final class HALMonitor: @unchecked Sendable {
         return properties
     }
 
-    private func watchDevices(_ deviceIDs: [AudioDeviceID], includeVolume: Bool) {
-        let devSelectors = Self.deviceProperties(includeVolume: includeVolume)
-        for devID in deviceIDs {
-            let name = HALProber.getString(devID, selector: kAudioObjectPropertyName).0 ?? "id=\(devID)"
-            for (sel, scope, label) in devSelectors {
-                var addr = HALProber.address(sel, scope: scope)
-                if AudioObjectHasProperty(devID, &addr) {
-                    addListener(objectID: devID, selector: sel, scope: scope, label: "\(name)(\(devID)):\(label)")
-                }
+    private func watchDevices() {
+        let ids = watchesAllDevices ? HALProber.allDeviceIDs() : watchedDeviceIDs
+        for deviceID in Set(ids) {
+            let name = HALProber.getString(deviceID, selector: kAudioObjectPropertyName).0 ?? "id=\(deviceID)"
+            for (selector, scope, label) in Self.deviceProperties(includeVolume: includesVolume) {
+                addListener(objectID: deviceID, selector: selector, scope: scope,
+                            label: "\(name)(\(deviceID)):\(label)", isDevice: true)
             }
-            // Also watch kAudioStreamPropertyLatency on output streams (macOS 27.2 AirPlay adaptively adjusts streamLatency!)
-            for stream in HALProber.probeStreams(devID, scope: kAudioDevicePropertyScopeOutput) {
-                var latAddr = HALProber.address(kAudioStreamPropertyLatency, scope: kAudioObjectPropertyScopeGlobal)
-                if AudioObjectHasProperty(stream.streamID, &latAddr) {
-                    addListener(
-                        objectID: stream.streamID,
-                        selector: kAudioStreamPropertyLatency,
-                        scope: kAudioObjectPropertyScopeGlobal,
-                        label: "\(name)(\(devID)):Stream(\(stream.streamID)):StreamLatency"
-                    )
+            for stream in HALProber.probeStreams(deviceID, scope: kAudioDevicePropertyScopeOutput) {
+                for (selector, label) in [
+                    (kAudioStreamPropertyLatency, "StreamLatency"),
+                    (kAudioStreamPropertyVirtualFormat, "VirtualFormat"),
+                    (kAudioStreamPropertyPhysicalFormat, "PhysicalFormat"),
+                    (kAudioStreamPropertyIsActive, "StreamActive"),
+                ] {
+                    addListener(objectID: stream.streamID, selector: selector, scope: kAudioObjectPropertyScopeGlobal,
+                                label: "\(name)(\(deviceID)):Stream(\(stream.streamID)):\(label)", isDevice: true)
                 }
             }
         }
     }
 
-    public func stop() {
-        isStopped.store(true, ordering: .releasing)
-        lock.lock()
-        let toRemove = registeredListeners
-        registeredListeners.removeAll()
-        lock.unlock()
-        for (objID, var addr, block) in toRemove {
-            AudioObjectRemovePropertyListenerBlock(objID, &addr, queue, block)
-        }
+    public func stop() { serialized { stopInternal() } }
+
+    var activeListenerCount: Int { serialized { registeredListeners.filter { $0.generation == generation && (!$0.isDevice || $0.deviceGeneration == deviceGeneration) }.count } }
+
+    private func stopInternal() {
+        isStopped = true
+        generation &+= 1
+        removeListeners(devicesOnly: false)
+        watchedDeviceIDs = []
+        watchesAllDevices = false
     }
 
-    private func addListener(
-        objectID: AudioObjectID,
-        selector: AudioObjectPropertySelector,
-        scope: AudioObjectPropertyScope,
-        label: String
-    ) {
-        var addr = HALProber.address(selector, scope: scope)
-        let fmt = formatter
-        let callback = onEvent
+    private func removeListeners(devicesOnly: Bool) {
+        deviceGeneration &+= 1
+        var retained: [Registration] = []
+        for var registration in registeredListeners {
+            if devicesOnly && !registration.isDevice {
+                retained.append(registration)
+                continue
+            }
+            let status = AudioObjectRemovePropertyListenerBlock(
+                registration.objectID, &registration.address, queue, registration.block)
+            // A destroyed HAL object has already discarded its listeners. For other failures,
+            // retain the exact block for retry rather than losing the only removal handle.
+            if status != noErr && status != kAudioHardwareBadObjectError {
+                retained.append(registration)
+            }
+        }
+        registeredListeners = retained
+    }
+
+    private func addListener(objectID: AudioObjectID, selector: AudioObjectPropertySelector,
+                             scope: AudioObjectPropertyScope, label: String, isDevice: Bool) {
+        var address = HALProber.address(selector, scope: scope)
+        guard AudioObjectHasProperty(objectID, &address) else { return }
+        guard !registeredListeners.contains(where: {
+            $0.generation == generation && (!$0.isDevice || $0.deviceGeneration == deviceGeneration)
+                && $0.objectID == objectID && $0.address.mSelector == selector && $0.address.mScope == scope
+        }) else { return }
+        let registeredGeneration = generation
+        let registeredDeviceGeneration = deviceGeneration
         let block: AudioObjectPropertyListenerBlock = { [weak self] count, addresses in
-            guard let self, !self.isStopped.load(ordering: .acquiring) else { return }
-            var selectors: [String] = []
-            for i in 0..<Int(count) {
-                selectors.append(HALProber.fourCC(addresses[i].mSelector))
-            }
+            guard let self, !self.isStopped, self.generation == registeredGeneration,
+                  !isDevice || self.deviceGeneration == registeredDeviceGeneration else { return }
+            let selectors = (0..<Int(count)).map { addresses[$0].mSelector }
             let detail: String
             if objectID == AudioObjectID(kAudioObjectSystemObject) {
-                let defOut = HALProber.getDeviceID(forSystemSelector: kAudioHardwarePropertyDefaultOutputDevice)
-                let defName = HALProber.getString(defOut, selector: kAudioObjectPropertyName).0 ?? "?"
-                let defUID = HALProber.getString(defOut, selector: kAudioDevicePropertyDeviceUID).0 ?? "?"
-                detail = "defaultOut=\(defOut) (\(defName), uid=\(defUID)), totalDevices=\(HALProber.allDeviceIDs().count)"
-            } else if label.contains(":StreamLatency") {
-                let slat = HALProber.getUInt32(objectID, selector: kAudioStreamPropertyLatency).0 ?? 0
-                detail = "streamLat=\(slat)"
+                let defaultID = HALProber.getDeviceID(forSystemSelector: kAudioHardwarePropertyDefaultOutputDevice)
+                let uid = HALProber.getString(defaultID, selector: kAudioDevicePropertyDeviceUID).0 ?? "?"
+                detail = "defaultOut=\(defaultID), uid=\(uid)"
+            } else if selector == kAudioStreamPropertyLatency {
+                let latency = HALProber.getUInt32(objectID, selector: selector).0
+                detail = "streamLat=\(latency.map(String.init) ?? "unknown")"
             } else {
-                let sr = HALProber.getFloat64(objectID, selector: kAudioDevicePropertyNominalSampleRate).0 ?? 0
-                let alive = HALProber.getUInt32(objectID, selector: kAudioDevicePropertyDeviceIsAlive).0 ?? 0
-                let running = HALProber.getUInt32(objectID, selector: kAudioDevicePropertyDeviceIsRunningSomewhere).0 ?? 0
-                let streams = HALProber.probeStreams(objectID, scope: kAudioDevicePropertyScopeOutput)
-                let slat = HALProber.primaryOutputStreamLatency(from: streams) ?? 0
-                let vol = HALProber.getFloat32(objectID, selector: kAudioDevicePropertyVolumeScalar, scope: kAudioDevicePropertyScopeOutput, element: 0).0
-                detail = "sr=\(Int(sr)) alive=\(alive) running=\(running) streamLat=\(slat) vol=\(vol.map { String(format: "%.3f", $0) } ?? "nil")"
+                detail = "object=\(objectID)"
             }
-            guard !self.isStopped.load(ordering: .acquiring) else { return }
-            callback(HALEvent(
-                timestampISO8601: fmt.string(from: Date()),
-                source: label,
-                selector: selectors.joined(separator: ","),
-                detail: detail
-            ))
+            self.onEvent(HALEvent(timestampISO8601: self.formatter.string(from: Date()), source: label,
+                                  selector: selectors.map(HALProber.fourCC).joined(separator: ","), detail: detail,
+                                  objectID: objectID, selectors: selectors))
+            guard !self.isStopped, self.generation == registeredGeneration else { return }
+            // Streams and device objects can be replaced without changing the selected device UID.
+            if selectors.contains(kAudioHardwarePropertyDevices)
+                || selectors.contains(kAudioDevicePropertyStreams)
+                || selectors.contains(kAudioDevicePropertyStreamConfiguration) {
+                self.removeListeners(devicesOnly: true)
+                self.watchDevices()
+            }
         }
-        let status = AudioObjectAddPropertyListenerBlock(objectID, &addr, queue, block)
+        let status = AudioObjectAddPropertyListenerBlock(objectID, &address, queue, block)
         if status == noErr {
-            lock.lock()
-            registeredListeners.append((objectID, addr, block))
-            lock.unlock()
+            registeredListeners.append(Registration(objectID: objectID, address: address, block: block, isDevice: isDevice, generation: registeredGeneration, deviceGeneration: registeredDeviceGeneration))
+        } else {
+            registrationFailures.append(status)
+            onEvent(HALEvent(timestampISO8601: formatter.string(from: Date()), source: "Monitor:RegistrationFailed",
+                             selector: HALProber.fourCC(selector), detail: HALProber.statusString(status),
+                             objectID: objectID, selectors: [selector]))
         }
     }
 }

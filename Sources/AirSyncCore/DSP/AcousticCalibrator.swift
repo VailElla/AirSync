@@ -40,6 +40,8 @@ public enum AcousticCalibrationError: Error, CustomStringConvertible, Sendable {
     case chirpPlaybackFailed(String)
     case insufficientDualPeaks(offset1Count: Int, offset2Count: Int)
     case inconsistentMeasurements(String)
+    case invalidConfiguration
+    case unsupportedMicrophoneFormat
     case cancelled
 
     public var description: String {
@@ -62,6 +64,10 @@ public enum AcousticCalibrationError: Error, CustomStringConvertible, Sendable {
             return "Calibration measurements were inconsistent (\(detail)). Ensure quiet room and both speakers audible."
         case .cancelled:
             return "Acoustic calibration cancelled."
+        case .invalidConfiguration:
+            return "Calibration requires finite delay values, positive ordered probe offsets, and 1–10 bursts."
+        case .unsupportedMicrophoneFormat:
+            return "Calibration requires a live microphone with native-endian Float32 PCM input."
         }
     }
 }
@@ -167,7 +173,9 @@ public enum AcousticCalibrator {
         deltas2Ms: [Double],
         maxConsistencyMs: Double = 8.0
     ) -> TwoOffsetSolveResult? {
-        guard !deltas1Ms.isEmpty, !deltas2Ms.isEmpty else { return nil }
+        guard !deltas1Ms.isEmpty, !deltas2Ms.isEmpty,
+              offset1Ms.isFinite, offset2Ms.isFinite,
+              maxConsistencyMs.isFinite, maxConsistencyMs >= 0 else { return nil }
         let expectedStep = offset2Ms - offset1Ms
         guard expectedStep > 10.0 else { return nil }
 
@@ -231,7 +239,9 @@ public enum AcousticCalibrator {
         deltas3Ms: [Double],
         maxConsistencyMs: Double = 8.0
     ) -> Bool {
-        guard offset3Ms > solved.offset2Ms + 10.0,
+        guard offset3Ms.isFinite, solved.residualErrorMs.isFinite,
+              maxConsistencyMs.isFinite, maxConsistencyMs >= 0,
+              offset3Ms > solved.offset2Ms + 10.0,
               let d3 = consistentMedian(deltas3Ms, maxSpreadMs: maxConsistencyMs),
               d3.isFinite, d3 > 0 else {
             return false
@@ -270,7 +280,7 @@ public enum AcousticCalibrator {
         appendLE(dataBytes)
 
         for s in monoSamples {
-            let clamped = max(-1.0 as Float, min(1.0 as Float, s))
+            let clamped = max(-1.0 as Float, min(1.0 as Float, s.isFinite ? s : 0))
             let int16Val = Int16((clamped * 32767.0).rounded())
             appendLE(int16Val) // L
             appendLE(int16Val) // R
@@ -297,6 +307,25 @@ public enum AcousticCalibrator {
         onProgress: (@Sendable (String) -> Void)? = nil
     ) throws -> AcousticCalibrationResult {
         if isCancelled() { throw AcousticCalibrationError.cancelled }
+        guard currentBaseDelayMs.isFinite, abs(currentBaseDelayMs) <= 3000,
+              amplitude.isFinite, amplitude > 0,
+              offset1Ms.isFinite, offset2Ms.isFinite, offset1Ms > 0,
+              offset2Ms - offset1Ms > 10, offset2Ms <= 1000,
+              (1...10).contains(burstsPerOffset) else {
+            throw AcousticCalibrationError.invalidConfiguration
+        }
+        let amplitude = min(0.30, amplitude)
+        // The caller's generation guard determines whether this request still owns the live offset.
+        defer { setProbeOffsetMs(0) }
+
+        func pause(_ seconds: Double) throws {
+            let deadline = ProcessInfo.processInfo.systemUptime + seconds
+            while ProcessInfo.processInfo.systemUptime < deadline {
+                if isCancelled() { throw AcousticCalibrationError.cancelled }
+                Thread.sleep(forTimeInterval: min(0.01, max(0, deadline - ProcessInfo.processInfo.systemUptime)))
+            }
+            if isCancelled() { throw AcousticCalibrationError.cancelled }
+        }
 
         // 1. Request microphone permission ONLY when user explicitly initiates calibration (cancellable!)
         let authStatus = AVCaptureDevice.authorizationStatus(for: .audio)
@@ -312,10 +341,10 @@ public enum AcousticCalibrator {
                 micGranted.store(ok, ordering: .releasing)
                 micDone.store(true, ordering: .releasing)
             }
-            let authDeadline = Date().addingTimeInterval(20.0)
+            let authDeadline = ProcessInfo.processInfo.systemUptime + 20.0
             while !micDone.load(ordering: .acquiring) {
                 if isCancelled() { throw AcousticCalibrationError.cancelled }
-                if Date() >= authDeadline { break }
+                if ProcessInfo.processInfo.systemUptime >= authDeadline { break }
                 usleep(50_000)
             }
             guard micDone.load(ordering: .acquiring) && micGranted.load(ordering: .acquiring) else {
@@ -328,11 +357,20 @@ public enum AcousticCalibrator {
 
         // 2. Locate built-in microphone (or default input)
         let snap = HALProber.snapshot()
-        guard let micDev = snap.devices.first(where: { $0.uid == "BuiltInMicrophoneDevice" && $0.inputChannels > 0 })
-            ?? snap.devices.first(where: { $0.isDefaultInput && $0.inputChannels > 0 }) else {
+        guard let micDev = snap.devices.first(where: { $0.uid == "BuiltInMicrophoneDevice" && $0.isAlive && $0.inputChannels > 0 })
+            ?? snap.devices.first(where: { $0.isDefaultInput && $0.isAlive && $0.inputChannels > 0 }) else {
             throw AcousticCalibrationError.microphoneNotFound
         }
-        let micSR = micDev.nominalSampleRate > 0 ? micDev.nominalSampleRate : 48_000.0
+        guard let micStream = micDev.streamsInput.first,
+              let micFormat = micStream.virtualFormat,
+              micFormat.formatID == "lpcm", micFormat.isFloat,
+              micFormat.bitsPerChannel == 32, micFormat.channelsPerFrame > 0,
+              (micFormat.formatFlags & kAudioFormatFlagIsBigEndian) == 0,
+              micFormat.bytesPerFrame == 4 * (micFormat.isNonInterleaved ? 1 : micFormat.channelsPerFrame),
+              micFormat.sampleRate.isFinite, (8_000...384_000).contains(micFormat.sampleRate) else {
+            throw AcousticCalibrationError.unsupportedMicrophoneFormat
+        }
+        let micSR = micFormat.sampleRate
 
         // 3. Build temporary WAV file for external `/usr/bin/afplay` playback (separate PID -> tapped!)
         let chirpSR = 48_000.0
@@ -366,34 +404,45 @@ public enum AcousticCalibrator {
         // 4. Open temporary microphone IOProc (closed unconditionally in `defer`!)
         let recordSeconds = 1.45
         let box = MicCaptureBox(maxSamples: Int(micSR * recordSeconds))
-        let clientPtr = Unmanaged.passUnretained(box).toOpaque()
+        let clientPtr = Unmanaged.passRetained(box).toOpaque()
         var micProcID: AudioDeviceIOProcID?
         let cSt = AudioDeviceCreateIOProcID(micDev.objectID, calMicIOProc, clientPtr, &micProcID)
         guard cSt == noErr, let validMicProc = micProcID else {
+            Unmanaged<MicCaptureBox>.fromOpaque(clientPtr).release()
             throw AcousticCalibrationError.microphoneStartFailed(cSt)
         }
+        defer {
+            box.active.store(false, ordering: .sequentiallyConsistent)
+            AudioDeviceStop(micDev.objectID, validMicProc)
+            let destroyStatus = AudioDeviceDestroyIOProcID(micDev.objectID, validMicProc)
+            if destroyStatus == noErr {
+                Unmanaged<MicCaptureBox>.fromOpaque(clientPtr).release()
+            } else {
+                // Never free clientData while HAL may still call it. The inactive context is
+                // intentionally retained on an OS teardown failure, and the failure is visible.
+                onProgress?("Microphone IOProc teardown failed: \(HALProber.statusString(destroyStatus)); inactive callback context retained for safety.")
+            }
+        }
+        if isCancelled() { throw AcousticCalibrationError.cancelled }
         let sSt = AudioDeviceStart(micDev.objectID, validMicProc)
         guard sSt == noErr else {
-            AudioDeviceDestroyIOProcID(micDev.objectID, validMicProc)
             throw AcousticCalibrationError.microphoneStartFailed(sSt)
-        }
-        defer {
-            AudioDeviceStop(micDev.objectID, validMicProc)
-            AudioDeviceDestroyIOProcID(micDev.objectID, validMicProc)
-            // Always clear probe offset on exit unless caller applies calibrated value immediately after
         }
 
         func captureBursts(probeOffsetMs: Double) throws -> [Double] {
             if isCancelled() { throw AcousticCalibrationError.cancelled }
             setProbeOffsetMs(probeOffsetMs)
             // Wait 120 ms for raised-cosine delay crossfade to finish settling
-            Thread.sleep(forTimeInterval: 0.12)
+            try pause(0.12)
 
             var deltas: [Double] = []
             let minSep = max(25.0, min(abs(probeOffsetMs) * 0.40, 38.0))
 
             for b in 1...max(1, burstsPerOffset) {
                 if isCancelled() { throw AcousticCalibrationError.cancelled }
+                guard HALProber.getASBD(micStream.streamID, selector: kAudioStreamPropertyVirtualFormat) == micFormat else {
+                    throw AcousticCalibrationError.unsupportedMicrophoneFormat
+                }
                 box.arm()
 
                 let proc = Process()
@@ -411,19 +460,20 @@ public enum AcousticCalibrator {
                 func terminateAndReap(_ p: Process) {
                     if p.isRunning {
                         p.terminate()
-                        let killDeadline = Date().addingTimeInterval(0.3)
-                        while p.isRunning && Date() < killDeadline {
+                        let killDeadline = ProcessInfo.processInfo.systemUptime + 0.3
+                        while p.isRunning && ProcessInfo.processInfo.systemUptime < killDeadline {
                             usleep(10_000)
                         }
                         if p.isRunning {
                             kill(p.processIdentifier, SIGKILL)
                         }
                     }
-                    p.waitUntilExit()
+                    // Foundation reaps Process asynchronously. Never block this cancellation path
+                    // in waitUntilExit() if the OS is delayed in delivering process termination.
                 }
 
-                let deadline = Date().addingTimeInterval(recordSeconds)
-                while Date() < deadline {
+                let deadline = ProcessInfo.processInfo.systemUptime + recordSeconds
+                while ProcessInfo.processInfo.systemUptime < deadline {
                     if isCancelled() {
                         terminateAndReap(proc)
                         _ = box.finishAndCopy()
@@ -431,9 +481,17 @@ public enum AcousticCalibrator {
                     }
                     usleep(10_000)
                 }
+                let playbackFinished = !proc.isRunning
                 terminateAndReap(proc)
 
                 let recording = box.finishAndCopy()
+                if isCancelled() { throw AcousticCalibrationError.cancelled }
+                guard playbackFinished, proc.terminationStatus == 0 else {
+                    throw AcousticCalibrationError.chirpPlaybackFailed("afplay failed or exceeded its capture window")
+                }
+                guard HALProber.getASBD(micStream.streamID, selector: kAudioStreamPropertyVirtualFormat) == micFormat else {
+                    throw AcousticCalibrationError.unsupportedMicrophoneFormat
+                }
                 let peaks = AcousticCorrelator.correlate(
                     recording: recording,
                     template: chirpTemplateMic,
@@ -457,7 +515,7 @@ public enum AcousticCalibrator {
                 }
 
                 if b < burstsPerOffset {
-                    Thread.sleep(forTimeInterval: 0.25)
+                    try pause(0.25)
                 }
             }
             return deltas
@@ -494,6 +552,7 @@ public enum AcousticCalibrator {
             }
         }
 
+        if isCancelled() { throw AcousticCalibrationError.cancelled }
         let newBase = currentBaseDelayMs + solved.suggestedTrimDeltaMs
         return AcousticCalibrationResult(
             previousBaseDelayMs: currentBaseDelayMs,
