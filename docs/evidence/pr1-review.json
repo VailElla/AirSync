@@ -1,0 +1,197 @@
+{
+  "schemaVersion": 1,
+  "reviewedPR": "https://github.com/VailElla/AirSync/pull/1",
+  "recordedAt": "2026-11-28T14:25:03.243989+08:00",
+  "baselineCommit": "f04cb8cb53035995ec64c7791c2d2a0699d41c4a",
+  "verifiedSourceCommit": "b6951130cbcfb12f058ca53bb3171f556b499299",
+  "testedMergeCommit": "de981f4a575e2b697ab60fa043e57575f8a86416",
+  "documentationCommitNote": "This report is added after source verification; it does not modify Sources, Tests, tools or CI.",
+  "architecturePreserved": [
+    "Apple native HomePod output",
+    "device-scoped Process Tap",
+    "P1-B decoupled ring and local output",
+    "PI/Hermite ASRC/gain mathematics"
+  ],
+  "ci": {
+    "evidenceTag": "MACOS_CI",
+    "runID": 46116012148,
+    "url": "https://github.com/VailElla/AirSync/actions/runs/46116012148",
+    "jobID": 140889912305,
+    "status": "PASS",
+    "environment": {
+      "os": "macOS 15.8.2",
+      "architecture": "arm64",
+      "swift": "6.1.2",
+      "runner": "GitHub macos-15-arm64"
+    },
+    "releaseBuild": "PASS",
+    "releaseTests": {
+      "discovered": 110,
+      "passed": 109,
+      "skipped": 1,
+      "failed": 0,
+      "skipReason": "RT callback benchmark is executed separately with AIRSYNC_RUN_RT_BENCHMARK=1"
+    },
+    "threadSanitizer": {
+      "selected": 109,
+      "passed": 108,
+      "skipped": 1,
+      "failed": 0,
+      "raceReports": 0,
+      "excludedTest": "DSPUnitTests.testClockDrift60MinPositiveAndNegativeDrift",
+      "exclusionReason": "Single-thread positive/negative long drift simulation is covered by full Release tests; all concurrency and remaining tests run with TSAN"
+    },
+    "pythonTests": {
+      "passed": 28,
+      "failed": 0
+    },
+    "cliSmoke": {
+      "invalidInputCasesPassed": 9,
+      "helpCommandsPassed": 2,
+      "readOnlyHALSnapshot": "PASS"
+    },
+    "applicationBundleBuild": "PASS",
+    "strictCodesignVerification": "PASS",
+    "sourceCompilerWarnings": 0,
+    "artifact": {
+      "id": 15251373613,
+      "name": "airsync-ci-evidence",
+      "url": "https://github.com/VailElla/AirSync/actions/runs/46116012148/artifacts/15251373613",
+      "zipSHA256": "0eb03374e481aee41d980a680a55a315a32f042be1caee1d242fb30d94cc5dad"
+    }
+  },
+  "performance": {
+    "baselineCommit": "f04cb8cb53035995ec64c7791c2d2a0699d41c4a",
+    "pairsPerWorkload": 7,
+    "comparison": "Warmup then alternating baseline/candidate order on the same runner",
+    "simulation": {
+      "evidenceTag": "SIMULATED",
+      "workload": "3600-second deterministic legacy-jitter workload",
+      "cpuPairedMedianRatio": 0.9333161564598449,
+      "wallPairedMedianRatio": 0.9335476386214385,
+      "allSevenCPUPairsFaster": true,
+      "underruns": 0,
+      "overruns": 0,
+      "simulatedReconnectCyclesPassed": 12
+    },
+    "callback": {
+      "evidenceTag": "SIMULATED_CALLBACK",
+      "workloadID": "p1b-callback-v1",
+      "cpuPairedMedianRatio": 0.9567618324340714,
+      "wallPairedMedianRatio": 0.9568034633193011,
+      "allSevenCPUPairsFaster": true,
+      "sampleRate": 48000,
+      "producerFrames": 128,
+      "consumerFrames": 512,
+      "consumerCallbacksPerRun": 60000,
+      "producerCallbacksPerRun": 240002,
+      "underruns": 0,
+      "overruns": 0,
+      "sampledRenderedSignalMatches": true,
+      "signalComparisonScope": "One changing sample per block contributes to checksum; final block RMS/stereo symmetry and complete callback/error counters also checked. Not a full PCM bit-for-bit comparison."
+    },
+    "separateBipolarSimulation": {
+      "clockDriftPPM": 50,
+      "consumerJitterMaxMs": 0.1499995133606716,
+      "consumerJitterMinMs": -0.14999860085081274,
+      "disconnectReconnectCyclesPassed": 12,
+      "evidenceTag": "SIMULATED",
+      "fillErrorMaxMs": 0.2857243643343139,
+      "fillErrorP50Ms": 0.0751644520950189,
+      "fillErrorP95Ms": 0.16292944635069753,
+      "halDriftBypassVerified": true,
+      "jitterMode": "bipolar",
+      "jitterPeakMs": 0.15,
+      "maxAppliedPitchShiftPPM": 223.0294373746222,
+      "overruns": 0,
+      "producerJitterMaxMs": 0.04999999145511538,
+      "producerJitterMinMs": -0.049999982770532365,
+      "sampleRate": 48000,
+      "simulatedDurationSeconds": 3600,
+      "steadyStatePitchShiftPPM": 50.387053548206495,
+      "targetDelayMs": 25,
+      "underruns": 0
+    },
+    "observedRegressionInMeasuredWorkloads": false,
+    "interpretation": "No regression was observed in these workloads. This is not proof of unchanged end-to-end startup latency, sound quality, hardware scheduling, power or every device configuration.",
+    "rawData": "docs/evidence/pr1-dsp-performance.json"
+  },
+  "historicalEvidence": {
+    "preserved": true,
+    "reusedAsCurrentPass": false,
+    "limitation": "Original single-offset acoustic gaps do not uniquely determine signed residuals or speaker labels; historical acoustic/drift/extra-latency conclusions require revalidation."
+  },
+  "physicalValidation": {
+    "evidenceTag": "NOT_VERIFIED",
+    "executionChannelAvailable": false,
+    "reason": "Current executor is Linux; GitHub macOS CI has no access to the user Mac/LAN HomePods.",
+    "pending": [
+      "actual native-picker AX timing and layout",
+      "two HomePods/other AirPlay/same-name/UID-rebuild target matrix",
+      "current-revision 60-minute acoustic soak and sound quality",
+      "actual device CPU/RSS and startup latency",
+      "ten physical disconnect/reconnect cycles",
+      "physical sleep/wake",
+      "real hardware volume/mute and system alert behavior",
+      "TCC denial and driver cleanup failures on actual devices"
+    ]
+  },
+  "platformBoundaries": [
+    "An AX/CoreAudio operation already submitted to the OS cannot be forcibly revoked with the public APIs used here.",
+    "Unconfirmed AX writes block later automatic receiver writes; cancelled requests cannot reopen system UI.",
+    "Failed IOProc destruction retains an inactive context to prevent use-after-free and reports failure; this is not a claim of zero resource retention under a broken driver."
+  ],
+  "resolvedVerificationFailures": [
+    {
+      "runID": 46114679415,
+      "commit": "7bb08234ebfdd0ac3790b6c6f8506ccc49b48e70",
+      "reason": "Swift 6 async CLI semaphore waits and missing Sendable annotation",
+      "fixedBy": "f605e4fb26e7c7738eb5e4fa0adff3b5cfd44b4d"
+    },
+    {
+      "runID": 46115038345,
+      "commit": "f605e4fb26e7c7738eb5e4fa0adff3b5cfd44b4d",
+      "reason": "Observed callback CPU +5.12% despite CI tolerance gate",
+      "fixedBy": "6768c7e5f0dfb4e04f591c2d3d71b42d0e89ca5c",
+      "fix": "Equivalent contiguous-span ring copies; final measured CPU improved without weakening synchronization"
+    },
+    {
+      "runID": 46115837915,
+      "commit": "6768c7e5f0dfb4e04f591c2d3d71b42d0e89ca5c",
+      "reason": "Swift compiler type-check timeout in new test fixture expression",
+      "fixedBy": "b6951130cbcfb12f058ca53bb3171f556b499299"
+    }
+  ],
+  "files": [
+    {
+      "path": "docs/evidence/pr1-dsp-performance.json",
+      "bytes": 28760,
+      "sha256": "f8009572d0f2ff053b9e6f17cd47d32c3bc74fe3ff5cca535fa46bf5b03475fe"
+    },
+    {
+      "path": "docs/evidence/pr1-ci/job.log",
+      "bytes": 145937,
+      "sha256": "40434039d60afb817bfbec8713d30b85d763f0f84758be7326bf195988a54fc0"
+    },
+    {
+      "path": "docs/evidence/pr1-ci/release-build.log",
+      "bytes": 571,
+      "sha256": "a7764fd20d371dde9c5324e7d14057b2a3e87b279995a794abd1eda7f1475774"
+    },
+    {
+      "path": "docs/evidence/pr1-ci/release-tests.log",
+      "bytes": 31805,
+      "sha256": "2c9c8398ab350bf70c43ec7869f24d176d14ffc7af37b3031ac9d1e2651fa0e1"
+    },
+    {
+      "path": "docs/evidence/pr1-ci/thread-sanitizer.log",
+      "bytes": 33670,
+      "sha256": "da9906d7a57e8ea6d51b1d65c82248db595c894a8bc408d7aa533775675491f7"
+    },
+    {
+      "path": "docs/evidence/pr1-ci/tooling-tests.log",
+      "bytes": 4636,
+      "sha256": "2ddecf3d459b447365ae4b22375ffb14a36a5a9a70ab5bf06d7f541bd302ef87"
+    }
+  ]
+}

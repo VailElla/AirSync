@@ -35,7 +35,22 @@
 
 本轮执行环境为 Linux，未取得用户 Mac/局域网 HomePod 的可调用执行通道。因此，原有 `docs/evidence/real-*.json` 是历史基线，不能证明本次提交的真实切换、音质或同步指标已经通过。CI 不伪造 HomePod，也不打开麦克风。
 
-当前 CI 与性能结果见 [PR #1](https://github.com/VailElla/AirSync/pull/1) 和该提交的 Actions 日志。完成验证后，将确切提交、测试数量、原始数据和运行链接写入 `docs/evidence/pr1-review.json`。
+已验证源码提交：[`b6951130`](https://github.com/VailElla/AirSync/commit/b6951130cbcfb12f058ca53bb3171f556b499299)。[完整 CI 运行](https://github.com/VailElla/AirSync/actions/runs/46116012148) 在 macOS 15.8.2 arm64、Swift 6.1.2 上通过。确切提交、证据范围及校验和见 [pr1-review.json](evidence/pr1-review.json)，原始性能数据见 [pr1-dsp-performance.json](evidence/pr1-dsp-performance.json)，原始日志保存在 [pr1-ci](evidence/pr1-ci)。本报告与证据文件是在源码验证后追加，不改变已测源码。
+
+| 验证项 | 本轮结果 | 证据分类 |
+|---|---|---|
+| 全部 Release 目标编译 | 通过，无源码编译 warning | `MACOS_CI` |
+| Release 测试 | 109 项执行通过；1 项 callback 基准在单独阶段执行 | `MACOS_CI` / 模拟测试 |
+| Thread Sanitizer | 108 项执行通过，无 race 报告；单线程长期漂移由 Release 覆盖，callback 基准单独执行 | `MACOS_CI` |
+| Python 验证门禁 | 28 项通过 | `SIMULATED` |
+| CLI 错误路径 | 9 项非零退出检查通过；help 与只读 HAL 快照正常 | `MACOS_CI` |
+| 应用打包与 strict codesign | 通过 | `MACOS_CI` |
+| 60 分钟模拟，7 对交错 CPU 比值中位数 | **0.933316，降低 6.67%**；7 对均低于基线，零 UR/OR，12 次模拟重连 | `SIMULATED` |
+| 生产 P1-B C callback，7 对交错 CPU 比值中位数 | **0.956762，降低 4.32%**；7 对均低于基线，信号抽样检查一致，零 UR/OR | `SIMULATED_CALLBACK` |
+| 独立双向 jitter / +50 ppm 模拟 | 填充误差 P95 **0.162929 ms**，零 UR/OR；此数值不是声学到达误差 | `SIMULATED` |
+| 当前版本 HomePod 真机验收 | 未执行 | `NOT_VERIFIED` |
+
+前一轮曾测得 callback CPU 增加 5.12%，没有把宽容差门禁通过当作“无回退”。连续区间复制优化后，上述最终同机测量已不再观察到该回退。结论仅适用于已测工作负载，不外推为所有真机、端到端启动或功耗的保证。
 
 ### Accessibility 的平台限制
 
