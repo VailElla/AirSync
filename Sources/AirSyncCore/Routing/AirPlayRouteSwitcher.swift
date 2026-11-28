@@ -172,7 +172,7 @@ public struct AirPlayRouteTarget: Sendable {
         BonjourAirPlayDevice.mergingInterfaces(liveDevices?() ?? discoveredDevices)
     }
 
-    var validationError: String? {
+    public var validationError: String? {
         guard device.isHomePod else { return "The selected receiver is not identified as a HomePod." }
         guard device.deviceID != nil else { return "The selected HomePod did not advertise a stable device ID. Automatic switching cannot verify its identity." }
         guard liveDevices != nil || ProcessInfo.processInfo.systemUptime - snapshotTime < 30 else {
@@ -417,12 +417,31 @@ public enum AirPlayRouteSwitcher {
                                      cancellation: RouteSwitchCancellation = RouteSwitchCancellation(),
                                      promptAccessibilityIfNeeded: Bool = true,
                                      onLog: (@Sendable (String) -> Void)? = nil) async -> AirPlayRouteSwitchResult {
+        await resolveHomePodRoute(target: target, cancellation: cancellation,
+                                  promptAccessibilityIfNeeded: promptAccessibilityIfNeeded,
+                                  allowSelection: true, openPickerIfNeeded: true, onLog: onLog)
+    }
+
+    /// Observe the selected row and live AirPlay output without selecting a receiver or prompting for access.
+    public static func confirmHomePod(target: AirPlayRouteTarget,
+                                     cancellation: RouteSwitchCancellation = RouteSwitchCancellation(),
+                                     openPickerIfNeeded: Bool = true) async -> AirPlayRouteSwitchResult {
+        await resolveHomePodRoute(target: target, cancellation: cancellation,
+                                  promptAccessibilityIfNeeded: false, allowSelection: false,
+                                  openPickerIfNeeded: openPickerIfNeeded, onLog: nil)
+    }
+
+    private static func resolveHomePodRoute(target: AirPlayRouteTarget, cancellation: RouteSwitchCancellation,
+                                            promptAccessibilityIfNeeded: Bool, allowSelection: Bool, openPickerIfNeeded: Bool,
+                                            onLog: (@Sendable (String) -> Void)?) async -> AirPlayRouteSwitchResult {
         requests.begin(cancellation)
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 switchQueue.async {
                     let result = switchHomePodSync(target: target, cancellation: cancellation,
-                                                  promptAccessibilityIfNeeded: promptAccessibilityIfNeeded, onLog: onLog)
+                                                  promptAccessibilityIfNeeded: promptAccessibilityIfNeeded,
+                                                  allowSelection: allowSelection, openPickerIfNeeded: openPickerIfNeeded,
+                                                  onLog: onLog)
                     requests.finish(cancellation)
                     continuation.resume(returning: cancellation.isCancelled ? .cancelled : result)
                 }
@@ -431,19 +450,38 @@ public enum AirPlayRouteSwitcher {
     }
 
     private static func switchHomePodSync(target: AirPlayRouteTarget, cancellation: RouteSwitchCancellation,
-                                         promptAccessibilityIfNeeded: Bool, onLog: (@Sendable (String) -> Void)?) -> AirPlayRouteSwitchResult {
+                                         promptAccessibilityIfNeeded: Bool, allowSelection: Bool, openPickerIfNeeded: Bool,
+                                         onLog: (@Sendable (String) -> Void)?) -> AirPlayRouteSwitchResult {
         guard !cancellation.isCancelled else { return .cancelled }
-        guard drainPendingSelection(cancellation: cancellation) else { return .failed(AirPlayRouteSwitchError.previousSelectionUnsettled.description) }
+        guard drainPendingSelection(allowNavigation: openPickerIfNeeded, cancellation: cancellation) else {
+            return .failed(AirPlayRouteSwitchError.previousSelectionUnsettled.description)
+        }
         guard !cancellation.isCancelled else { return .cancelled }
         if let error = target.validationError { return .failed(error) }
         let name = target.device.name
+        if !allowSelection && activeAirPlayDefaultOutputUID() == nil {
+            return .failed(AirPlayRouteSwitchError.routeNotConfirmed.description)
+        }
         // HAL uses a generic reusable AirPlay endpoint on current macOS. Never select first(AirPlay)
         // or accept any active AirPlay device, including a preferred UID from a previous receiver.
         guard isAccessibilityTrusted(prompt: promptAccessibilityIfNeeded) else {
             return cancellation.isCancelled ? .cancelled : .needsAccessibilityPermission(targetName: name)
         }
+        if !allowSelection {
+            let stage = RouteSwitchStage(timeout: 2.0, isCancelled: { cancellation.isCancelled })
+            for bundleID in ["com.apple.systempreferences", "com.apple.controlcenter"] {
+                if let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
+                    let element = AXUIElementCreateApplication(app.processIdentifier)
+                    if let uid = confirmRoute(in: element, target: target, stage: stage, timeout: 0.8) {
+                        return .alreadyActive(deviceUID: uid)
+                    }
+                }
+            }
+            if !openPickerIfNeeded { return .failed(AirPlayRouteSwitchError.routeNotConfirmed.description) }
+        }
         onLog?(L10n.fmt(.routeActivatingViaCCLogFormat, name))
-        let controlCenter = switchViaControlCenter(target: target, cancellation: cancellation, onLog: onLog)
+        let controlCenter = switchViaControlCenter(target: target, cancellation: cancellation,
+                                                   onLog: onLog, allowSelection: allowSelection)
         guard !cancellation.isCancelled else { return .cancelled }
         if let uid = controlCenter.uid {
             return controlCenter.alreadySelected ? .alreadyActive(deviceUID: uid) : .switchedViaControlCenter(deviceUID: uid, targetName: name)
@@ -454,7 +492,8 @@ public enum AirPlayRouteSwitcher {
             return .failed(controlCenter.ambiguous ? "The output selector contains multiple matching receiver rows." : L10n.fmt(.routeAutoSwitchFailedFormat, name))
         }
         onLog?(L10n.fmt(.routeFallbackToSettingsLogFormat, name))
-        let settings = switchViaSystemSettings(target: target, cancellation: cancellation, onLog: onLog)
+        let settings = switchViaSystemSettings(target: target, cancellation: cancellation,
+                                               onLog: onLog, allowSelection: allowSelection)
         guard !cancellation.isCancelled else { return .cancelled }
         if let uid = settings.uid {
             return settings.alreadySelected ? .alreadyActive(deviceUID: uid) : .switchedViaSystemSettings(deviceUID: uid, targetName: name)
@@ -515,7 +554,7 @@ public enum AirPlayRouteSwitcher {
     }
 
     private static func switchViaSystemSettings(target: AirPlayRouteTarget, cancellation: RouteSwitchCancellation,
-                                               onLog: (@Sendable (String) -> Void)?) -> RouteUIOutcome {
+                                               onLog: (@Sendable (String) -> Void)?, allowSelection: Bool) -> RouteUIOutcome {
         let stage = RouteSwitchStage(timeout: 12.75, isCancelled: { cancellation.isCancelled })
         guard !stage.hasExpired, let url = URL(string: "x-apple.systempreferences:com.apple.Sound-Settings.extension") else { return RouteUIOutcome() }
         let deadline = stage.deadline
@@ -534,7 +573,8 @@ public enum AirPlayRouteSwitcher {
             if selectedState(tab, stage) != true { _ = performAction(tab, kAXPressAction, stage); stage.pause(0.25) }
         }
         // Do not terminate System Settings: running state is not ownership of the user's process.
-        return selectAndConfirm(in: appElement, target: target, searchSeconds: 3.0, stage: stage) {
+        return selectAndConfirm(in: appElement, target: target, searchSeconds: 3.0, stage: stage,
+                                allowSelection: allowSelection) {
             onLog?(L10n.fmt(.routeSelectedSettingsRowLogFormat, target.device.name))
         }
     }

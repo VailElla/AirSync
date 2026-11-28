@@ -18,6 +18,16 @@ public enum RoutingMode: String, Codable, Sendable, CaseIterable {
     case p2MutedFanOut
 }
 
+/// Listening modes that keep HomePod selected as the system output.
+public enum OutputListeningMode: String, Codable, CaseIterable, Sendable {
+    /// The local bridge plays without the additional alignment delay. HomePod stays muted.
+    case macOnlyPassthrough
+    /// Acoustically time-aligned Mac + HomePod simultaneous dual-speaker playback.
+    case dualSync
+    /// Apple native HomePod output with the local bridge stopped.
+    case homePodOnly
+}
+
 public struct DualOutputConfig: Codable, Sendable, Equatable {
     public var mode: RoutingMode
     public var homepodUID: String
@@ -38,6 +48,8 @@ public struct DualOutputConfig: Codable, Sendable, Equatable {
     /// When true (default for headless CLI), stopping restores pre-session Mac hardware volume.
     /// GUI apps with explicit system volume controls pass false so user-adjusted listening levels persist.
     public var restoreLocalHardwareOnStop: Bool
+    /// Bypass the alignment delay and mute HomePod. Missing values in older configurations mean false.
+    public var zeroDelayLocalPassthrough: Bool?
     public var silenceTCCThresholdCallbacks: Int
 
     public init(
@@ -53,6 +65,7 @@ public struct DualOutputConfig: Codable, Sendable, Equatable {
         followSystemVolume: Bool = true,
         initialLocalVolumeOffset: Float = 0.0,
         restoreLocalHardwareOnStop: Bool = true,
+        zeroDelayLocalPassthrough: Bool = false,
         silenceTCCThresholdCallbacks: Int = 250
     ) {
         self.mode = mode
@@ -67,6 +80,7 @@ public struct DualOutputConfig: Codable, Sendable, Equatable {
         self.followSystemVolume = followSystemVolume
         self.initialLocalVolumeOffset = initialLocalVolumeOffset
         self.restoreLocalHardwareOnStop = restoreLocalHardwareOnStop
+        self.zeroDelayLocalPassthrough = zeroDelayLocalPassthrough ? true : nil
         self.silenceTCCThresholdCallbacks = silenceTCCThresholdCallbacks
     }
 }
@@ -99,6 +113,7 @@ public struct DualOutputTelemetry: Codable, Sendable {
     public let localVolume: Float
     public let localMuted: Bool
     public let followSystemVolume: Bool
+    public let zeroDelayLocalPassthrough: Bool?
 }
 
 public enum DualOutputError: Error, CustomStringConvertible, Sendable {
@@ -112,6 +127,8 @@ public enum DualOutputError: Error, CustomStringConvertible, Sendable {
     case routeChanged
     case monitoringFailed
     case cleanupFailed
+    case homePodMuteUnavailable
+    case listeningModeUnavailable
     case unsupportedFormat(String)
     case invalidConfiguration(String)
 
@@ -125,8 +142,10 @@ public enum DualOutputError: Error, CustomStringConvertible, Sendable {
         case .invalidAggregateLayout(let e, let a): return "Aggregate buffer layout mismatch (expected \(e), got \(a))"
         case .cancelled: return "Startup cancelled by stop request"
         case .routeChanged: return "The selected HomePod is no longer the confirmed system output"
-        case .cleanupFailed: return "The audio driver failed to release a previous IOProc; restart AirSync before starting another session"
+        case .cleanupFailed: return "The previous audio session could not be cleaned up. Check HomePod mute and restart AirSync."
         case .monitoringFailed: return "Failed to register required audio route listeners"
+        case .homePodMuteUnavailable: return "Could not confirm the HomePod mute change"
+        case .listeningModeUnavailable: return "Listening modes can only change during playback outside calibration"
         case .unsupportedFormat(let detail): return "Unsupported audio format: \(detail)"
         case .invalidConfiguration(let detail): return "Invalid dual-output configuration: \(detail)"
         }
@@ -977,6 +996,63 @@ public final class DualOutputEngine: @unchecked Sendable {
         enqueueAlignmentUpdate(baseDelayMs: baseDelayMs, manualTrimMs: manualTrimMs, completion: completion)
     }
 
+    /// Probe the active route on the control queue and acknowledge only a realizable reset.
+    public func applyAutoHALDelay(completion: @escaping @Sendable (DualOutputTelemetry?) -> Void) {
+        let session = sessionEpoch.current
+        let pipeline = pipelineEpoch.current
+        controlQueue.async { [weak self] in
+            guard let self, self.sessionEpoch.matches(session), self.pipelineEpoch.matches(pipeline),
+                  self.sessionCanContinue, self.currentState == .active,
+                  self.refreshAlignmentFromHAL(preserveAcousticOffset: false, resetManualTrim: true) else {
+                completion(nil)
+                return
+            }
+            completion(self.telemetrySnapshot())
+        }
+    }
+
+    /// Keep the current route and change the alignment delay only after the hardware mute is confirmed.
+    public func setZeroDelayLocalPassthrough(
+        _ enabled: Bool,
+        completion: @escaping @Sendable (Result<DualOutputTelemetry, DualOutputError>) -> Void
+    ) {
+        let session = sessionEpoch.current
+        let pipeline = pipelineEpoch.current
+        controlQueue.async { [weak self] in
+            guard let self, self.sessionEpoch.matches(session), self.pipelineEpoch.matches(pipeline),
+                  self.sessionCanContinue else { completion(.failure(.cancelled)); return }
+            let state = self.currentState
+            let (config, ctx, follower, rate) = self.stateLock.withLock {
+                (self.config, self.rtContext, self.volumeFollower, self.sampleRate)
+            }
+            guard state == .active || state == .awaitingTCC || state == .tccDenied,
+                  let config, let ctx, let follower else {
+                completion(.failure(.listeningModeUnavailable))
+                return
+            }
+            guard (try? self.verifySelectedRoute(config: config, homepodID: self.homepodDeviceID,
+                                                localID: self.localDeviceID)) != nil else {
+                completion(.failure(.routeChanged))
+                return
+            }
+            guard follower.setPrimarySilencedForLocalOnly(enabled) else {
+                completion(.failure(.homePodMuteUnavailable))
+                return
+            }
+            guard self.sessionCanContinue, self.routeEpoch.matches(self.activeRouteEpoch) else {
+                completion(.failure(.routeChanged))
+                return
+            }
+            // The follower's callback can also update the volume balance under stateLock.
+            let applied = self.stateLock.withLock {
+                self.config?.zeroDelayLocalPassthrough = enabled ? true : nil
+                return self.config ?? config
+            }
+            self.applyDelayTargets(cfg: applied, ctx: ctx, sampleRate: rate)
+            completion(.success(self.telemetrySnapshot()))
+        }
+    }
+
     private func enqueueAlignmentUpdate(baseDelayMs: Double?, manualTrimMs: Double?,
                                         completion: (@Sendable (DualOutputTelemetry?) -> Void)?) {
         let session = sessionEpoch.current
@@ -1055,6 +1131,7 @@ public final class DualOutputEngine: @unchecked Sendable {
         controlQueue.async { [weak self] in
             guard let self else { return }
             self.stateLock.lock()
+            guard self.config?.zeroDelayLocalPassthrough != true else { self.stateLock.unlock(); return }
             if value > 0.001 {
                 self.config?.localMuted = false
             }
@@ -1069,6 +1146,7 @@ public final class DualOutputEngine: @unchecked Sendable {
         controlQueue.async { [weak self] in
             guard let self else { return }
             self.stateLock.lock()
+            guard self.config?.zeroDelayLocalPassthrough != true else { self.stateLock.unlock(); return }
             self.config?.localMuted = muted
             let vf = self.volumeFollower
             self.stateLock.unlock()
@@ -1179,7 +1257,8 @@ public final class DualOutputEngine: @unchecked Sendable {
             }
             let primaryMuted = vf?.isPrimaryMuted ?? false
             let localMutedHW = vf?.isLocalMuted ?? false
-            if cfg.localMuted || localMutedHW || cfg.localGain < 0.05 || primaryMuted {
+            let localOnly = cfg.zeroDelayLocalPassthrough == true
+            if localOnly || cfg.localMuted || localMutedHW || cfg.localGain < 0.05 || primaryMuted {
                 completion(.failure(AcousticCalibrationError.localMutedOrZeroGain))
                 return
             }
@@ -1470,7 +1549,8 @@ public final class DualOutputEngine: @unchecked Sendable {
             primaryMuted: vf?.isPrimaryMuted ?? false,
             localVolume: vf?.currentLocalVolume ?? 0.0,
             localMuted: (cfg?.localMuted ?? false) || (vf?.isLocalMuted ?? false),
-            followSystemVolume: cfg?.followSystemVolume ?? true
+            followSystemVolume: cfg?.followSystemVolume ?? true,
+            zeroDelayLocalPassthrough: ctx == nil ? nil : cfg?.zeroDelayLocalPassthrough
         )
     }
 
@@ -1598,17 +1678,21 @@ public final class DualOutputEngine: @unchecked Sendable {
         }
     }
 
+    /// Total delay includes the P1-B ring. Bypassing the alignment line leaves its fill target intact.
+    static func playbackDelayTargets(config: DualOutputConfig, sampleRate: Double,
+                                     probeOffsetMs: Double = 0) -> (localMs: Double, homepodMs: Double) {
+        if config.zeroDelayLocalPassthrough == true {
+            return (minimumLocalDelayMs(mode: config.mode, sampleRate: sampleRate), 0)
+        }
+        return splitSignedDelay(mode: config.mode,
+                                signedDelayMs: config.initialDelayMs + config.manualTrimMs + probeOffsetMs)
+    }
+
     private func applyDelayTargets(cfg: DualOutputConfig, ctx: RTContext, sampleRate: Double) {
-        stateLock.lock()
-        let probeOffset = calibrationProbeOffsetMs
-        stateLock.unlock()
-        let signedMs = cfg.initialDelayMs + cfg.manualTrimMs + probeOffset
-        let (localMs, hpMs) = Self.splitSignedDelay(mode: cfg.mode, signedDelayMs: signedMs)
-        let ringMs = (cfg.mode == .p1DecoupledRing)
-            ? ((ctx.driftController?.config.targetFillFrames ?? 0) / max(1.0, sampleRate) * 1000.0)
-            : 0.0
-        let localDLMs = max(0.0, localMs - ringMs)
-        ctx.delayLineLocal.setTargetDelaySamples(localDLMs * sampleRate / 1000.0)
+        let probeOffset = stateLock.withLock { calibrationProbeOffsetMs }
+        let (localMs, hpMs) = Self.playbackDelayTargets(config: cfg, sampleRate: sampleRate, probeOffsetMs: probeOffset)
+        let ringMs = Self.minimumLocalDelayMs(mode: cfg.mode, sampleRate: sampleRate)
+        ctx.delayLineLocal.setTargetDelaySamples(max(0, localMs - ringMs) * sampleRate / 1000.0)
         ctx.delayLineHomePod?.setTargetDelaySamples(hpMs * sampleRate / 1000.0)
     }
 
@@ -1998,8 +2082,7 @@ public final class DualOutputEngine: @unchecked Sendable {
             throw DualOutputError.invalidConfiguration("Effective delay is outside this route's realizable range")
         }
         // 3. Allocate RTContext (pre-allocated delay lines, ring buffer, gain smoothers, separate per-thread scratch)
-        let signedDelayMs = config.initialDelayMs + config.manualTrimMs
-        let (localDelayMs, hpDelayMs) = Self.splitSignedDelay(mode: config.mode, signedDelayMs: signedDelayMs)
+        let (localDelayMs, hpDelayMs) = Self.playbackDelayTargets(config: config, sampleRate: activeSR)
         let ctx = RTContext(
             sampleRate: activeSR,
             initialLocalDelayFrames: localDelayMs * activeSR / 1000.0,
@@ -2021,12 +2104,28 @@ public final class DualOutputEngine: @unchecked Sendable {
 
         // 4. Start VolumeFollower (tracks HomePod & Mac volumes; proven pre-volume/pre-mute tap -> zero vol²
         //    and supports both synchronized master/keyboard volume AND independent HomePod / Mac volume & mute!)
+        let volumeRoute = activeRouteEpoch
         let vf = VolumeFollower(
             primaryDeviceID: hpID,
             localDeviceID: locID,
             mirrorHardwareVolumeToLocal: config.followSystemVolume,
-            initialBalanceOffset: config.initialLocalVolumeOffset
+            initialBalanceOffset: config.initialLocalVolumeOffset,
+            isPrimaryRouteCurrent: { [weak self] in self?.routeEpoch.matches(volumeRoute) == true }
         )
+        vf.onLocalOnlyMuteLost = { [weak self] in
+            guard let self else { return }
+            self.controlQueue.async {
+                guard self.pipelineEpoch.matches(pipeline), self.sessionCanContinue,
+                      self.routeEpoch.matches(volumeRoute) else { return }
+                let currentFollower = self.stateLock.withLock { self.volumeFollower }
+                guard currentFollower?.currentSnapshot().primarySilencedForLocalOnly == true else { return }
+                let actions = self.mutateStateMachine { $0.handle(.pipelineFailed(DualOutputError.homePodMuteUnavailable.description)) }
+                self.executeActions(actions)
+            }
+        }
+        vf.onPrimaryMuteRestoreSkipped = { [weak self] in
+            self?.onLog?("HomePod changed or disconnected before its mute could be restored")
+        }
         vf.onDetailedVolumeChanged = { [weak self] snap in
             guard let self, self.pipelineEpoch.matches(pipeline) else { return }
             self.stateLock.lock()
@@ -2040,7 +2139,7 @@ public final class DualOutputEngine: @unchecked Sendable {
             self.stateLock.unlock()
             if wasCalibrating { self.cancelAcousticCalibration() }
             liveCtx?.localGainSmoother.setMuted(userMuted || snap.localMuted || (follow && snap.shouldMirrorMuteToLocal))
-            liveCtx?.homepodGainSmoother?.setMuted(snap.primaryMuted)
+            liveCtx?.homepodGainSmoother?.setMuted(snap.primaryMuted || snap.primarySilencedForLocalOnly)
             self.onVolumeChanged?(snap)
         }
         stateLock.lock()
@@ -2061,7 +2160,7 @@ public final class DualOutputEngine: @unchecked Sendable {
             }
             self.tapIOProcID = validProc
             try verifySelectedRoute(config: config, homepodID: hpID, localID: locID)
-            guard vf.start() else { throw DualOutputError.monitoringFailed }
+            try startVolumeFollower(vf, config: config)
             let sSt = AudioDeviceStart(newAggID, validProc)
             guard sSt == noErr else { throw DualOutputError.deviceStartFailed(sSt) }
 
@@ -2085,7 +2184,7 @@ public final class DualOutputEngine: @unchecked Sendable {
             if !sessionCanContinue { throw DualOutputError.cancelled }
 
             try verifySelectedRoute(config: config, homepodID: hpID, localID: locID)
-            guard vf.start() else { throw DualOutputError.monitoringFailed }
+            try startVolumeFollower(vf, config: config)
             let s1 = AudioDeviceStart(newAggID, validProd)
             guard s1 == noErr else { throw DualOutputError.deviceStartFailed(s1) }
             try verifySelectedRoute(config: config, homepodID: hpID, localID: locID)
@@ -2101,7 +2200,7 @@ public final class DualOutputEngine: @unchecked Sendable {
             }
             self.tapIOProcID = validProc
             try verifySelectedRoute(config: config, homepodID: hpID, localID: locID)
-            guard vf.start() else { throw DualOutputError.monitoringFailed }
+            try startVolumeFollower(vf, config: config)
             let sSt = AudioDeviceStart(newAggID, validProc)
             guard sSt == noErr else { throw DualOutputError.deviceStartFailed(sSt) }
         }
@@ -2115,6 +2214,10 @@ public final class DualOutputEngine: @unchecked Sendable {
         onBaseDelayChanged?(config.initialDelayMs, "Dual-output pipeline started")
         let startedActions = mutateStateMachine { $0.handle(.pipelineStarted) }
         executeActions(startedActions)
+    }
+
+    private func startVolumeFollower(_ follower: VolumeFollower, config: DualOutputConfig) throws {
+        try follower.start(silencingPrimary: config.zeroDelayLocalPassthrough == true).get()
     }
 
     private func reconcileAdaptiveHomePodStreamLatencyIfActive() {
@@ -2276,32 +2379,45 @@ public final class DualOutputEngine: @unchecked Sendable {
     }
 
     @discardableResult
-    private func refreshAlignmentFromHAL(preserveAcousticOffset: Bool) -> Bool {
+    private func refreshAlignmentFromHAL(preserveAcousticOffset: Bool, resetManualTrim: Bool = false) -> Bool {
         stateLock.lock()
         let cfg = config
         let acousticOffset = preserveAcousticOffset ? calibratedHALOffsetMs : nil
         let ctx = rtContext
         let sr = sampleRate
         stateLock.unlock()
-        guard var cfg, let hpID = HALProber.findLiveOutputDevice(uid: cfg.homepodUID),
-              let localID = HALProber.findLiveOutputDevice(uid: cfg.localUID) else { return false }
+        guard let cfg, let hpID = HALProber.findLiveOutputDevice(uid: cfg.homepodUID),
+              let localID = HALProber.findLiveOutputDevice(uid: cfg.localUID),
+              (try? verifySelectedRoute(config: cfg, homepodID: hpID, localID: localID)) != nil else { return false }
         let defaults = (out: hpID, sysOut: AudioObjectID(kAudioObjectUnknown), input: AudioObjectID(kAudioObjectUnknown))
         let hp = HALProber.probeDevice(hpID, defaults: defaults)
         let local = HALProber.probeDevice(localID, defaults: defaults)
+        guard hp.nominalSampleRate.isFinite, hp.nominalSampleRate > 0,
+              local.nominalSampleRate.isFinite, local.nominalSampleRate > 0 else { return false }
         let base = Self.computeAutoAlignment(mode: cfg.mode, homepod: hp, local: local, manualTrimMs: cfg.manualTrimMs).baseDelayMs
-        guard let validated = Self.updatingAlignment(cfg, sampleRate: sr,
-                baseDelayMs: base + (acousticOffset ?? 0), manualTrimMs: nil) else {
-            failAlignment("The updated HAL timing requires an unrealizable delay")
+        guard var updated = Self.updatingAlignment(cfg, sampleRate: sr,
+                baseDelayMs: base + (acousticOffset ?? 0), manualTrimMs: resetManualTrim ? 0 : nil) else {
+            if !resetManualTrim { failAlignment("The updated HAL timing requires an unrealizable delay") }
             return false
         }
-        cfg = validated
+        guard (try? verifySelectedRoute(config: cfg, homepodID: hpID, localID: localID)) != nil else { return false }
         stateLock.lock()
-        self.config?.initialDelayMs = cfg.initialDelayMs
+        if resetManualTrim {
+            calibratedHALOffsetMs = nil
+            calibrationProbeOffsetMs = 0
+            updated.initialCalibratedHALOffsetMs = nil
+            updated.initialCalibrationContext = nil
+            // A volume callback may have updated the balance during the HAL reads.
+            updated.initialLocalVolumeOffset = self.config?.initialLocalVolumeOffset ?? updated.initialLocalVolumeOffset
+            self.config = updated
+        } else {
+            self.config?.initialDelayMs = updated.initialDelayMs
+        }
         cachedHomePodSR = hp.nominalSampleRate
         cachedHomePodStreamLat = hp.primaryOutputStreamLatency ?? 0
         stateLock.unlock()
-        if let ctx { applyDelayTargets(cfg: cfg, ctx: ctx, sampleRate: sr) }
-        onBaseDelayChanged?(cfg.initialDelayMs, "HAL output timing changed")
+        if let ctx { applyDelayTargets(cfg: updated, ctx: ctx, sampleRate: sr) }
+        onBaseDelayChanged?(updated.initialDelayMs, resetManualTrim ? "Auto HAL alignment reset" : "HAL output timing changed")
         return true
     }
 
@@ -2543,7 +2659,7 @@ public final class DualOutputEngine: @unchecked Sendable {
 
         if let vf, !vf.stop(restoreLocalHardware: false) {
             driverCleanupFailed = true
-            onLog?("Volume listener cleanup remains pending; this session did not stop cleanly")
+            onLog?("Volume cleanup failed. Check HomePod mute and restart AirSync before starting another session.")
         }
 
         if restoreLocalHardware {

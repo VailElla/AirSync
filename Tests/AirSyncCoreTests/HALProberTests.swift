@@ -139,6 +139,20 @@ final class HALProberTests: XCTestCase {
             XCTAssertFalse(L10n.fmt(.bonjourDiscoveredSummaryFormat, lang: lang, "HomePod").isEmpty)
             XCTAssertFalse(L10n.fmt(.localDelayFormat, lang: lang, 301.2, 0.5).isEmpty)
             XCTAssertFalse(L10n.fmt(.calibrationCompleteFormat, lang: lang, 0.42, 301.2, 0.05).isEmpty)
+            XCTAssertFalse(L10n.t(.autoHALTooltip, lang: lang).isEmpty)
+            XCTAssertFalse(L10n.fmt(.autoHALAppliedFormat, lang: lang, 341.2, UInt32(17_760), 370.0, "12:30:00").isEmpty)
+            XCTAssertFalse(L10n.t(.modeMacOnly, lang: lang).isEmpty)
+            XCTAssertFalse(L10n.t(.modeDualSync, lang: lang).isEmpty)
+            XCTAssertFalse(L10n.t(.modeHomePodOnly, lang: lang).isEmpty)
+            XCTAssertFalse(L10n.t(.triModeMacOnlyHint, lang: lang).isEmpty)
+            XCTAssertFalse(L10n.t(.disconnectHomePodButton, lang: lang).isEmpty)
+            XCTAssertFalse(L10n.fmt(.connectHomePodAutoTakeoverFormat, lang: lang, "HomePod").isEmpty)
+            XCTAssertFalse(L10n.fmt(.waitingForHomePodTakeoverFormat, lang: lang, "HomePod").isEmpty)
+            XCTAssertTrue(L10n.fmt(.confirmSelectedHomePodFormat, lang: lang, "Test HomePod").contains("Test HomePod"))
+            XCTAssertFalse(L10n.t(.autoHALUnavailable, lang: lang).isEmpty)
+            XCTAssertFalse(L10n.t(.accessibilityQuickSwitchButton, lang: lang).isEmpty)
+            XCTAssertFalse(L10n.t(.accessibilityAutoSwitchToggle, lang: lang).isEmpty)
+            XCTAssertFalse(L10n.t(.stateMacOnlyPassthrough, lang: lang).isEmpty)
             XCTAssertFalse(L10n.fmt(.telemetryStatsFormat, lang: lang, UInt64(0), UInt64(0), 50.0, "", 50.0, "").isEmpty)
         }
     }
@@ -148,5 +162,6 @@ final class HALProberTests: XCTestCase {
         XCTAssertEqual(cfg.initialLocalVolumeOffset, 0.0)
         XCTAssertTrue(cfg.restoreLocalHardwareOnStop)
         XCTAssertTrue(cfg.followSystemVolume)
+        XCTAssertNil(cfg.zeroDelayLocalPassthrough)
     }
 }

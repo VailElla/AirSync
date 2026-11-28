@@ -5,6 +5,28 @@ import XCTest
 @testable import AirSyncCore
 
 final class AudioSafetyRegressionTests: XCTestCase {
+    func testMacOnlyMuteRestoresRawStateAndRetainsFailedRestore() {
+        var override = PrimaryMuteOverride()
+        var muted = false
+        XCTAssertTrue(override.silence(read: { muted }, write: { muted = $0; return true }))
+        XCTAssertTrue(muted)
+        XCTAssertEqual(override.previousMute, false)
+        XCTAssertFalse(override.restore(read: { muted }, write: { _ in false }))
+        XCTAssertTrue(override.isActive)
+        XCTAssertTrue(override.restore(read: { muted }, write: { muted = $0; return true }))
+        XCTAssertFalse(muted)
+        XCTAssertFalse(override.isActive)
+    }
+
+    func testMacOnlyMuteRequiresReadableHardwareAndPreservesExistingMute() {
+        var override = PrimaryMuteOverride()
+        XCTAssertFalse(override.silence(read: { nil }, write: { _ in XCTFail("Missing mute"); return false }))
+        XCTAssertFalse(override.isActive)
+        XCTAssertTrue(override.silence(read: { true }, write: { _ in XCTFail("Already muted"); return false }))
+        XCTAssertTrue(override.restore(read: { true }, write: { _ in XCTFail("Preserve mute"); return false }))
+        XCTAssertFalse(override.isActive)
+    }
+
     func testUnchangedHALNotificationsPreserveIndependentControls() {
         let decision = VolumeMirrorDecision(
             previousVolume: 0.4, previousMute: false, volume: 0.4, mute: false,

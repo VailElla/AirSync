@@ -15,7 +15,7 @@ func printUsage() {
       --homepod-device-id <ID>        Required Bonjour HomePod device ID (use --list-homepods)
       --homepod-uid <UID>             Optional additional HAL UID constraint after native confirmation
       --list-homepods                 Discover HomePods for 4 seconds and print IDs; no route/audio changes
-      --verify-homepod                Confirm the selected receiver in the native picker, then exit
+      --verify-homepod                Confirm the currently selected receiver without switching it, then exit
       --local-uid <UID>               Override local speaker UID (default: BuiltInSpeakerDevice)
       --delay-ms <auto|NUMBER>        Local delay in ms (default: auto from HAL non-overlapping estimate)
       --trim-ms <NUMBER>              Manual fine trim in ms (default: 0.0)
@@ -347,8 +347,14 @@ let target = AirPlayRouteTarget(device: receiver, preferredHALUID: argVal("--hom
                                discoveredDevices: discoveredReceivers,
                                liveDevices: { receiverBrowser.currentDevices })
 print("[airsync] Confirming HomePod \(receiver.name) (deviceID=\(receiver.deviceID ?? "")) in the native output picker...")
-let routeResult = await AirPlayRouteSwitcher.switchToHomePod(target: target, cancellation: routeCancellation,
+let verifyOnly = args.contains("--verify-homepod")
+let routeResult: AirPlayRouteSwitchResult
+if verifyOnly {
+    routeResult = await AirPlayRouteSwitcher.confirmHomePod(target: target, cancellation: routeCancellation)
+} else {
+    routeResult = await AirPlayRouteSwitcher.switchToHomePod(target: target, cancellation: routeCancellation,
                                                             onLog: makeLogCallback())
+}
 guard let confirmedUID = routeResult.activeDeviceUID,
       argVal("--homepod-uid").map({ $0 == confirmedUID }) ?? true,
       !stopFlag.isStopped, !routeCancellation.isCancelled,
@@ -361,7 +367,7 @@ guard let confirmedUID = routeResult.activeDeviceUID,
 }
 routeProofFence.arm()
 print("[airsync] Verified receiver: deviceID=\(receiver.deviceID ?? "") name=\(receiver.name) HALUID=\(confirmedUID)")
-if args.contains("--verify-homepod") {
+if verifyOnly {
     routeProofMonitor.stop()
     receiverBrowser.stop()
     activeSignalSources.forEach { $0.cancel() }

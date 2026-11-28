@@ -74,6 +74,7 @@ public enum L10nKey: Sendable {
     case stateSleeping
     case stateTCCDenied
     case stateErrorFormat
+    case stateMacOnlyPassthrough
     case statusSwitchingOutput
     case statusStartingWithTCCPrompt
     case statusStartFailed
@@ -84,9 +85,24 @@ public enum L10nKey: Sendable {
     case languageAuto
     case languageMenuTitle
 
-    // Output Switcher Card
+    // Output switching and listening modes
     case systemOutputPrefix
     case unknownOutput
+    case modeMacOnly
+    case modeDualSync
+    case modeHomePodOnly
+    case triModeMacOnlyHint
+    case triModeDualHint
+    case triModeHomePodHint
+    case disconnectHomePodButton
+    case disconnectHomePodHelp
+    case connectHomePodAutoTakeoverFormat
+    case waitingForHomePodTakeoverFormat
+    case confirmSelectedHomePodFormat
+    case cancelWaitingButton
+    case accessibilityQuickSwitchButton
+    case accessibilityAutoSwitchToggle
+    case autoHALUnavailable
     case activeTargetFormat
     case switchToTargetFormat
     case activeMac
@@ -133,6 +149,8 @@ public enum L10nKey: Sendable {
     case localDelayFormat
     case autoHALButton
     case resetHALButton
+    case autoHALTooltip
+    case autoHALAppliedFormat
     case micCalibrateButton
     case cancelCalibrateButton
     case defaultAlignmentSummary
@@ -331,6 +349,14 @@ public enum L10n {
             case .ja: return "エラー: %@"
             case .ko: return "오류: %@"
             }
+        case .stateMacOnlyPassthrough:
+            switch lang {
+            case .en: return "Mac Only (Instant)"
+            case .zhHans: return "仅 Mac（无感直通）"
+            case .zhHant: return "僅 Mac（無感直通）"
+            case .ja: return "Mac のみ（即時直通）"
+            case .ko: return "Mac 전용 (즉시 전환)"
+            }
         case .statusSwitchingOutput:
             switch lang {
             case .en: return "Switching Output…"
@@ -406,6 +432,126 @@ public enum L10n {
             case .zhHant: return "未知輸出"
             case .ja: return "不明な出力"
             case .ko: return "알 수 없는 출력"
+            }
+        case .modeMacOnly:
+            switch lang {
+            case .en: return "Mac Only"
+            case .zhHans: return "仅 Mac"
+            case .zhHant: return "僅 Mac"
+            case .ja: return "Mac のみ"
+            case .ko: return "Mac 전용"
+            }
+        case .modeDualSync:
+            switch lang {
+            case .en: return "Dual Sync"
+            case .zhHans: return "双扬声器"
+            case .zhHant: return "雙揚聲器"
+            case .ja: return "デュアル同期"
+            case .ko: return "듀얼 동기화"
+            }
+        case .modeHomePodOnly:
+            switch lang {
+            case .en: return "HomePod"
+            case .zhHans: return "仅 HomePod"
+            case .zhHant: return "僅 HomePod"
+            case .ja: return "HomePod のみ"
+            case .ko: return "HomePod 전용"
+            }
+        case .triModeMacOnlyHint:
+            switch lang {
+            case .en: return "HomePod stays connected and muted. The Mac plays without the added alignment delay."
+            case .zhHans: return "HomePod 保持连接并静音，Mac 播放时旁路额外的同步延迟。"
+            case .zhHant: return "HomePod 保持連線並靜音，Mac 播放時略過額外的同步延遲。"
+            case .ja: return "HomePod は接続したまま消音します。Mac は追加の同期遅延なしで再生します。"
+            case .ko: return "HomePod는 연결된 채로 음소거됩니다. Mac은 추가 동기화 지연 없이 재생합니다."
+            }
+        case .triModeDualHint:
+            switch lang {
+            case .en: return "Mac playback is delayed to align with HomePod."
+            case .zhHans: return "Mac 按同步延迟播放，与 HomePod 对齐。"
+            case .zhHant: return "Mac 按同步延遲播放，與 HomePod 對齊。"
+            case .ja: return "Mac の再生に遅延を加えて HomePod と同期します。"
+            case .ko: return "Mac 재생에 지연을 적용해 HomePod와 동기화합니다."
+            }
+        case .triModeHomePodHint:
+            switch lang {
+            case .en: return "HomePod uses native AirPlay. The Mac audio bridge is stopped."
+            case .zhHans: return "HomePod 通过原生 AirPlay 播放，Mac 音频桥接停止。"
+            case .zhHant: return "HomePod 透過原生 AirPlay 播放，Mac 音訊橋接停止。"
+            case .ja: return "HomePod は標準の AirPlay で再生します。Mac のオーディオブリッジは停止します。"
+            case .ko: return "HomePod는 기본 AirPlay로 재생합니다. Mac 오디오 브리지는 중지됩니다."
+            }
+        case .disconnectHomePodButton:
+            switch lang {
+            case .en: return "Disconnect HomePod"
+            case .zhHans: return "断开 HomePod"
+            case .zhHant: return "中斷 HomePod"
+            case .ja: return "HomePod 切断"
+            case .ko: return "HomePod 연결 해제"
+            }
+        case .disconnectHomePodHelp:
+            switch lang {
+            case .en: return "Switch macOS Default Output completely back to Mac speakers (for gaming or leaving HomePod)"
+            case .zhHans: return "彻底将 macOS 系统默认输出切回 Mac 扬声器（适合打游戏或离开 HomePod 时使用）"
+            case .zhHant: return "徹底將 macOS 系統預設輸出切回 Mac 揚聲器（適合玩遊戲或離開 HomePod 時使用）"
+            case .ja: return "macOS の既定出力を完全に Mac スピーカーへ戻します（ゲーム時などに推奨）"
+            case .ko: return "macOS 기본 출력을 완전히 Mac 스피커로 되돌립니다 (저지연 게임 등에 권장)"
+            }
+        case .connectHomePodAutoTakeoverFormat:
+            switch lang {
+            case .en: return "Connect %@"
+            case .zhHans: return "连接 %@"
+            case .zhHant: return "連線 %@"
+            case .ja: return "%@ に接続"
+            case .ko: return "%@ 연결"
+            }
+        case .waitingForHomePodTakeoverFormat:
+            switch lang {
+            case .en: return "Select %@ in Sound Settings. If asked, confirm your selection here."
+            case .zhHans: return "在系统声音设置中选择 %@。需要时请返回这里确认。"
+            case .zhHant: return "在系統聲音設定中選擇 %@。需要時請回到這裡確認。"
+            case .ja: return "サウンド設定で %@ を選択してください。確認が必要な場合はここに戻ってください。"
+            case .ko: return "사운드 설정에서 %@를 선택하세요. 필요한 경우 여기로 돌아와 확인하세요."
+            }
+        case .confirmSelectedHomePodFormat:
+            switch lang {
+            case .en: return "I selected %@"
+            case .zhHans: return "我已选择 %@"
+            case .zhHant: return "我已選擇 %@"
+            case .ja: return "%@ を選択しました"
+            case .ko: return "%@를 선택했어요"
+            }
+        case .cancelWaitingButton:
+            switch lang {
+            case .en: return "Cancel Wait"
+            case .zhHans: return "取消等待"
+            case .zhHant: return "取消等待"
+            case .ja: return "待機中止"
+            case .ko: return "대기 취소"
+            }
+        case .accessibilityQuickSwitchButton:
+            switch lang {
+            case .en: return "Auto-Switch (Accessibility)"
+            case .zhHans: return "辅助功能一键切换"
+            case .zhHant: return "輔助使用一鍵切換"
+            case .ja: return "自動切替（アクセシビリティ）"
+            case .ko: return "자동 전환 (손쉬운 사용)"
+            }
+        case .accessibilityAutoSwitchToggle:
+            switch lang {
+            case .en: return "Prefer Accessibility when connecting"
+            case .zhHans: return "连接时优先使用辅助功能"
+            case .zhHant: return "連線時優先使用輔助使用"
+            case .ja: return "接続時にアクセシビリティを優先する"
+            case .ko: return "연결 시 손쉬운 사용 우선"
+            }
+        case .autoHALUnavailable:
+            switch lang {
+            case .en: return "Auto HAL could not apply an alignment to the current outputs."
+            case .zhHans: return "当前输出无法应用 Auto HAL 同步延迟。"
+            case .zhHant: return "目前輸出無法套用 Auto HAL 同步延遲。"
+            case .ja: return "現在の出力に Auto HAL の同期遅延を適用できませんでした。"
+            case .ko: return "현재 출력에 Auto HAL 동기화 지연을 적용하지 못했습니다."
             }
         case .activeTargetFormat:
             switch lang {
@@ -732,6 +878,22 @@ public enum L10n {
             case .zhHant: return "重設 HAL"
             case .ja: return "HAL リセット"
             case .ko: return "HAL 초기화"
+            }
+        case .autoHALTooltip:
+            switch lang {
+            case .en: return "Re-probe live CoreAudio HAL latency, reset trim & saved calibration, and apply auto delay"
+            case .zhHans: return "重新读取实时 CoreAudio HAL 延迟，重置微调与历史校准，并自动重设本地延迟"
+            case .zhHant: return "重新讀取即時 CoreAudio HAL 延遲，重設微調與歷史校準，並自動重設本機延遲"
+            case .ja: return "CoreAudio HAL の最新遅延を再取得し、微調整・保存済み校正をリセットして自動設定します"
+            case .ko: return "실시간 CoreAudio HAL 지연을 다시 조회하고 미세 조정 및 저장된 보정을 초기화하여 자동 설정합니다"
+            }
+        case .autoHALAppliedFormat:
+            switch lang {
+            case .en: return "Auto HAL applied: %.1f ms (HomePod %uf / %.1f ms, %@)"
+            case .zhHans: return "已按实时 HAL 重设延迟：%.1f ms（HomePod %uf / %.1f ms，%@）"
+            case .zhHant: return "已依即時 HAL 重設延遲：%.1f ms（HomePod %uf / %.1f ms，%@）"
+            case .ja: return "最新 HAL で遅延を再設定: %.1f ms（HomePod %uf / %.1f ms・%@）"
+            case .ko: return "실시간 HAL 지연 재설정 완료: %.1f ms (HomePod %uf / %.1f ms, %@)"
             }
         case .micCalibrateButton:
             switch lang {
