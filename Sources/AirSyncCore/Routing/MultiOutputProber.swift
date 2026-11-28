@@ -32,11 +32,15 @@ public struct P0ProbeResult: Codable, Sendable {
     public let airplayAfterSR: Double?
     public let airplayAfterStreamLat: UInt32?
     public let notes: String
+    public var failures: [String] = []
 }
 
 private final class P0CallbackState: @unchecked Sendable {
     let lock = NSLock()
+    let gate = DiagnosticCaptureGate()
     var callbacks = 0
+    var validScheduleCallbacks = 0
+    var outputBufferCallbacks = 0
     var schedAheadSumMs = 0.0
     var phase: Float = 0
     let playSoftTone: Bool
@@ -55,13 +59,15 @@ private final class P0CallbackState: @unchecked Sendable {
         self.sampleRate = sampleRate
     }
 
-    func record(now: UInt64, outTime: UInt64, validOut: Bool) {
+    func record(now: UInt64, outTime: UInt64, validOut: Bool, hasOutput: Bool) {
         lock.lock()
         callbacks += 1
+        if hasOutput { outputBufferCallbacks += 1 }
         if validOut {
             let delta = Int64(bitPattern: outTime &- now)
             let ms = Double(delta) * Double(tb.numer) / Double(tb.denom) / 1_000_000.0
             schedAheadSumMs += ms
+            validScheduleCallbacks += 1
         }
         lock.unlock()
     }
@@ -76,20 +82,27 @@ private func p0TestIOProc(
     _ inOutputTime: UnsafePointer<AudioTimeStamp>,
     _ inClientData: UnsafeMutableRawPointer?
 ) -> OSStatus {
+    let abl = UnsafeMutableAudioBufferListPointer(outOutputData)
+    for buffer in abl {
+        if let data = buffer.mData { memset(data, 0, Int(buffer.mDataByteSize)) }
+    }
     guard let inClientData else { return noErr }
     let state = Unmanaged<P0CallbackState>.fromOpaque(inClientData).takeUnretainedValue()
+    guard state.gate.enter() else { return noErr }
+    defer { state.gate.leave() }
     state.record(
         now: inNow.pointee.mHostTime,
         outTime: inOutputTime.pointee.mHostTime,
-        validOut: inOutputTime.pointee.mFlags.contains(.hostTimeValid)
+        validOut: inOutputTime.pointee.mFlags.contains(.hostTimeValid) && inNow.pointee.mFlags.contains(.hostTimeValid)
+            && inOutputTime.pointee.mHostTime > 0 && inNow.pointee.mHostTime > 0,
+        hasOutput: abl.contains { $0.mData != nil && $0.mDataByteSize > 0 && $0.mNumberChannels > 0 }
     )
-    let abl = UnsafeMutableAudioBufferListPointer(outOutputData)
     if state.playSoftTone {
         let inc = Float(2.0 * Double.pi * 440.0 / max(1.0, state.sampleRate))
         let localPhase = state.phase
         var framesWritten = 0
         for b in abl {
-            guard let ptr = b.mData else { continue }
+            guard let ptr = b.mData, b.mNumberChannels > 0, b.mDataByteSize % 4 == 0 else { continue }
             let ch = max(1, Int(b.mNumberChannels))
             let frames = (Int(b.mDataByteSize) / MemoryLayout<Float>.size) / ch
             let dst = ptr.assumingMemoryBound(to: Float.self)
@@ -104,12 +117,6 @@ private func p0TestIOProc(
             framesWritten = max(framesWritten, frames)
         }
         state.phase = (localPhase + inc * Float(framesWritten)).truncatingRemainder(dividingBy: 2.0 * Float.pi)
-    } else {
-        for b in abl {
-            if let ptr = b.mData {
-                memset(ptr, 0, Int(b.mDataByteSize))
-            }
-        }
     }
     return noErr
 }
@@ -120,7 +127,14 @@ public enum MultiOutputProber {
         builtinUID: String,
         windowSeconds: Double = 1.2,
         playSoftTone: Bool = false
-    ) -> [P0ProbeResult] {
+    ) throws -> [P0ProbeResult] {
+        try DiagnosticProbeSupport.requireWorkerThread()
+        try DiagnosticProbeSupport.validateDuration(windowSeconds)
+        guard airplayUID != builtinUID,
+              HALProber.findLiveOutputDevice(uid: airplayUID) != nil,
+              HALProber.findLiveOutputDevice(uid: builtinUID) != nil else {
+            throw DiagnosticProbeError.unavailable("P0 requires two distinct live output endpoints")
+        }
         let cases: [(String, Bool, String, String, Bool)] = [
             ("P0-A: Stacked(Multi-Output) primary=BuiltIn drift=AirPlay(on)", true, builtinUID, airplayUID, true),
             ("P0-B: Stacked(Multi-Output) primary=BuiltIn drift=AirPlay(off)", true, builtinUID, airplayUID, false),
@@ -143,6 +157,8 @@ public enum MultiOutputProber {
                 playSoftTone: playSoftTone
             )
             results.append(res)
+            // Do not accumulate resources after a driver rejected their teardown.
+            if res.failures.contains(where: { $0.contains("cleanup") || $0.contains("did not drain") }) { break }
             // Small settle gap between aggregate creations so coreaudiod cleans up cleanly
             Thread.sleep(forTimeInterval: 0.35)
         }
@@ -195,6 +211,11 @@ public enum MultiOutputProber {
         var aggID = AudioObjectID(kAudioObjectUnknown)
         let createSt = AudioHardwareCreateAggregateDevice(desc as CFDictionary, &aggID)
         guard createSt == noErr, aggID != kAudioObjectUnknown else {
+            var failures = ["Aggregate creation failed or returned no device"]
+            if aggID != kAudioObjectUnknown {
+                let status = AudioHardwareDestroyAggregateDevice(aggID)
+                if !DiagnosticProbeSupport.resourceIsGone(status) { failures.append("Aggregate cleanup failed: \(HALProber.statusString(status))") }
+            }
             let after = readAirPlayQuick(airplayUID)
             return P0ProbeResult(
                 label: label,
@@ -226,13 +247,10 @@ public enum MultiOutputProber {
                 airplayDuringRunning: nil,
                 airplayAfterSR: after.sr,
                 airplayAfterStreamLat: after.slat,
-                notes: "Aggregate creation failed"
+                notes: "Aggregate creation failed",
+                failures: failures
             )
         }
-        defer {
-            AudioHardwareDestroyAggregateDevice(aggID)
-        }
-
         // Wait briefly for sub-device composition to settle
         Thread.sleep(forTimeInterval: 0.2)
 
@@ -242,11 +260,18 @@ public enum MultiOutputProber {
         let cbState = P0CallbackState(
             playSoftTone: playSoftTone,
             toneAmplitude: 0.03,
-            sampleRate: aggInfo.nominalSampleRate > 0 ? aggInfo.nominalSampleRate : 48000
+            sampleRate: aggInfo.nominalSampleRate.isFinite && aggInfo.nominalSampleRate > 0 ? aggInfo.nominalSampleRate : 48000
         )
-        let ptr = Unmanaged.passUnretained(cbState).toOpaque()
+        let lease = DiagnosticCallbackLease(cbState)
         var procID: AudioDeviceIOProcID?
-        let createProcSt = AudioDeviceCreateIOProcID(aggID, p0TestIOProc, ptr, &procID)
+        var failures: [String] = []
+        let supported = aggInfo.outputChannels > 0 && !aggInfo.streamsOutput.isEmpty
+            && aggInfo.nominalSampleRate.isFinite && (1...768_000).contains(aggInfo.nominalSampleRate)
+            && aggInfo.streamsOutput.allSatisfy({ $0.virtualFormat.map(DiagnosticProbeSupport.supportsFloatIO) == true })
+        let createProcSt = supported
+            ? AudioDeviceCreateIOProcID(aggID, p0TestIOProc, lease.pointer, &procID)
+            : kAudioHardwareUnsupportedOperationError
+        if !supported { failures.append("Aggregate output must expose native Float32 PCM") }
         var startSt: OSStatus? = nil
         var during: (sr: Double, slat: UInt32, buf: UInt32, running: Bool)? = nil
 
@@ -256,25 +281,40 @@ public enum MultiOutputProber {
             if st == noErr {
                 Thread.sleep(forTimeInterval: windowSeconds)
                 during = readAirPlayQuick(airplayUID)
-                AudioDeviceStop(aggID, validProc)
             }
-            AudioDeviceDestroyIOProcID(aggID, validProc)
         }
-
-        // Re-inspect AirPlay after stop (before aggregate destroyed)
+        if createProcSt != noErr || procID == nil { failures.append("AudioDeviceCreateIOProcID failed or returned no IOProc") }
+        if startSt != noErr { failures.append("AudioDeviceStart did not succeed") }
+        let quiescent = cbState.gate.deactivateAndWait()
+        let ioCleanup = DiagnosticProbeSupport.destroyIOProc(device: aggID, proc: procID)
+        lease.finish(unregistered: ioCleanup == noErr && quiescent)
+        if ioCleanup != noErr { failures.append("IOProc cleanup failed: \(HALProber.statusString(ioCleanup)); inactive context retained") }
+        if !quiescent { failures.append("P0 callback did not drain within one second; context retained") }
+        let aggregateAfter = HALProber.probeDevice(aggID, defaults: defaults)
+        if aggregateAfter.streamsOutput != aggInfo.streamsOutput { failures.append("Aggregate output format changed during probe") }
+        let aggregateCleanup = AudioHardwareDestroyAggregateDevice(aggID)
+        if !DiagnosticProbeSupport.resourceIsGone(aggregateCleanup) { failures.append("Aggregate cleanup failed: \(HALProber.statusString(aggregateCleanup))") }
+        // "After" now actually means after aggregate teardown.
         let after = readAirPlayQuick(airplayUID)
 
-        cbState.lock.lock()
-        let cbCount = cbState.callbacks
-        let avgAhead = cbCount > 0 ? (cbState.schedAheadSumMs / Double(cbCount)) : nil
-        cbState.lock.unlock()
+        var cbCount = 0
+        var avgAhead: Double?
+        if quiescent {
+            cbState.lock.lock()
+            cbCount = cbState.callbacks
+            avgAhead = cbState.validScheduleCallbacks > 0 ? cbState.schedAheadSumMs / Double(cbState.validScheduleCallbacks) : nil
+            if cbState.outputBufferCallbacks == 0 { failures.append("No writable output buffers observed") }
+            if cbState.validScheduleCallbacks == 0 { failures.append("No valid output scheduling timestamps observed") }
+            cbState.lock.unlock()
+        }
+        if cbCount == 0 { failures.append("No output callbacks observed") }
 
         var notes: [String] = []
         if let d = during {
-            if d.slat != before.slat || Int(d.sr) != Int(before.sr) {
-                notes.append("AIRPLAY_CHANGED_DURING: sr \(Int(before.sr))->\(Int(d.sr)), streamLat \(before.slat)->\(d.slat)")
+            if d.slat != before.slat || d.sr != before.sr {
+                notes.append("AIRPLAY_CHANGED_DURING: sr \(before.sr)->\(d.sr), streamLat \(before.slat)->\(d.slat)")
             } else {
-                notes.append("AirPlay HAL signature unchanged (\(d.slat)f @ \(Int(d.sr))Hz)")
+                notes.append("Observed AirPlay HAL signature unchanged (\(d.slat)f @ \(d.sr)Hz)")
             }
         }
         if aggInfo.volumeSettableMain != true {
@@ -311,7 +351,8 @@ public enum MultiOutputProber {
             airplayDuringRunning: during?.running,
             airplayAfterSR: after.sr,
             airplayAfterStreamLat: after.slat,
-            notes: notes.joined(separator: "; ")
+            notes: notes.joined(separator: "; "),
+            failures: failures
         )
     }
 }

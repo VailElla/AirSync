@@ -10,14 +10,16 @@
 
 > **100% 原生架构**：不自建第三方 AirPlay 发送端、不安装内核/HAL 虚拟声卡驱动、不关闭 SIP、不篡改 `com.apple.airplay` 系统偏好；仅使用 Apple 公开框架（`CoreAudio`、Core Audio Process Tap `CATapDescription`、`Network`、`SwiftUI`、`ServiceManagement` 与可选 `AXUIElement`）。
 
+> **PR #1 验证状态**：本次设备身份、取消、校准、HAL 与 DSP 修复见[审查报告](docs/PR1_AUDIT.md)。macOS CI、模拟测试与物理 HomePod 测量分别报告。现有 `real-*.json` 属于历史版本，本次修复版的真机验收仍未执行。旧的单偏移 soak 方法不足以确定有符号对齐误差，已改为三偏移交叉验证。
+
 ---
 
 ## 核心特性
 
 - **毫秒级声学对齐双输出（`P1-B` / `P1-A` / `P2`）**
-  - 完整保留 HomePod 原生 macOS 27.2 48 kHz 缓冲低延迟引擎（`128f` / `2.67 ms`），61 分钟真机实测 HomePod 额外延迟增量仅 **`+0.007 ms` P50**。
+  - 保留 Apple 原生 HomePod 输出路径；历史 macOS 27.2 环境报告为 48 kHz 缓冲实时引擎（`128f` / `2.67 ms`）。
   - 采用 **HomePod 设备作用域 Process Tap**（`stream = 0`，排除自身进程），彻底消除系统提示音在 Mac 扬声器上的延迟重声。
-  - 无锁 seqlock SPSC 环形缓冲 + 慢速 PI + 三次 Hermite ASRC 消除两台独立时钟漂移：61 分钟真机连续播放实测 **`0` underrun、`0` overrun、`\|res\| P50 = 0.439 ms`、`P95 = 2.569 ms`、长期漂移 `-0.076 ms/hr`**。
+  - 非阻塞 SPSC 环形缓冲、回调级读写保护、慢速 PI 与三次 Hermite ASRC 补偿独立时钟漂移；模拟结果与真实声学结果分别验收。
   - 自动监听 macOS 27.2 动态 `kAudioStreamPropertyLatency` 变化（如 `15,600f ↔ 17,760f`）并无爆音平滑追平延迟。
 - **系统音量三路控制（同步联动 + 分别控制 Mac 与 HomePod）**
   - 内置 **总音量（同步）**、**HomePod 独立音量**、**Mac 独立音量** 三路真实系统硬件滑块与静音按钮，空闲和运行期间均可实时操作。
@@ -25,10 +27,10 @@
   - 提供一键 **对齐** 按钮快速拉平 Mac 与 HomePod 音量。
 - **主动发现并切换系统扬声器（HomePod ↔ Mac）**
   - 通过公开 `Network.framework`（Bonjour `_airplay._tcp`）自动发现局域网内的 HomePod 名称。
-  - 一键在 HomePod 与 Mac 扬声器间切换：HomePod 已在 HAL 挂载时通过 CoreAudio HAL 毫秒级直切；休眠未挂载时在获得用户授权的「辅助功能」权限后自动通过控制中心 / 系统声音设置激活切换。
+  - 用 Bonjour device ID 绑定用户选定的 HomePod，并通过原生输出选择器的选中行确认身份。通用 AirPlay HAL UID 不能单独证明接收器身份；同名无法区分时拒绝自动切换。自动确认物理目标需要「辅助功能」权限。
   - 当前输出在 Mac 时点击 **切到 HomePod 并双输出**，会自动先切到 HomePod 再启动同步。
 - **内置可选麦克风一键声学校准**
-  - 按需播放约 5 秒低音量双偏移扫频，自动测算真实空间到达误差并持久化保存；正常播放期间绝不开启麦克风。
+  - 按需播放低音量双偏移扫频，测算空间到达误差并在清理阶段关闭麦克风。校准与手动 trim 按物理 HomePod、双方 UID、模式与音频格式保存，有效期 30 天，断线、睡眠及格式变化会使其失效；不沿用身份未知的旧全局配置。
 - **自动识别系统语言（多语言支持）**
   - 默认自动跟随 macOS 系统语言，完整支持 **English**、**简体中文**、**繁體中文**、**日本語**、**한국어**（含系统 TCC 权限弹窗多语言 `.lproj/InfoPlist.strings`），并可在菜单栏右上角随时切换。
 
@@ -60,14 +62,14 @@
 
 ## 运行要求
 
-- **macOS 15.0+**（已在 macOS 27.2 Build `26B118` / Apple M4 Pro 真机充分验证）
+- **macOS 15.0+**（历史真机环境为 macOS 27.2 Build `26B118` / Apple M4 Pro；当前版本验证范围见上方说明）
 - **Xcode 16+ / Swift 6.0+**
 - 与 Mac 处于同一局域网的 **HomePod / HomePod mini**
 - **系统权限**（均通过 macOS 标准弹窗由用户主动授权）：
   - **系统音频录制**（双输出必需）：用于本地桥接系统音频至 Mac 扬声器。
   - **本地网络**（推荐）：用于 Bonjour 发现局域网 HomePod 名称。
-  - **辅助功能**（可选）：用于休眠未挂载状态下自动经控制中心 / 声音设置一键切换到 HomePod。
-  - **麦克风**（可选）：仅在手动点击「麦克风校准」时短暂使用约 5 秒。
+  - **辅助功能**（自动确认目标必需）：读取并操作原生输出选择器，确认所选物理 HomePod，包括已挂载的通用 AirPlay 路由。
+  - **麦克风**（可选）：仅在明确启动「麦克风校准」或声学测试命令时使用；权限弹窗可能延长校准时间。
 
 ---
 
@@ -95,29 +97,38 @@ open /Applications/AirSync.app
 # 查看 CoreAudio HAL 设备与进程状态（只读）
 .build/release/route-probe --outputs-only --processes
 
+# 列出物理 HomePod ID，再明确选择目标（替换下方示例 ID）
+.build/release/airsync --list-homepods
+export AIRSYNC_HOMEPOD_ID="AA:BB:CC:DD:EE:FF"
+
 # 启动推荐 P1-B 双输出并执行一次性声学校准
-.build/release/airsync --mode p1-ring --delay-ms auto --calibrate
+.build/release/airsync --homepod-device-id "$AIRSYNC_HOMEPOD_ID" --mode p1-ring --delay-ms auto --calibrate
 
 # 启动 P1-A 单聚合路线
-.build/release/airsync --mode p1-single --delay-ms auto
+.build/release/airsync --homepod-device-id "$AIRSYNC_HOMEPOD_ID" --mode p1-single --delay-ms auto
 
 # 60 分钟加速时钟漂移 / 抖动 / 断连重连仿真
 .build/release/airsync --simulate-60m --json-out /tmp/m2-sim-60m.json
+
+# 三偏移声学交叉验证，运行期间持续记录原始遥测
+caffeinate -i python3 tools/soak-driver.py --homepod-device-id "$AIRSYNC_HOMEPOD_ID" \
+    --mode p1-ring --duration-sec 3660 --probe-interval-sec 600 --calibrate \
+    --out-json /tmp/airsync-current-soak.json --telemetry-jsonl /tmp/airsync-current-soak.jsonl
 ```
 
 ---
 
-## 实测验证摘要
+## 验证摘要
 
-完整调研过程、架构取舍与实测数据见 [docs/RESEARCH.md](docs/RESEARCH.md) 与 [docs/VALIDATION.md](docs/VALIDATION.md)：
+当前版本的证据与复现步骤见 [docs/PR1_AUDIT.md](docs/PR1_AUDIT.md)。历史测量与架构调研保留在 [docs/VALIDATION.md](docs/VALIDATION.md) 和 [docs/RESEARCH.md](docs/RESEARCH.md)。
 
-| 验收指标 | 真机实测结果（`REAL_DEVICE`） |
+| 证据分类 | 适用范围 |
 |---|---|
-| 61 分钟不间断 P1-B 连续长测（`3,660.6 s`） | **`0` underruns / `0` overruns**，`344,243` 次回调 |
-| 双扬声器声学到达误差（`n = 40`，8 个采样点） | **`\|res\| P50 = 0.439 ms`**、**`P95 = 2.569 ms`**（`≤ 5 ms`）、`Max = 2.704 ms` |
-| 长期时钟漂移斜率 | **`-0.076 ms/hr`**（相对未补偿 `+33.0 ms/hr` 抑制超过 `430×`） |
-| HomePod 额外延迟增量 | **`+0.007 ms` P50** / **`+0.29 ms` P95** |
-| 系统提示音双回声 | **彻底消除**（设备作用域 Tap 实测 `3/3` 单峰 `58.31 ms`） |
+| `MACOS_CI` | Release 构建/测试、Thread Sanitizer、应用签名、交错模拟性能比较；以审查报告中的提交和 Actions 运行记录为准。 |
+| `SIMULATED` | 路由身份/取消模型、生命周期、并发 DSP、漂移/抖动模拟，以及验证工具的失败检测。 |
+| `REAL_DEVICE` | 仅已有历史记录；本次版本的路由、声学同步、CPU/RSS、物理重连及睡眠唤醒均为 `NOT_VERIFIED`。 |
+
+soak 工具现在要求连续且新鲜的遥测、持续递增的输入/输出回调、完整试次、实际生效的 80/120/160 ms 探测偏移、有符号误差一致性和第三偏移独立核对。证据缺失或验收失败返回非零状态；历史单偏移摘要不能替代本次验收。
 
 ---
 

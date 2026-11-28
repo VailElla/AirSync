@@ -3,6 +3,109 @@ import CoreAudio
 import Foundation
 import Synchronization
 
+public enum DiagnosticProbeError: Error, CustomStringConvertible {
+    case invalidArgument(String)
+    case unavailable(String)
+
+    public var description: String {
+        switch self {
+        case .invalidArgument(let message), .unavailable(let message): return message
+        }
+    }
+}
+
+/// Shared by the opt-in diagnostic probes, never by the production audio path.
+enum DiagnosticProbeSupport {
+    static func validateDuration(_ seconds: Double) throws {
+        guard seconds.isFinite, (0.05...600).contains(seconds) else {
+            throw DiagnosticProbeError.invalidArgument("Probe duration must be finite and between 0.05 and 600 seconds")
+        }
+    }
+
+    static func requireWorkerThread() throws {
+        guard !Thread.isMainThread else {
+            throw DiagnosticProbeError.invalidArgument("Run CoreAudio probes off the main thread; IOProc creation may wait for TCC")
+        }
+    }
+
+    static func supportsFloatIO(_ format: ASBDInfo) -> Bool {
+        format.sampleRate.isFinite && (1...768_000).contains(format.sampleRate)
+            && format.formatID == "lpcm" && format.isFloat && format.bitsPerChannel == 32
+            && format.channelsPerFrame > 0 && format.channelsPerFrame <= 64
+            && (format.formatFlags & kAudioFormatFlagIsBigEndian) == 0
+            && format.framesPerPacket == 1
+            && format.bytesPerFrame == (format.isNonInterleaved ? 4 : 4 * format.channelsPerFrame)
+    }
+
+    static func destroyIOProc(device: AudioDeviceID, proc: AudioDeviceIOProcID?) -> OSStatus {
+        guard let proc else { return noErr }
+        var status: OSStatus = noErr
+        for attempt in 0..<3 {
+            _ = AudioDeviceStop(device, proc)
+            status = AudioDeviceDestroyIOProcID(device, proc)
+            if resourceIsGone(status) { return noErr }
+            if attempt < 2 { Thread.sleep(forTimeInterval: 0.005) }
+        }
+        return status
+    }
+
+    static func resourceIsGone(_ status: OSStatus) -> Bool {
+        status == noErr || status == kAudioHardwareBadObjectError || status == kAudioHardwareBadDeviceError
+    }
+
+    static func relativeDriftPPM(airplayRate: Double, airplayNominal: Double,
+                                 localRate: Double, localNominal: Double) -> Double? {
+        let values = [airplayRate, airplayNominal, localRate, localNominal]
+        guard values.allSatisfy({ $0.isFinite && $0 > 0 }) else { return nil }
+        // Compare normalized clock rates: 48 kHz and 44.1 kHz ideal clocks have zero drift.
+        let result = ((airplayRate / airplayNominal) / (localRate / localNominal) - 1) * 1_000_000
+        return result.isFinite ? result : nil
+    }
+}
+
+/// The retained reference belongs to HAL until unregistration succeeds. On an OS
+/// teardown failure it intentionally survives until process exit, with capture disabled.
+final class DiagnosticCallbackLease<State: AnyObject> {
+    let pointer: UnsafeMutableRawPointer
+    private var released = false
+
+    init(_ state: State) { pointer = Unmanaged.passRetained(state).toOpaque() }
+
+    func finish(unregistered: Bool) {
+        guard unregistered, !released else { return }
+        released = true
+        Unmanaged<State>.fromOpaque(pointer).release()
+    }
+}
+
+/// A callback that entered before deactivation must finish before its arrays are read.
+/// Later callbacks only clear output and return; they cannot mutate captured data.
+final class DiagnosticCaptureGate: @unchecked Sendable {
+    private let active = Atomic<Bool>(true)
+    private let inFlight = Atomic<Int>(0)
+
+    func enter() -> Bool {
+        _ = inFlight.wrappingAdd(1, ordering: .sequentiallyConsistent)
+        guard active.load(ordering: .sequentiallyConsistent) else {
+            _ = inFlight.wrappingSubtract(1, ordering: .sequentiallyConsistent)
+            return false
+        }
+        return true
+    }
+
+    func leave() { _ = inFlight.wrappingSubtract(1, ordering: .sequentiallyConsistent) }
+
+    func deactivateAndWait(timeout: Double = 1) -> Bool {
+        active.store(false, ordering: .sequentiallyConsistent)
+        let deadline = ProcessInfo.processInfo.systemUptime + (timeout.isFinite ? min(1, max(0, timeout)) : 0)
+        while inFlight.load(ordering: .sequentiallyConsistent) != 0 {
+            guard ProcessInfo.processInfo.systemUptime < deadline else { return false }
+            Thread.sleep(forTimeInterval: 0.001)
+        }
+        return true
+    }
+}
+
 public struct DeviceClockTelemetry: Codable, Sendable {
     public let deviceName: String
     public let deviceUID: String
@@ -32,6 +135,7 @@ public struct DeviceClockTelemetry: Codable, Sendable {
     public let schedAheadMeanMs: Double
     public let sampleTimeDiscontinuities: Int
     public let mRateScalarMean: Double?
+    public var failures: [String] = []
 }
 
 public struct DualClockBenchReport: Codable, Sendable {
@@ -39,13 +143,14 @@ public struct DualClockBenchReport: Codable, Sendable {
     public let durationSeconds: Double
     public let airplay: DeviceClockTelemetry
     public let builtin: DeviceClockTelemetry
-    /// Relative clock drift `(airplayMeasuredSR / builtinMeasuredSR - 1) * 1e6` in ppm.
+    /// Relative drift of the two measured/nominal clock-rate ratios, in ppm.
     public let relativeDriftAirPlayVsBuiltInPPM: Double
     public let airplayStreamLatencyBefore: UInt32
     public let airplayStreamLatencyAfter: UInt32
     public let airplaySRBefore: Double
     public let airplaySRAfter: Double
     public let notes: [String]
+    public var failures: [String] = []
 }
 
 public struct TapLayoutProbeResult: Codable, Sendable {
@@ -67,6 +172,7 @@ public struct TapLayoutProbeResult: Codable, Sendable {
     public let airplayStreamLatencyDuring: UInt32
     public let airplaySRDuring: Double
     public let notes: String
+    public var failures: [String] = []
 }
 
 private final class ClockCaptureState: @unchecked Sendable {
@@ -77,7 +183,9 @@ private final class ClockCaptureState: @unchecked Sendable {
     var rateScalars: [Double]
     var frameCounts: [UInt32]
     var count: Int = 0
-    let active = Atomic<Bool>(true)
+    let gate = DiagnosticCaptureGate()
+    var overflowed = false
+    var invalidBufferLayout = false
 
     init(maxRecords: Int) {
         self.maxRecords = maxRecords
@@ -101,6 +209,7 @@ private func silentClockIOProc(
     // Always write exact silence so we never disturb live playback
     let abl = UnsafeMutableAudioBufferListPointer(outOutputData)
     var frames: UInt32 = 0
+    var invalidBufferLayout = false
     for (idx, b) in abl.enumerated() {
         if let ptr = b.mData {
             memset(ptr, 0, Int(b.mDataByteSize))
@@ -108,19 +217,26 @@ private func silentClockIOProc(
         if idx == 0 {
             let ch = max(1, Int(b.mNumberChannels))
             frames = UInt32((Int(b.mDataByteSize) / MemoryLayout<Float>.size) / ch)
+            invalidBufferLayout = b.mData == nil || b.mNumberChannels == 0
+                || UInt64(b.mDataByteSize) % (UInt64(ch) * 4) != 0
         }
     }
 
     guard let inClientData else { return noErr }
     let state = Unmanaged<ClockCaptureState>.fromOpaque(inClientData).takeUnretainedValue()
+    guard state.gate.enter() else { return noErr }
+    defer { state.gate.leave() }
+    state.invalidBufferLayout = state.invalidBufferLayout || invalidBufferLayout
     let idx = state.count
-    if state.active.load(ordering: .acquiring) && idx < state.maxRecords {
-        state.nowHostTimes[idx] = inNow.pointee.mHostTime
+    if idx < state.maxRecords {
+        state.nowHostTimes[idx] = inNow.pointee.mFlags.contains(.hostTimeValid) ? inNow.pointee.mHostTime : 0
         state.outHostTimes[idx] = inOutputTime.pointee.mFlags.contains(.hostTimeValid) ? inOutputTime.pointee.mHostTime : 0
         state.outSampleTimes[idx] = inOutputTime.pointee.mFlags.contains(.sampleTimeValid) ? inOutputTime.pointee.mSampleTime : -1
         state.rateScalars[idx] = inOutputTime.pointee.mFlags.contains(.rateScalarValid) ? inOutputTime.pointee.mRateScalar : -1
         state.frameCounts[idx] = frames
         state.count = idx + 1
+    } else {
+        state.overflowed = true
     }
     return noErr
 }
@@ -151,7 +267,14 @@ public enum ClockBenchProber {
         state: ClockCaptureState
     ) -> DeviceClockTelemetry {
         let n = state.count
-        guard n >= 2 else {
+        let invalidTimestamps = (0..<n).contains {
+            state.nowHostTimes[$0] == 0 || state.outHostTimes[$0] == 0
+                || !state.outSampleTimes[$0].isFinite || state.outSampleTimes[$0] < 0
+                || state.frameCounts[$0] == 0
+                || ($0 > 0 && (state.nowHostTimes[$0] <= state.nowHostTimes[$0 - 1]
+                               || state.outHostTimes[$0] <= state.outHostTimes[$0 - 1]))
+        }
+        guard n >= 2, !state.overflowed, !state.invalidBufferLayout, !invalidTimestamps else {
             return DeviceClockTelemetry(
                 deviceName: device.name,
                 deviceUID: device.uid,
@@ -176,7 +299,9 @@ public enum ClockBenchProber {
                 schedAheadP95Ms: 0,
                 schedAheadMeanMs: 0,
                 sampleTimeDiscontinuities: 0,
-                mRateScalarMean: nil
+                mRateScalarMean: nil,
+                failures: [n < 2 ? "Insufficient clock callbacks" :
+                    (state.overflowed ? "Clock capture capacity exceeded" : "Invalid or non-monotonic clock timestamps/frames")]
             )
         }
 
@@ -198,7 +323,7 @@ public enum ClockBenchProber {
                 let ahead = ticksToSeconds(Int64(bitPattern: state.outHostTimes[i] &- state.nowHostTimes[i])) * 1000.0
                 schedMs.append(ahead)
             }
-            if state.rateScalars[i] > 0 {
+            if state.rateScalars[i].isFinite && state.rateScalars[i] > 0 {
                 validRateScalars.append(state.rateScalars[i])
             }
             if i > startIdx {
@@ -243,7 +368,8 @@ public enum ClockBenchProber {
                 measuredSR = elapsedSec > 0 ? (state.outSampleTimes[endIdx] - s0) / elapsedSec : 0
             }
         } else {
-            measuredSR = elapsedSec > 0 ? Double(totalFrames) / elapsedSec : 0
+            // The last callback's frames occur after the last timestamp interval.
+            measuredSR = elapsedSec > 0 ? Double(totalFrames - Int64(state.frameCounts[endIdx])) / elapsedSec : 0
         }
 
         let driftPPM = device.nominalSampleRate > 0
@@ -255,7 +381,7 @@ public enum ClockBenchProber {
         let schedMean = schedMs.isEmpty ? 0 : schedMs.reduce(0, +) / Double(schedMs.count)
         let rateMean = validRateScalars.isEmpty ? nil : validRateScalars.reduce(0, +) / Double(validRateScalars.count)
 
-        return DeviceClockTelemetry(
+        var result = DeviceClockTelemetry(
             deviceName: device.name,
             deviceUID: device.uid,
             nominalSampleRate: device.nominalSampleRate,
@@ -281,14 +407,36 @@ public enum ClockBenchProber {
             sampleTimeDiscontinuities: discontinuities,
             mRateScalarMean: rateMean
         )
+        if measuredSR <= 0 || !measuredSR.isFinite || !driftPPM.isFinite {
+            result.failures.append("Clock regression did not produce a finite positive rate")
+        }
+        if discontinuities > 0 { result.failures.append("Sample-time discontinuities invalidate continuous drift measurement") }
+        return result
     }
 
     public static func runDualClockBench(
         airplay: HALDeviceInfo,
         builtin: HALDeviceInfo,
         durationSeconds: Double = 10.0
-    ) -> DualClockBenchReport {
-        let maxRecs = Int(durationSeconds * 1000) + 2000
+    ) throws -> DualClockBenchReport {
+        try DiagnosticProbeSupport.requireWorkerThread()
+        try DiagnosticProbeSupport.validateDuration(durationSeconds)
+        guard airplay.objectID != builtin.objectID, airplay.uid != builtin.uid else {
+            throw DiagnosticProbeError.invalidArgument("Clock bench requires two distinct output endpoints")
+        }
+        for device in [airplay, builtin] {
+            guard HALProber.findLiveOutputDevice(uid: device.uid) == device.objectID,
+                  device.nominalSampleRate.isFinite, (1...768_000).contains(device.nominalSampleRate),
+                  !device.streamsOutput.isEmpty,
+                  device.streamsOutput.allSatisfy({ $0.virtualFormat.map(DiagnosticProbeSupport.supportsFloatIO) == true }) else {
+                throw DiagnosticProbeError.unavailable("Live Float32 output format required for \(device.uid)")
+            }
+        }
+        // Capacity is bounded; unusually fast callbacks fail explicitly if this fills.
+        let callbacksPerSecond = [airplay, builtin].map {
+            $0.nominalSampleRate / Double(max(1, $0.bufferFrameSizeOutput ?? 1))
+        }.max() ?? 1000
+        let maxRecs = Int(min(1_000_000, ceil(durationSeconds * max(1000, callbacksPerSecond) * 1.5) + 2000))
         let apState = ClockCaptureState(maxRecords: maxRecs)
         let biState = ClockCaptureState(maxRecords: maxRecs)
 
@@ -297,11 +445,13 @@ public enum ClockBenchProber {
 
         var apProc: AudioDeviceIOProcID?
         var biProc: AudioDeviceIOProcID?
-        let apPtr = Unmanaged.passUnretained(apState).toOpaque()
-        let biPtr = Unmanaged.passUnretained(biState).toOpaque()
+        let apLease = DiagnosticCallbackLease(apState)
+        let biLease = DiagnosticCallbackLease(biState)
 
-        var apStartSt = AudioDeviceCreateIOProcID(airplay.objectID, silentClockIOProc, apPtr, &apProc)
-        var biStartSt = AudioDeviceCreateIOProcID(builtin.objectID, silentClockIOProc, biPtr, &biProc)
+        var apStartSt = AudioDeviceCreateIOProcID(airplay.objectID, silentClockIOProc, apLease.pointer, &apProc)
+        var biStartSt = AudioDeviceCreateIOProcID(builtin.objectID, silentClockIOProc, biLease.pointer, &biProc)
+        if apStartSt == noErr && apProc == nil { apStartSt = kAudioHardwareUnspecifiedError }
+        if biStartSt == noErr && biProc == nil { biStartSt = kAudioHardwareUnspecifiedError }
 
         if apStartSt == noErr, let p = apProc {
             apStartSt = AudioDeviceStart(airplay.objectID, p)
@@ -310,32 +460,46 @@ public enum ClockBenchProber {
             biStartSt = AudioDeviceStart(builtin.objectID, p)
         }
 
-        Thread.sleep(forTimeInterval: durationSeconds)
+        if apStartSt == noErr && biStartSt == noErr { Thread.sleep(forTimeInterval: durationSeconds) }
 
-        apState.active.store(false, ordering: .releasing)
-        biState.active.store(false, ordering: .releasing)
-
-        if let p = apProc {
-            AudioDeviceStop(airplay.objectID, p)
-            AudioDeviceDestroyIOProcID(airplay.objectID, p)
-        }
-        if let p = biProc {
-            AudioDeviceStop(builtin.objectID, p)
-            AudioDeviceDestroyIOProcID(builtin.objectID, p)
-        }
+        let apQuiescent = apState.gate.deactivateAndWait()
+        let biQuiescent = biState.gate.deactivateAndWait()
+        let apCleanup = DiagnosticProbeSupport.destroyIOProc(device: airplay.objectID, proc: apProc)
+        let biCleanup = DiagnosticProbeSupport.destroyIOProc(device: builtin.objectID, proc: biProc)
+        apLease.finish(unregistered: apCleanup == noErr && apQuiescent)
+        biLease.finish(unregistered: biCleanup == noErr && biQuiescent)
 
         let apAfterSR = HALProber.getFloat64(airplay.objectID, selector: kAudioDevicePropertyNominalSampleRate).0 ?? 0
         let apAfterLat = HALProber.probeStreams(airplay.objectID, scope: kAudioDevicePropertyScopeOutput).first?.streamLatencyFrames ?? 0
 
-        let apTel = summarize(device: airplay, startStatus: apStartSt, state: apState)
-        let biTel = summarize(device: builtin, startStatus: biStartSt, state: biState)
+        // Never read mutable capture arrays when an old callback has not drained.
+        var apTel = summarize(device: airplay, startStatus: apStartSt,
+                              state: apQuiescent ? apState : ClockCaptureState(maxRecords: 0))
+        var biTel = summarize(device: builtin, startStatus: biStartSt,
+                              state: biQuiescent ? biState : ClockCaptureState(maxRecords: 0))
+        for (status, label) in [(apCleanup, "AirPlay"), (biCleanup, "Local")] where status != noErr {
+            if label == "AirPlay" { apTel.failures.append("IOProc cleanup failed: \(HALProber.statusString(status)); inactive context retained") }
+            else { biTel.failures.append("IOProc cleanup failed: \(HALProber.statusString(status)); inactive context retained") }
+        }
+        if !apQuiescent { apTel.failures.append("AirPlay callback did not drain within one second") }
+        if !biQuiescent { biTel.failures.append("Local callback did not drain within one second") }
+        if apStartSt != noErr { apTel.failures.append("AirPlay IOProc create/start failed") }
+        if biStartSt != noErr { biTel.failures.append("Local IOProc create/start failed") }
+        for device in [airplay, builtin] {
+            let after = HALProber.probeDevice(device.objectID, defaults: (0, 0, 0))
+            if !after.isAlive || after.uid != device.uid || after.streamsOutput != device.streamsOutput
+                || after.nominalSampleRate != device.nominalSampleRate {
+                if device.objectID == airplay.objectID { apTel.failures.append("Endpoint or format changed during clock bench") }
+                else { biTel.failures.append("Endpoint or format changed during clock bench") }
+            }
+        }
+        if apTel.elapsedHostSeconds < durationSeconds * 0.8 { apTel.failures.append("Incomplete AirPlay clock capture duration") }
+        if biTel.elapsedHostSeconds < durationSeconds * 0.8 { biTel.failures.append("Incomplete local clock capture duration") }
 
         let relDriftPPM: Double
-        if apTel.measuredSampleRateHz > 0 && biTel.measuredSampleRateHz > 0 {
-            relDriftPPM = (apTel.measuredSampleRateHz / biTel.measuredSampleRateHz - 1.0) * 1_000_000.0
-        } else {
-            relDriftPPM = 0
-        }
+        relDriftPPM = DiagnosticProbeSupport.relativeDriftPPM(
+            airplayRate: apTel.measuredSampleRateHz, airplayNominal: airplay.nominalSampleRate,
+            localRate: biTel.measuredSampleRateHz, localNominal: builtin.nominalSampleRate) ?? 0
 
         var notes: [String] = []
         notes.append(String(format: "AirPlay mOutputTime-mNow = %.2f ms vs streamLatency = %.2f ms (confirms whether mOutputTime excludes streamLatency)", apTel.schedAheadMeanMs, airplay.streamLatencyMs))
@@ -354,15 +518,23 @@ public enum ClockBenchProber {
             airplayStreamLatencyAfter: apAfterLat,
             airplaySRBefore: apBeforeSR,
             airplaySRAfter: apAfterSR,
-            notes: notes
+            notes: notes,
+            failures: apTel.failures.map { "AirPlay: \($0)" } + biTel.failures.map { "Local: \($0)" }
         )
     }
 
     /// Probes Process Tap + Aggregate layout for P1 & P2 WITHOUT starting IOProc (so it does not block on interactive TCC prompt).
     public static func probeTapLayoutsNonBlocking(
         airplayUID: String,
-        builtinUID: String
-    ) -> [TapLayoutProbeResult] {
+        builtinUID: String,
+        globalCapture: Bool = false
+    ) throws -> [TapLayoutProbeResult] {
+        try DiagnosticProbeSupport.requireWorkerThread()
+        guard airplayUID != builtinUID,
+              HALProber.findLiveOutputDevice(uid: airplayUID) != nil,
+              HALProber.findLiveOutputDevice(uid: builtinUID) != nil else {
+            throw DiagnosticProbeError.unavailable("Tap layouts require two distinct live output endpoints")
+        }
         let cases: [(String, CATapMuteBehavior, String, [String])] = [
             ("P1-i: Unmuted Tap + BuiltInSpeakerDevice", .unmuted, "unmuted", [builtinUID]),
             ("P1-ii: Unmuted Tap-only (no sub-device)", .unmuted, "unmuted", []),
@@ -375,16 +547,23 @@ public enum ClockBenchProber {
         var out: [TapLayoutProbeResult] = []
 
         for (mode, muteBehavior, muteStr, subs) in cases {
+            var failures: [String] = []
             let desc = CATapDescription(stereoGlobalTapButExcludeProcesses: myProc.map { [$0] } ?? [])
             desc.name = "AirSync Layout Probe"
             desc.uuid = UUID()
             desc.isPrivate = true
-            desc.isMixdown = true
+            desc.isMixdown = globalCapture
+            if !globalCapture { desc.deviceUID = airplayUID; desc.stream = 0 }
             desc.muteBehavior = muteBehavior
 
             var tapID = AudioObjectID(kAudioObjectUnknown)
             let tapSt = AudioHardwareCreateProcessTap(desc, &tapID)
             guard tapSt == noErr, tapID != kAudioObjectUnknown else {
+                failures.append("Tap creation failed or returned no tap")
+                if tapID != kAudioObjectUnknown {
+                    let cleanup = AudioHardwareDestroyProcessTap(tapID)
+                    if !DiagnosticProbeSupport.resourceIsGone(cleanup) { failures.append("Tap cleanup failed: \(HALProber.statusString(cleanup))") }
+                }
                 let apID = HALProber.findDevice(uid: airplayUID)
                 let apSR = apID.flatMap { HALProber.getFloat64($0, selector: kAudioDevicePropertyNominalSampleRate).0 } ?? 0
                 let apLat = apID.flatMap { HALProber.probeStreams($0, scope: kAudioDevicePropertyScopeOutput).first?.streamLatencyFrames } ?? 0
@@ -395,8 +574,10 @@ public enum ClockBenchProber {
                     aggInputChannels: nil, aggOutputChannels: nil, aggOutputBuffers: nil,
                     aggSampleRate: nil, aggBufferFrames: nil, aggStreamLatenciesOutput: [],
                     aggClockDomain: nil, airplayStreamLatencyDuring: apLat, airplaySRDuring: apSR,
-                    notes: "Tap creation failed"
+                    notes: "Tap creation failed",
+                    failures: failures
                 ))
+                if failures.contains(where: { $0.contains("cleanup") }) { break }
                 continue
             }
 
@@ -429,16 +610,20 @@ public enum ClockBenchProber {
             if aggSt == noErr, aggID != kAudioObjectUnknown {
                 Thread.sleep(forTimeInterval: 0.15)
                 aggInfo = HALProber.probeDevice(aggID, defaults: (0, 0, 0))
-            }
+            } else { failures.append("Aggregate creation failed or returned no device") }
+            if tapFmt.map(DiagnosticProbeSupport.supportsFloatIO) != true { failures.append("Missing or unsupported tap format") }
+            if (aggInfo?.inputChannels ?? 0) == 0 { failures.append("Aggregate exposes no tap input channels") }
 
             let apID = HALProber.findDevice(uid: airplayUID)
             let apSR = apID.flatMap { HALProber.getFloat64($0, selector: kAudioDevicePropertyNominalSampleRate).0 } ?? 0
             let apLat = apID.flatMap { HALProber.probeStreams($0, scope: kAudioDevicePropertyScopeOutput).first?.streamLatencyFrames } ?? 0
 
             if aggID != kAudioObjectUnknown {
-                AudioHardwareDestroyAggregateDevice(aggID)
+                let cleanup = AudioHardwareDestroyAggregateDevice(aggID)
+                if !DiagnosticProbeSupport.resourceIsGone(cleanup) { failures.append("Aggregate cleanup failed: \(HALProber.statusString(cleanup))") }
             }
-            AudioHardwareDestroyProcessTap(tapID)
+            let tapCleanup = AudioHardwareDestroyProcessTap(tapID)
+            if !DiagnosticProbeSupport.resourceIsGone(tapCleanup) { failures.append("Tap cleanup failed: \(HALProber.statusString(tapCleanup))") }
 
             out.append(TapLayoutProbeResult(
                 mode: mode,
@@ -458,8 +643,10 @@ public enum ClockBenchProber {
                 aggClockDomain: aggInfo?.clockDomain,
                 airplayStreamLatencyDuring: apLat,
                 airplaySRDuring: apSR,
-                notes: "IOProc start skipped in non-blocking layout probe (macOS 27.2 triggers interactive TCC inside AudioDeviceCreateIOProcID -> _TellServerAboutStreamUsage)"
+                notes: "Layout inspection only; IOProc start and audio capture are not verified. Capture scope: \(globalCapture ? "explicit global mixdown" : airplayUID)",
+                failures: failures
             ))
+            if failures.contains(where: { $0.contains("cleanup") }) { break }
             Thread.sleep(forTimeInterval: 0.2)
         }
         return out

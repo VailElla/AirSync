@@ -40,12 +40,19 @@ jobs:
 
       - name: Verify evidence gates and CLI rejection paths
         run: |
+          python3 -m unittest discover -s Tests/ToolingTests -v 2>&1 | tee build/ci-evidence/tooling-tests.log
           if .build/release/airsync --gain nan; then exit 1; fi
           if .build/release/airsync --duration -1; then exit 1; fi
           if .build/release/airsync --mode; then exit 1; fi
           if .build/release/acoustic-bench --amplitude abc; then exit 1; fi
           if .build/release/acoustic-bench --min-sep-ms 1e300; then exit 1; fi
           if .build/release/acoustic-bench --reps 0; then exit 1; fi
+          if .build/release/route-probe --probe-clocks --duration nan; then exit 1; fi
+          if .build/release/route-probe --watch inf; then exit 1; fi
+          if .build/release/route-probe --json-out /nonexistent-directory/report.json; then exit 1; fi
+          .build/release/airsync --help > build/ci-evidence/airsync-help.txt
+          .build/release/route-probe --help > build/ci-evidence/route-probe-help.txt
+          .build/release/route-probe --outputs-only --json > build/ci-evidence/hal-readonly.json
 
       - name: Run debug regressions with thread sanitizer
         # The single-threaded two-hour drift simulation runs in Release and in the

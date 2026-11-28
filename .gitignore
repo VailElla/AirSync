@@ -6,3 +6,5 @@ build/
 *.xcodeproj
 xcuserdata/
 DerivedData/
+__pycache__/
+*.pyc

@@ -1,422 +1,724 @@
 #!/usr/bin/env python3
-"""
-Reproducible real-device continuous playback soak & periodic acoustic alignment verifier
-for AirSync (macOS 27.2+ Mac Built-in Speakers + HomePod).
+"""Continuous real-device soak with acknowledged 80/120/160 ms acoustic probes.
 
-Runs a SINGLE uninterrupted `airsync` instance for `--duration-sec` seconds while:
-  - Recording structured JSONL telemetry every `--status-interval` seconds.
-  - Firing periodic non-destructive `+80 ms` probe-offset acoustic checks (via SIGUSR1/SIGUSR2
-    raised-cosine crossfade, ZERO engine restart, ZERO ring/ASRC perturbation).
-  - Ensuring continuous low-volume audio signal if background music pauses for >25s.
-  - Saving a comprehensive JSON summary report and restoring initial volume cleanly on exit.
+One airsync process runs throughout. Three offsets identify the signed local-minus-
+HomePod residual and reject stationary room echoes. Missing/stale telemetry, failed
+trials, route changes, counter resets and incomplete cleanup fail verification.
 """
-
 import argparse
+import hashlib
 import json
 import math
 import os
+import platform
 import signal
 import statistics
 import struct
 import subprocess
-import sys
 import tempfile
 import time
 import wave
 from datetime import datetime, timezone
+from pathlib import Path
+
+OFFSETS = (80.0, 120.0, 160.0)
+MODES = {"p1-single": "p1SingleAggregate", "p1-ring": "p1DecoupledRing", "p2": "p2MutedFanOut"}
+ROUTE_SIGNATURE = ("homepodUID", "localUID", "mode", "sampleRate", "homepodSampleRate",
+                   "baseDelayMs", "homepodStreamLatencyFrames")
+COUNTERS = ("tapCallbacks", "outputCallbacks", "nonSilentCallbacks", "underruns", "overruns")
+NUMERIC = ("sampleRate", "homepodSampleRate", "homepodStreamLatencyFrames", "baseDelayMs",
+           "manualTrimMs", "targetLocalDelayMs", "activeLocalDelayMs", "targetHomePodDelayMs",
+           "activeHomePodDelayMs", "peakDBFS", "ringFillMs", "driftCorrectionPPM", "primaryVolume", "localVolume")
+
+
+def finite(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
 def percentile(values, p):
     if not values:
         return None
-    s = sorted(values)
-    idx = p * (len(s) - 1)
-    lo = int(math.floor(idx))
-    hi = int(math.ceil(idx))
-    if lo == hi:
-        return s[lo]
-    return s[lo] + (s[hi] - s[lo]) * (idx - lo)
+    ordered = sorted(values)
+    position = p * (len(ordered) - 1)
+    low, high = math.floor(position), math.ceil(position)
+    return ordered[low] + (ordered[high] - ordered[low]) * (position - low)
 
 
-def get_volume_settings():
-    out = subprocess.check_output(["osascript", "-e", "get volume settings"], text=True).strip()
-    vol = int(subprocess.check_output(["osascript", "-e", "output volume of (get volume settings)"], text=True).strip())
-    muted = subprocess.check_output(["osascript", "-e", "output muted of (get volume settings)"], text=True).strip()
-    return vol, muted, out
+def write_report(path, report):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, prefix=path.name + ".", delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            json.dump(report, stream, indent=2, allow_nan=False)
+            stream.write("\n")
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
+    os.replace(temporary, path)
 
 
-def restore_volume_settings(vol, muted):
+def normalized_device_id(value):
+    return value.strip().replace(":", "").replace("-", "").lower() if isinstance(value, str) else ""
+
+
+def validate_tick(tick, expected_mode=None, expected_device_id=None):
+    if not isinstance(tick, dict) or not finite(tick.get("elapsedSec")) or tick["elapsedSec"] < 0:
+        raise ValueError("invalid telemetry timestamp")
+    telemetry = tick.get("telemetry")
+    if not isinstance(telemetry, dict):
+        raise ValueError("missing telemetry object")
+    if telemetry.get("state") != "active":
+        raise ValueError(f"pipeline is not continuously active: {telemetry.get('state')}")
+    receiver = normalized_device_id(tick.get("receiverDeviceID"))
+    if not receiver or tick.get("routeConfirmation") != "bonjourAndNativePicker":
+        raise ValueError("missing physical HomePod/native-picker confirmation")
+    if expected_device_id is not None and receiver != normalized_device_id(expected_device_id):
+        raise ValueError("telemetry belongs to a different physical HomePod")
+    for name in ("homepodUID", "localUID", "mode"):
+        if not isinstance(telemetry.get(name), str) or not telemetry[name]:
+            raise ValueError(f"missing telemetry identity: {name}")
+    if telemetry["mode"] not in MODES.values() or (expected_mode is not None and telemetry["mode"] != MODES.get(expected_mode)):
+        raise ValueError("telemetry routing mode does not match the requested mode")
+    for name in COUNTERS:
+        if type(telemetry.get(name)) is not int or telemetry[name] < 0:
+            raise ValueError(f"missing/invalid telemetry counter: {name}")
+    for name in NUMERIC:
+        if not finite(telemetry.get(name)):
+            raise ValueError(f"missing/non-finite telemetry field: {name}")
+    if telemetry["sampleRate"] <= 0 or telemetry["homepodSampleRate"] <= 0:
+        raise ValueError("invalid audio sample rate")
+    if telemetry["nonSilentCallbacks"] > telemetry["tapCallbacks"]:
+        raise ValueError("non-silent callbacks exceed total callbacks")
+    if telemetry["underruns"] or telemetry["overruns"]:
+        raise ValueError("buffer underruns/overruns")
+    if telemetry.get("suspectedTCCDenied") is True:
+        raise ValueError("system audio capture permission is not verified")
+    for name in ("primary", "local"):
+        if telemetry.get(name + "Muted") is not False or not 0 < telemetry[name + "Volume"] <= 1:
+            raise ValueError("both physical outputs must be unmuted with nonzero verified hardware volume")
+    signed_target = telemetry["targetLocalDelayMs"] - telemetry["targetHomePodDelayMs"]
+    if abs(signed_target - telemetry["baseDelayMs"] - telemetry["manualTrimMs"]) > .5:
+        raise ValueError("reported delay target differs from applied base and trim")
+    return telemetry
+
+
+def telemetry_summary(ticks, start_elapsed, requested_duration, status_interval, final_age,
+                      expected_mode=None, expected_device_id=None):
+    """Validate the complete JSONL interval, not just its last cumulative counters."""
+    if not ticks:
+        raise ValueError("missing telemetry")
+    if any(not isinstance(tick, dict) or not finite(tick.get("elapsedSec")) for tick in ticks):
+        raise ValueError("malformed telemetry timestamp in the recording")
+    max_gap = max(2.0, status_interval * 2.5)
+    relevant = [tick for tick in ticks if finite(tick.get("elapsedSec")) and tick["elapsedSec"] >= start_elapsed]
+    if len(relevant) < 2 or not finite(final_age) or not 0 <= final_age <= max_gap:
+        raise ValueError("insufficient/final stale telemetry")
+    previous = None
+    first = None
+    max_observed_gap = 0.0
+    for tick in relevant:
+        tm = validate_tick(tick, expected_mode, expected_device_id)
+        identity = tuple(tm[key] for key in ("homepodUID", "localUID", "mode", "sampleRate", "homepodSampleRate")) + (normalized_device_id(tick["receiverDeviceID"]),)
+        if first is None:
+            first = identity
+        if identity != first:
+            raise ValueError("route identity or audio format changed during soak")
+        if previous is not None:
+            prior_tm = previous["telemetry"]
+            gap = tick["elapsedSec"] - previous["elapsedSec"]
+            if not 0 < gap <= max_gap:
+                raise ValueError("telemetry timestamp regression, duplicate or gap")
+            max_observed_gap = max(max_observed_gap, gap)
+            if any(tm[name] < prior_tm[name] for name in COUNTERS):
+                raise ValueError("telemetry counters reset during soak")
+            if any(tm[name] <= prior_tm[name] for name in ("tapCallbacks", "outputCallbacks")):
+                raise ValueError("audio callbacks stopped advancing")
+        previous = tick
+    span = relevant[-1]["elapsedSec"] - relevant[0]["elapsedSec"]
+    if relevant[0]["elapsedSec"] - start_elapsed > max_gap or span < requested_duration - max_gap:
+        raise ValueError("telemetry does not cover the requested duration")
+    initial, final = relevant[0]["telemetry"], relevant[-1]["telemetry"]
+    taps = final["tapCallbacks"] - initial["tapCallbacks"]
+    outputs = final["outputCallbacks"] - initial["outputCallbacks"]
+    non_silent = final["nonSilentCallbacks"] - initial["nonSilentCallbacks"]
+    if taps <= 0 or outputs <= 0 or not 0 <= non_silent <= taps:
+        raise ValueError("missing live callback evidence")
+    return {"telemetryCoverageVerified": True, "telemetryTicksCount": len(relevant),
+            "telemetrySpanSec": span, "maximumTelemetryGapSec": max_observed_gap,
+            "maximumAllowedTelemetryGapSec": max_gap, "finalTelemetryAgeSec": final_age,
+            "totalTapCallbacks": taps, "totalOutputCallbacks": outputs,
+            "totalNonSilentCallbacks": non_silent, "nonSilentRatio": non_silent / taps,
+            "finalUnderruns": final["underruns"], "finalOverruns": final["overruns"],
+            "homepodUID": first[0], "localUID": first[1], "telemetryMode": first[2],
+            "sampleRate": first[3], "receiverDeviceID": first[5]}
+
+
+def assert_probe_state(tick, trim, signed_delay, signature):
+    tm = validate_tick(tick)
+    if tuple(tm[key] for key in ROUTE_SIGNATURE) != tuple(signature):
+        raise ValueError("route/latency changed during an acoustic checkpoint")
+    target = tm["targetLocalDelayMs"] - tm["targetHomePodDelayMs"]
+    actual = tm["activeLocalDelayMs"] - tm["activeHomePodDelayMs"]
+    if abs(tm["manualTrimMs"] - trim) >= .01 or abs(target - signed_delay) >= .5 or abs(actual - target) >= 1:
+        raise ValueError("probe offset/target/active delay changed during the acoustic recording")
+
+
+def validate_probe_telemetry(checkpoint, report, ticks):
+    """Re-derive every phase from the full raw stream, including intermediate samples."""
+    baseline, restored = checkpoint.get("baselineTick"), checkpoint.get("restoredTick")
+    if baseline not in ticks or restored not in ticks:
+        raise ValueError("missing raw baseline/restoration acknowledgements")
+    tm = baseline["telemetry"]
+    signature = tuple(tm[key] for key in ROUTE_SIGNATURE)
+    base_trim = report["trimMs"]
+    signed_base = tm["baseDelayMs"] + base_trim
+    assert_probe_state(baseline, base_trim, signed_base, signature)
+    assert_probe_state(restored, base_trim, signed_base, signature)
+    phases = checkpoint.get("probePhases")
+    if not isinstance(phases, list) or len(phases) != 3:
+        raise ValueError("missing full telemetry for each of the three acoustic phases")
+    boundary = baseline["elapsedSec"]
+    previous_trim = base_trim
+    windows = []
+    for phase, offset in zip(phases, OFFSETS):
+        command, ack, completed = (phase.get(key) for key in ("commandAfterElapsedSec", "ackElapsedSec", "completedElapsedSec"))
+        duration = phase.get("measuredDurationSec")
+        if (phase.get("probeOffsetMs") != offset or any(not finite(value) for value in (command, ack, completed, duration))
+                or not boundary <= command < ack < completed <= restored["elapsedSec"]
+                or duration < checkpoint["totalTrials"] / 3 * 1.25):
+            raise ValueError("invalid/missing acoustic phase timing or offset")
+        raw = [tick for tick in ticks if ack <= tick["elapsedSec"] <= completed]
+        if (len(raw) < 2 or raw[0]["elapsedSec"] != ack or raw[-1]["elapsedSec"] != completed
+                or raw != phase.get("rawTelemetryTicks")
+                or completed - ack < duration - .01):
+            raise ValueError("acoustic phase telemetry is missing, shortened or does not match the raw stream")
+        for tick in raw:
+            assert_probe_state(tick, base_trim + offset, signed_base + offset, signature)
+        windows.append((boundary, command, ack, completed, previous_trim, base_trim + offset))
+        boundary, previous_trim = completed, base_trim + offset
+    if restored["elapsedSec"] <= boundary:
+        raise ValueError("probe restoration was not freshly acknowledged")
+    for tick in ticks:
+        elapsed = tick["elapsedSec"]
+        if baseline["elapsedSec"] <= elapsed <= restored["elapsedSec"]:
+            if tuple(tick["telemetry"][key] for key in ROUTE_SIGNATURE) != signature:
+                raise ValueError("route/latency changed within an acoustic checkpoint")
+            allowed = (previous_trim, base_trim)  # final restoration transition
+            for start, command, ack, completed, prior, current in windows:
+                if start <= elapsed <= completed:
+                    allowed = (prior,) if elapsed <= command else ((prior, current) if elapsed < ack else (current,))
+                    break
+            if not any(abs(tick["telemetry"]["manualTrimMs"] - trim) < .01 for trim in allowed):
+                raise ValueError("unscheduled trim change within an acoustic checkpoint")
+    return baseline["elapsedSec"], restored["elapsedSec"]
+
+
+def solve_probe_triplet(deltas, offsets=OFFSETS, max_consistency_ms=8.0):
+    """Same signed two-offset hypotheses as AcousticCalibrator, always checked at a third offset.
+
+    Return each offset's inferred residual independently; do not average away a bad
+    measurement before computing the acoustic percentile.
+    """
+    if len(deltas) != 3 or len(offsets) != 3 or any(not finite(x) or x <= 0 for x in deltas):
+        raise ValueError("three finite positive dual-peak gaps are required")
+    if any(not finite(x) for x in offsets) or not (offsets[1] - offsets[0] > 10 and offsets[2] - offsets[1] > 10):
+        raise ValueError("probe offsets must be ordered and separated")
+    d1, d2, d3 = deltas
+    step = offsets[1] - offsets[0]
+    error, a, b = min((abs(b * d2 - a * d1 - step), a, b)
+                      for a, b in ((1, 1), (-1, -1), (-1, 1)))
+    if error > max_consistency_ms or (a == -1 and b == 1 and abs(d2 - d1) < 2):
+        raise ValueError("inconsistent offset response or stationary echo alias")
+    residual1, residual2 = a * d1 - offsets[0], b * d2 - offsets[1]
+    estimate = (residual1 + residual2) * 0.5
+    third_error = abs(d3 - abs(estimate + offsets[2]))
+    if third_error > max_consistency_ms:
+        raise ValueError("third probe does not confirm the measured offset response")
+    c = 1 if estimate + offsets[2] >= 0 else -1
+    return {"signedResidualsMs": [residual1, residual2, c * d3 - offsets[2]],
+            "localAfterHomePod": [a > 0, b > 0, c > 0],
+            "consistencyErrorMs": error, "thirdOffsetErrorMs": third_error}
+
+
+def analyze_checkpoint(bench_reports, reps, expected_homepod_uid):
+    if len(bench_reports) != 3 or reps < 1:
+        raise ValueError("all three probe reports and at least one trial are required")
+    identity = None
+    for report in bench_reports:
+        current = tuple(report.get(key) for key in ("targetDeviceUID", "inputDeviceUID", "targetSampleRate", "inputSampleRate"))
+        if current[0] != expected_homepod_uid or not isinstance(current[1], str) or not current[1]:
+            raise ValueError("acoustic probe used a different receiver or unknown microphone")
+        if any(not finite(value) or value <= 0 for value in current[2:]):
+            raise ValueError("acoustic probe has invalid sample rates")
+        if identity is not None and identity != current:
+            raise ValueError("acoustic device combination changed between offsets")
+        identity = current
+        trials = report.get("trials")
+        if not isinstance(trials, list) or len(trials) != reps:
+            raise ValueError("incomplete acoustic trials")
+        if [trial.get("trial") for trial in trials] != list(range(1, reps + 1)):
+            raise ValueError("duplicate or missing acoustic trial identities")
+        for trial in trials:
+            peaks, snrs = trial.get("peaksMsFromSubmit"), trial.get("peaksSNR")
+            if (not isinstance(peaks, list) or len(peaks) != 2 or trial.get("peakCount") != 2
+                    or any(not finite(value) for value in peaks) or not 0 <= peaks[0] < peaks[1]
+                    or not isinstance(snrs, list) or len(snrs) != 2
+                    or any(not finite(value) or value < 6 for value in snrs)):
+                raise ValueError("acoustic trial lacks two finite, ordered, high-SNR peaks")
+    residuals, homepod_submits, solved_trials = [], [], []
+    for index in range(reps):
+        peaks = [report["trials"][index]["peaksMsFromSubmit"] for report in bench_reports]
+        solved = solve_probe_triplet([pair[1] - pair[0] for pair in peaks])
+        residuals.extend(solved["signedResidualsMs"])
+        homepod_submits.extend(pair[0 if local_after else 1]
+                               for pair, local_after in zip(peaks, solved["localAfterHomePod"]))
+        solved_trials.append(solved)
+    return {"acousticMethod": "three-offset-signed-residual", "probeOffsetsMs": list(OFFSETS),
+            "validDualPeakTrials": reps * 3, "totalTrials": reps * 3,
+            "signedErrorMsList": residuals, "signedErrorP50Ms": percentile(residuals, .5),
+            "residualAbsP95Ms": percentile([abs(value) for value in residuals], .95),
+            "residualAbsMaxMs": max(abs(value) for value in residuals),
+            "homepodSubmitMsList": homepod_submits, "solvedTrials": solved_trials,
+            "rawProbeReports": bench_reports}
+
+
+def validation_failures(report):
+    failures = []
+    if report.get("airsyncCleanExitCode") != 0:
+        failures.append("airsync did not exit cleanly")
+    elapsed, requested = report.get("actualElapsedSec"), report.get("requestedDurationSec")
+    if not finite(elapsed) or not finite(requested) or requested <= 0 or elapsed < requested:
+        failures.append("requested duration was not completed")
+    if report.get("telemetryCoverageVerified") is not True:
+        failures.append("continuous fresh telemetry coverage was not verified")
+    ticks = report.get("rawTelemetryTicks")
     try:
-        if muted == "false":
-            subprocess.run(["osascript", "-e", "set volume output muted false"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            time.sleep(0.15)
-            subprocess.run(["osascript", "-e", f"set volume output volume {vol}"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        else:
-            subprocess.run(["osascript", "-e", f"set volume output volume {vol}"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            time.sleep(0.15)
-            subprocess.run(["osascript", "-e", "set volume output muted true"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except Exception:
-        pass
-
-
-def generate_ambient_wav(path, duration_sec=30.0, sr=48000, amp=0.06):
-    """Generates a gentle low-volume ambient triad pad WAV as fallback if music pauses."""
-    n = int(duration_sec * sr)
-    freqs = [220.0, 277.18, 329.63]  # A major soft triad
-    with wave.open(path, "wb") as wf:
-        wf.setnchannels(2)
-        wf.setsampwidth(2)
-        wf.setframerate(sr)
-        chunk = 4800
-        for start in range(0, n, chunk):
-            end = min(n, start + chunk)
-            buf = bytearray()
-            for i in range(start, end):
-                t = i / sr
-                env = 1.0
-                if i < sr * 0.5:
-                    env = i / (sr * 0.5)
-                elif i > n - sr * 0.5:
-                    env = (n - i) / (sr * 0.5)
-                v = sum(math.sin(2.0 * math.pi * f * t) for f in freqs) / len(freqs)
-                s = max(-1.0, min(1.0, v * amp * env))
-                iv = int(round(s * 32767.0))
-                buf += struct.pack("<hh", iv, iv)
-            wf.writeframes(buf)
+        if (not isinstance(ticks, list) or not ticks or report.get("mode") not in MODES
+                or not normalized_device_id(report.get("requestedReceiverDeviceID"))
+                or not finite(report.get("trimMs")) or not finite(report.get("telemetryStartElapsedSec"))
+                or not finite(report.get("statusIntervalSec")) or not .05 <= report["statusIntervalSec"] <= 10
+                or not finite(requested) or requested <= 0):
+            raise ValueError("raw interval metadata is missing or invalid")
+        verified_telemetry = telemetry_summary(ticks, report["telemetryStartElapsedSec"], requested,
+                                               report["statusIntervalSec"], report.get("finalTelemetryAgeSec"),
+                                               report["mode"], report["requestedReceiverDeviceID"])
+        if any(report.get(key) != value for key, value in verified_telemetry.items()):
+            raise ValueError("stored telemetry summary does not match the complete raw interval")
+    except (ValueError, TypeError, KeyError) as error:
+        failures.append(f"unverified raw telemetry: {error}")
+        ticks = []
+    if not finite(report.get("totalTapCallbacks")) or report["totalTapCallbacks"] <= 0 \
+            or not finite(report.get("totalOutputCallbacks")) or report["totalOutputCallbacks"] <= 0:
+        failures.append("insufficient telemetry")
+    ratio = report.get("nonSilentRatio")
+    if not finite(ratio) or not .9 <= ratio <= 1:
+        failures.append("less than 90% of callbacks contained audio")
+    if type(report.get("finalUnderruns")) is not int or report["finalUnderruns"] != 0 \
+            or type(report.get("finalOverruns")) is not int or report["finalOverruns"] != 0:
+        failures.append("buffer underruns/overruns or missing counters")
+    checkpoints = report.get("checkpoints", [])
+    expected = report.get("expectedProbeCheckpoints")
+    if type(expected) is not int or expected < 2 or len(checkpoints) != expected:
+        failures.append("missing acoustic checkpoints")
+    all_residuals = []
+    checkpoint_windows = []
+    for checkpoint in checkpoints:
+        count = checkpoint.get("validDualPeakTrials")
+        if (checkpoint.get("acousticMethod") != "three-offset-signed-residual"
+                or checkpoint.get("probeOffsetsMs") != list(OFFSETS)
+                or type(count) is not int or count < 3 or count != checkpoint.get("totalTrials")):
+            failures.append("incomplete acoustic trials")
+            break
+        try:
+            if count % 3:
+                raise ValueError("trial count is not a complete three-offset set")
+            if type(report.get("probeReps")) is not int or count != report["probeReps"] * 3:
+                raise ValueError("acoustic trials do not match the requested repetitions")
+            verified = analyze_checkpoint(checkpoint.get("rawProbeReports", []), count // 3, report.get("homepodUID"))
+            if checkpoint.get("signedErrorMsList") != verified["signedErrorMsList"]:
+                raise ValueError("stored residuals do not match raw acoustic evidence")
+            checkpoint_windows.append(validate_probe_telemetry(checkpoint, report, ticks))
+            all_residuals.extend(verified["signedErrorMsList"])
+        except (ValueError, TypeError, KeyError) as error:
+            failures.append(f"unverified acoustic evidence: {error}")
+            break
+    if checkpoint_windows:
+        if any(right[0] <= left[1] for left, right in zip(checkpoint_windows, checkpoint_windows[1:])):
+            failures.append("acoustic checkpoints overlap or repeat")
+        if any(not any(start <= tick["elapsedSec"] <= end for start, end in checkpoint_windows)
+               and abs(tick["telemetry"]["manualTrimMs"] - report["trimMs"]) >= .01 for tick in ticks):
+            failures.append("unscheduled trim outside acoustic probe windows")
+        if any(not any(start <= tick["elapsedSec"] <= end for start, end in checkpoint_windows)
+               and abs((tick["telemetry"]["activeLocalDelayMs"] - tick["telemetry"]["activeHomePodDelayMs"])
+                       - (tick["telemetry"]["targetLocalDelayMs"] - tick["telemetry"]["targetHomePodDelayMs"])) >= 1
+               for tick in ticks):
+            failures.append("active delay deviated from the target outside acknowledged probe transitions")
+    p95 = report.get("overallAcousticSummary", {}).get("residualAbsP95Ms")
+    measured_p95 = percentile([abs(value) for value in all_residuals], .95)
+    if not finite(p95) or not 0 <= p95 <= 5 or measured_p95 is None or abs(p95 - measured_p95) > 1e-6:
+        failures.append("acoustic P95 is missing, invalid or above 5 ms")
+    failures.extend(report.get("executionFailures", []))
+    return failures
 
 
 def read_last_jsonl_tick(path):
-    try:
-        if not os.path.exists(path) or os.path.getsize(path) == 0:
-            return None
-        with open(path, "rb") as f:
-            f.seek(max(0, os.path.getsize(path) - 4096))
-            lines = f.read().decode("utf-8", errors="ignore").strip().splitlines()
-            if lines:
-                return json.loads(lines[-1])
-    except Exception:
+    if not os.path.exists(path) or not os.path.getsize(path):
         return None
+    with open(path, "rb") as stream:
+        stream.seek(max(0, os.path.getsize(path) - 16384))
+        lines = stream.read().splitlines(keepends=True)
+    # A writer may be in the middle of its final line. Use the last complete one;
+    # a malformed complete line is an error, never silently discarded.
+    for line in reversed(lines):
+        if line.endswith(b"\n") and line.strip():
+            return json.loads(line)
     return None
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", choices=["p1-single", "p1-ring", "p2"], default="p1-ring")
-    ap.add_argument("--duration-sec", type=float, default=180.0)
-    ap.add_argument("--probe-interval-sec", type=float, default=170.0)
-    ap.add_argument("--probe-reps", type=int, default=5)
-    ap.add_argument("--status-interval", type=float, default=5.0)
-    ap.add_argument("--calibrate", action="store_true")
-    ap.add_argument("--trim-ms", type=float, default=0.0)
-    ap.add_argument("--out-json", required=True)
-    ap.add_argument("--telemetry-jsonl", required=True)
-    ap.add_argument("--airsync-log", default=None)
-    args = ap.parse_args()
+class TelemetryWatch:
+    def __init__(self, path, status_interval, expected_mode=None, expected_device_id=None):
+        self.path = path
+        self.max_age = max(2.0, status_interval * 2.5)
+        self.expected_mode = expected_mode
+        self.expected_device_id = expected_device_id
+        self.last = None
+        self.last_seen = time.monotonic()
+        self.identity = None
+        self.start_elapsed = 0
+        self.file_offset = 0
+        self.partial = b""
+        self.observed = []
+        self.probe_state = None
 
-    init_vol, init_muted, init_vol_raw = get_volume_settings()
-    print(f"[soak] Starting mode={args.mode} duration={args.duration_sec:.0f}s probe_interval={args.probe_interval_sec:.0f}s init_vol={init_vol_raw}", flush=True)
-
-    log_path = args.airsync_log or (args.telemetry_jsonl + ".stdout.log")
-    if os.path.exists(args.telemetry_jsonl):
-        os.remove(args.telemetry_jsonl)
-
-    ambient_wav = tempfile.mktemp(prefix="airsync-soak-ambient-", suffix=".wav")
-    generate_ambient_wav(ambient_wav, duration_sec=30.0)
-    ambient_proc = None
-
-    cmd = [
-        ".build/release/airsync",
-        "--mode", args.mode,
-        "--delay-ms", "auto",
-        "--trim-ms", f"{args.trim_ms}",
-        "--status-interval", f"{args.status_interval}",
-        "--telemetry-jsonl", args.telemetry_jsonl,
-    ]
-    if args.calibrate:
-        cmd.append("--calibrate")
-
-    log_f = open(log_path, "w")
-    as_proc = subprocess.Popen(cmd, stdout=log_f, stderr=subprocess.STDOUT)
-    checkpoints = []
-    start_iso = datetime.now(timezone.utc).isoformat()
-    wall_start = None
-    silent_since = None
-
-    def stop_ambient():
-        nonlocal ambient_proc
-        if ambient_proc is not None and ambient_proc.poll() is None:
-            ambient_proc.terminate()
-            try:
-                ambient_proc.wait(timeout=3)
-            except Exception:
-                ambient_proc.kill()
-        ambient_proc = None
-
-    try:
-        # Wait for startup (+ optional calibration) to produce first active telemetry tick
-        ready_deadline = time.monotonic() + (35.0 if args.calibrate else 15.0)
-        while time.monotonic() < ready_deadline:
-            if as_proc.poll() is not None:
-                raise RuntimeError(f"airsync exited prematurely with code {as_proc.returncode}")
-            tick = read_last_jsonl_tick(args.telemetry_jsonl)
-            if tick and tick.get("telemetry", {}).get("state") == "active":
-                break
-            time.sleep(0.5)
-
-        wall_start = time.monotonic()
-        end_time = wall_start + args.duration_sec
-
-        # Schedule checkpoints: t=2s, then every probe_interval_sec, plus a final checkpoint ~18s before end
-        probe_times = [2.0]
-        t_next = args.probe_interval_sec
-        while t_next < args.duration_sec - 25.0:
-            probe_times.append(t_next)
-            t_next += args.probe_interval_sec
-        if args.duration_sec >= 40.0 and (args.duration_sec - 18.0) - probe_times[-1] >= 25.0:
-            probe_times.append(args.duration_sec - 18.0)
-        probe_idx = 0
-        print(f"[soak] Engine active! Scheduled {len(probe_times)} acoustic checkpoints at {[round(x, 1) for x in probe_times]}s", flush=True)
-
-        while True:
-            now = time.monotonic()
-            elapsed = now - wall_start
-            if now >= end_time:
-                break
-            if as_proc.poll() is not None:
-                raise RuntimeError(f"airsync died mid-soak at t={elapsed:.1f}s with code {as_proc.returncode}")
-
-            # Check if it's time for a live non-restarting acoustic probe checkpoint
-            if probe_idx < len(probe_times) and elapsed >= probe_times[probe_idx]:
-                cp_index = probe_idx
-                probe_idx += 1
-                # Pause ambient fallback if running during probe bursts so SNR is clean
-                stop_ambient()
-                tmp_bench = tempfile.mktemp(prefix=f"airsync-cp-{cp_index}-", suffix=".json")
-                try:
-                    os.kill(as_proc.pid, signal.SIGUSR1)
-                    time.sleep(0.45)
-                    subprocess.run(
-                        [
-                            ".build/release/acoustic-bench",
-                            "--target", "default",
-                            "--max-peaks", "2",
-                            "--reps", str(args.probe_reps),
-                            "--gap", "0.85",
-                            "--record-sec", "1.25",
-                            "--amplitude", "0.30",
-                            "--probe-offset-ms", "80",
-                            "--json-out", tmp_bench,
-                        ],
-                        check=False,
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                    )
-                finally:
-                    if as_proc.poll() is None:
-                        os.kill(as_proc.pid, signal.SIGUSR2)
-                    time.sleep(0.25)
-
-                tick = read_last_jsonl_tick(args.telemetry_jsonl)
-                tm = tick.get("telemetry", {}) if tick else {}
-                bench_data = None
-                if os.path.exists(tmp_bench):
-                    try:
-                        with open(tmp_bench) as bf:
-                            bench_data = json.load(bf)
-                    finally:
-                        os.remove(tmp_bench)
-
-                dual_deltas = []
-                residuals_abs = []
-                signed_errs = []
-                hp_submits = []
-                if bench_data:
-                    for tr in bench_data.get("trials", []):
-                        pks = tr.get("peaksMsFromSubmit", [])
-                        if len(pks) >= 1:
-                            hp_submits.append(pks[0])
-                        if len(pks) >= 2:
-                            d = pks[1] - pks[0]
-                            dual_deltas.append(d)
-                            signed_errs.append(d - 80.0)
-                            residuals_abs.append(abs(d - 80.0))
-
-                cp = {
-                    "checkpointIndex": cp_index,
-                    "elapsedSeconds": round(elapsed, 2),
-                    "timestampISO8601": datetime.now(timezone.utc).isoformat(),
-                    "homepodStreamLatencyFrames": tm.get("homepodStreamLatencyFrames"),
-                    "baseDelayMs": tm.get("baseDelayMs"),
-                    "ringFillMs": tm.get("ringFillMs"),
-                    "driftCorrectionPPM": tm.get("driftCorrectionPPM"),
-                    "underruns": tm.get("underruns"),
-                    "overruns": tm.get("overruns"),
-                    "tapCallbacks": tm.get("tapCallbacks"),
-                    "nonSilentCallbacks": tm.get("nonSilentCallbacks"),
-                    "validDualPeakTrials": len(dual_deltas),
-                    "totalTrials": args.probe_reps,
-                    "homepodSubmitMsList": [round(x, 3) for x in hp_submits],
-                    "homepodSubmitP50Ms": round(percentile(hp_submits, 0.50), 3) if hp_submits else None,
-                    "dualDeltaMsList": [round(x, 3) for x in dual_deltas],
-                    "signedErrorMsList": [round(x, 3) for x in signed_errs],
-                    "signedErrorP50Ms": round(percentile(signed_errs, 0.50), 3) if signed_errs else None,
-                    "residualAbsP50Ms": round(percentile(residuals_abs, 0.50), 3) if residuals_abs else None,
-                    "residualAbsP95Ms": round(percentile(residuals_abs, 0.95), 3) if residuals_abs else None,
-                    "residualAbsMaxMs": round(max(residuals_abs), 3) if residuals_abs else None,
-                }
-                checkpoints.append(cp)
-                print(
-                    f"[soak cp#{cp_index} t={elapsed/60.0:5.2f}m] valid={len(dual_deltas)}/{args.probe_reps} "
-                    f"hpP50={cp['homepodSubmitP50Ms']}ms signedErrP50={cp['signedErrorP50Ms']}ms "
-                    f"|res|P50={cp['residualAbsP50Ms']}ms |res|P95={cp['residualAbsP95Ms']}ms "
-                    f"ring={tm.get('ringFillMs', 0):.2f}ms drift={tm.get('driftCorrectionPPM', 0):+.2f}ppm "
-                    f"ur={tm.get('underruns', 0)} or={tm.get('overruns', 0)} slat={tm.get('homepodStreamLatencyFrames')}f",
-                    flush=True,
-                )
+    def poll(self):
+        # Consume every complete record. Reading only the tail can skip a brief
+        # wrong-offset/muted/route-change tick between polling calls.
+        if os.path.exists(self.path):
+            if os.path.getsize(self.path) < self.file_offset:
+                raise RuntimeError("live telemetry file was truncated")
+            with open(self.path, "rb") as stream:
+                stream.seek(self.file_offset)
+                appended = stream.read()
+                self.file_offset = stream.tell()
+            lines = (self.partial + appended).split(b"\n")
+            self.partial = lines.pop()
+        else:
+            lines = []
+        for line in lines:
+            if not line.strip():
                 continue
+            tick = json.loads(line)
+            if not finite(tick.get("elapsedSec")):
+                raise ValueError("invalid live telemetry timestamp")
+            if tick["elapsedSec"] < self.start_elapsed:
+                continue
+            tm = validate_tick(tick, self.expected_mode, self.expected_device_id)
+            identity = tuple(tm[key] for key in ("homepodUID", "localUID", "mode", "sampleRate", "homepodSampleRate")) + (normalized_device_id(tick["receiverDeviceID"]),)
+            if self.identity is not None and identity != self.identity:
+                raise RuntimeError("live output identity changed during soak")
+            self.identity = identity
+            if self.last is None or tick["elapsedSec"] > self.last["elapsedSec"]:
+                self.last, self.last_seen = tick, time.monotonic()
+                self.observed.append(tick)
+            else:
+                raise RuntimeError("live telemetry timestamp regressed or repeated")
+            if self.probe_state is not None:
+                assert_probe_state(tick, *self.probe_state)
+        if time.monotonic() - self.last_seen > self.max_age:
+            raise RuntimeError("live telemetry became stale")
+        return self.last
 
-            # Keep non-silent audio flowing if background music pauses for >25s
-            tick = read_last_jsonl_tick(args.telemetry_jsonl)
-            if tick:
-                peak_db = tick.get("telemetry", {}).get("peakDBFS", -120.0)
-                if peak_db < -95.0:
-                    if silent_since is None:
-                        silent_since = now
-                    elif now - silent_since > 25.0:
-                        if ambient_proc is None or ambient_proc.poll() is not None:
-                            print(f"[soak t={elapsed/60.0:5.2f}m] Background audio silent >25s; playing gentle ambient track to keep soak active", flush=True)
-                            ambient_proc = subprocess.Popen(["/usr/bin/afplay", ambient_wav], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    def wait_fresh(self, process, newer_than):
+        deadline = time.monotonic() + self.max_age
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                raise RuntimeError("airsync exited before acoustic phase completion was confirmed")
+            tick = self.poll()
+            if tick is not None and tick["elapsedSec"] > newer_than:
+                return tick
+            time.sleep(.1)
+        raise RuntimeError("missing fresh telemetry after acoustic phase completion")
+
+    def wait_for_trim(self, process, trim, newer_than, baseline_signed_delay, offset, timeout):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                raise RuntimeError("airsync exited while applying a probe offset")
+            tick = self.poll()
+            if tick and tick["elapsedSec"] > newer_than:
+                tm = tick["telemetry"]
+                target = tm["targetLocalDelayMs"] - tm["targetHomePodDelayMs"]
+                actual = tm["activeLocalDelayMs"] - tm["activeHomePodDelayMs"]
+                if (abs(tm["manualTrimMs"] - trim) < .01
+                        and abs(target - baseline_signed_delay - offset) < .5
+                        and abs(actual - target) < 1):
+                    return tick
+            time.sleep(.1)
+        raise RuntimeError("probe trim was not confirmed by fresh target/active-delay telemetry")
+
+
+def stop_process(process, first_signal=signal.SIGTERM, timeout=5):
+    if process is None or process.poll() is not None:
+        return
+    process.send_signal(first_signal)
+    try:
+        process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=5)
+        raise RuntimeError("child process required forced termination")
+
+
+def generate_ambient_wav(path, seconds=30, rate=48000):
+    with wave.open(str(path), "wb") as stream:
+        stream.setparams((2, 2, rate, 0, "NONE", "not compressed"))
+        for start in range(0, seconds * rate, 4800):
+            output = bytearray()
+            for index in range(start, min(start + 4800, seconds * rate)):
+                envelope = min(1, index / (rate * .5), (seconds * rate - index) / (rate * .5))
+                sample = sum(math.sin(2 * math.pi * frequency * index / rate) for frequency in (220, 277.18, 329.63)) / 3
+                value = round(sample * .06 * envelope * 32767)
+                output.extend(struct.pack("<hh", value, value))
+            stream.writeframes(output)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mode", choices=("p1-single", "p1-ring", "p2"), default="p1-ring")
+    parser.add_argument("--homepod-device-id", required=True, help="selected physical HomePod Bonjour device ID (see airsync --list-homepods)")
+    parser.add_argument("--homepod-uid", help="optional additional HAL UID constraint")
+    parser.add_argument("--duration-sec", type=float, default=180)
+    parser.add_argument("--probe-interval-sec", type=float, default=170)
+    parser.add_argument("--probe-reps", type=int, default=5)
+    parser.add_argument("--status-interval", type=float, default=1)
+    parser.add_argument("--calibrate", action="store_true")
+    parser.add_argument("--trim-ms", type=float, default=0)
+    parser.add_argument("--out-json", required=True)
+    parser.add_argument("--telemetry-jsonl", required=True)
+    parser.add_argument("--airsync-log")
+    args = parser.parse_args()
+    if platform.system() != "Darwin":
+        parser.error("real-device soak requires macOS")
+    if not normalized_device_id(args.homepod_device_id):
+        parser.error("a physical HomePod device ID is required")
+    if not (finite(args.duration_sec) and 30 <= args.duration_sec <= 86400
+            and finite(args.probe_interval_sec) and args.probe_interval_sec >= 10
+            and 1 <= args.probe_reps <= 100 and finite(args.status_interval) and .05 <= args.status_interval <= 10
+            and finite(args.trim_ms) and abs(args.trim_ms) <= 50):
+        parser.error("invalid duration, probe interval/count, telemetry interval or trim")
+    checkpoint_budget = 3 * (args.probe_reps * 2.1 + 1.5 + 2 * args.status_interval) + 2 * args.status_interval
+    if args.duration_sec < 2 * checkpoint_budget + 5 or args.probe_interval_sec < checkpoint_budget:
+        parser.error(f"three-offset validation needs duration >= {2 * checkpoint_budget + 5:.0f}s and probe interval >= {checkpoint_budget:.0f}s")
+    probe_times = [2.0]
+    next_time = args.probe_interval_sec
+    final_start = args.duration_sec - checkpoint_budget
+    while next_time < final_start - checkpoint_budget:
+        probe_times.append(next_time)
+        next_time += args.probe_interval_sec
+    if final_start - probe_times[-1] >= checkpoint_budget:
+        probe_times.append(final_start)
+    if len(probe_times) < 2:
+        parser.error("at least two separated acoustic checkpoints are required")
+    log_path = args.airsync_log or args.telemetry_jsonl + ".stdout.log"
+    for path in (args.out_json, args.telemetry_jsonl, log_path):
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+    paths = [Path(path).resolve() for path in (args.out_json, args.telemetry_jsonl, log_path)]
+    if len(set(paths)) != len(paths):
+        parser.error("report, telemetry and log must be distinct paths")
+    binaries = {name: Path(".build/release") / name for name in ("airsync", "acoustic-bench")}
+    report = {"evidenceTag": "REAL_DEVICE", "validationPassed": False, "status": "RUNNING",
+              "mode": args.mode, "requestedDurationSec": args.duration_sec, "actualElapsedSec": 0,
+              "requestedReceiverDeviceID": normalized_device_id(args.homepod_device_id),
+              "trimMs": args.trim_ms, "statusIntervalSec": args.status_interval,
+              "probeReps": args.probe_reps,
+              "startedAtISO8601": datetime.now(timezone.utc).isoformat(), "environment": platform.platform(),
+              "sourceCommit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True, timeout=5).strip(),
+              "binarySHA256": {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in binaries.items()},
+              "expectedProbeCheckpoints": len(probe_times), "checkpoints": [], "executionFailures": [],
+              "validationFailures": ["verification has not completed"]}
+    write_report(args.out_json, report)
+    Path(args.telemetry_jsonl).unlink(missing_ok=True)
+    process = ambient = None
+    active_started = start_elapsed = None
+    watch = TelemetryWatch(args.telemetry_jsonl, args.status_interval, args.mode, args.homepod_device_id)
+    stop_requested = False
+
+    def handle_termination(_signal, _frame):
+        raise KeyboardInterrupt("soak cancelled")
+
+    previous_term = signal.signal(signal.SIGTERM, handle_termination)
+    with tempfile.TemporaryDirectory(prefix="airsync-soak-") as directory, open(log_path, "w") as log:
+        ambient_wav = Path(directory) / "ambient.wav"
+        try:
+            generate_ambient_wav(ambient_wav)
+            command = [str(binaries["airsync"]), "--mode", args.mode, "--delay-ms", "auto",
+                       "--homepod-device-id", args.homepod_device_id,
+                       "--trim-ms", str(args.trim_ms), "--status-interval", str(args.status_interval),
+                       "--telemetry-jsonl", args.telemetry_jsonl, "--probe-offsets-ms", "80,120,160"]
+            if args.calibrate:
+                command.append("--calibrate")
+            if args.homepod_uid:
+                command += ["--homepod-uid", args.homepod_uid]
+            process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
+            deadline = time.monotonic() + (180 if args.calibrate else 120)
+            while time.monotonic() < deadline:
+                if process.poll() is not None:
+                    raise RuntimeError("airsync exited during startup")
+                tick = read_last_jsonl_tick(args.telemetry_jsonl)
+                if tick and tick.get("telemetry", {}).get("state") == "active":
+                    validate_tick(tick, args.mode, args.homepod_device_id)
+                    watch.start_elapsed = tick["elapsedSec"]
+                    tick = watch.poll()
+                    break
+                time.sleep(.2)
+            else:
+                raise RuntimeError("no active telemetry before startup deadline")
+            active_started, start_elapsed = time.monotonic(), tick["elapsedSec"]
+            report["telemetryStartElapsedSec"] = start_elapsed
+            end_time, probe_index, silent_since = active_started + args.duration_sec, 0, None
+            print(f"[soak] active; three-offset checkpoints: {probe_times}", flush=True)
+            while time.monotonic() < end_time or probe_index < len(probe_times):
+                if process.poll() is not None:
+                    raise RuntimeError("airsync exited before soak completion")
+                tick = watch.poll()
+                now = time.monotonic()
+                elapsed = now - active_started
+                if probe_index < len(probe_times) and elapsed >= probe_times[probe_index]:
+                    stop_process(ambient)
+                    ambient = None
+                    before = tick["telemetry"]
+                    baseline_tick = tick
+                    baseline_signed = before["targetLocalDelayMs"] - before["targetHomePodDelayMs"]
+                    route_signature = tuple(before[key] for key in ROUTE_SIGNATURE)
+                    assert_probe_state(tick, args.trim_ms, before["baseDelayMs"] + args.trim_ms, route_signature)
+                    bench_reports, probe_phases, restored = [], [], None
+                    checkpoint_start = elapsed
+                    try:
+                        for offset_index, offset in enumerate(OFFSETS):
+                            newer_than = watch.last["elapsedSec"]
+                            process.send_signal(signal.SIGUSR1)
+                            ack = watch.wait_for_trim(process, args.trim_ms + offset, newer_than, baseline_signed,
+                                                      offset, timeout=max(8, args.status_interval * 4))
+                            watch.probe_state = (args.trim_ms + offset, baseline_signed + offset, route_signature)
+                            assert_probe_state(ack, *watch.probe_state)
+                            probe_path = Path(directory) / f"checkpoint-{probe_index}-{offset_index}.json"
+                            bench_command = [str(binaries["acoustic-bench"]), "--target", before["homepodUID"],
+                                             "--max-peaks", "2", "--reps", str(args.probe_reps), "--gap", ".85",
+                                             "--record-sec", "1.25", "--amplitude", ".30", "--min-snr", "6",
+                                             "--probe-offset-ms", str(offset), "--json-out", str(probe_path)]
+                            child = subprocess.Popen(bench_command, stdout=log, stderr=subprocess.STDOUT)
+                            phase_started = time.monotonic()
+                            try:
+                                bench_deadline = time.monotonic() + 30 + args.probe_reps * 3
+                                while child.poll() is None:
+                                    if process.poll() is not None or time.monotonic() >= bench_deadline:
+                                        raise RuntimeError("acoustic probe timed out or audio engine exited")
+                                    watch.poll()
+                                    time.sleep(.1)
+                                if child.returncode != 0:
+                                    raise RuntimeError(f"acoustic probe failed with exit code {child.returncode}")
+                                phase_duration = time.monotonic() - phase_started
+                                # Include every sample during capture and a newly emitted sample
+                                # after child exit, preventing a pre-recording acknowledgement from
+                                # being reused as evidence of an entire stable acoustic phase.
+                                watch.poll()
+                                completed = watch.wait_fresh(process, watch.last["elapsedSec"])
+                                probe_phases.append({"probeOffsetMs": offset, "commandAfterElapsedSec": newer_than,
+                                                     "ackElapsedSec": ack["elapsedSec"],
+                                                     "completedElapsedSec": completed["elapsedSec"],
+                                                     "measuredDurationSec": phase_duration,
+                                                     "rawTelemetryTicks": [sample for sample in watch.observed
+                                                         if ack["elapsedSec"] <= sample["elapsedSec"] <= completed["elapsedSec"]]})
+                            finally:
+                                watch.probe_state = None
+                                stop_process(child)
+                            bench_reports.append(json.loads(probe_path.read_text()))
+                            current = watch.poll()["telemetry"]
+                            if tuple(current[key] for key in ROUTE_SIGNATURE) != route_signature:
+                                raise RuntimeError("route latency or device combination changed during an acoustic checkpoint")
+                    finally:
+                        if process.poll() is None:
+                            newer_than = watch.last["elapsedSec"]
+                            process.send_signal(signal.SIGUSR2)
+                            restored = watch.wait_for_trim(process, args.trim_ms, newer_than, baseline_signed, 0,
+                                                           timeout=max(8, args.status_interval * 4))
+                    checkpoint = analyze_checkpoint(bench_reports, args.probe_reps, before["homepodUID"])
+                    checkpoint.update({"checkpointIndex": probe_index, "elapsedSeconds": (checkpoint_start + time.monotonic() - active_started) * .5,
+                                       "startedElapsedSeconds": checkpoint_start,
+                                       "finishedElapsedSeconds": time.monotonic() - active_started,
+                                       "timestampISO8601": datetime.now(timezone.utc).isoformat(),
+                                       "baselineTick": baseline_tick, "restoredTick": restored,
+                                       "probePhases": probe_phases,
+                                       "baseDelayMs": before["baseDelayMs"],
+                                       "homepodStreamLatencyFrames": before["homepodStreamLatencyFrames"]})
+                    report["checkpoints"].append(checkpoint)
+                    probe_index += 1
+                    print(f"[soak cp#{probe_index}] all {args.probe_reps * 3} trials valid; |residual| P95={checkpoint['residualAbsP95Ms']:.3f}ms", flush=True)
+                    continue
+                if tick["telemetry"]["peakDBFS"] < -95:
+                    silent_since = now if silent_since is None else silent_since
+                    if now - silent_since > 25 and (ambient is None or ambient.poll() is not None):
+                        ambient = subprocess.Popen(["/usr/bin/afplay", str(ambient_wav)], stdout=log, stderr=subprocess.STDOUT)
                 else:
                     silent_since = None
-
-            sleep_len = min(2.0, max(0.2, end_time - time.monotonic()))
-            time.sleep(sleep_len)
-
-        # Clean shutdown of airsync
-        stop_ambient()
-        if as_proc.poll() is None:
-            os.kill(as_proc.pid, signal.SIGINT)
-            as_proc.wait(timeout=15)
-        exit_code = as_proc.returncode
-    finally:
-        stop_ambient()
-        if as_proc.poll() is None:
-            try:
-                os.kill(as_proc.pid, signal.SIGINT)
-                as_proc.wait(timeout=10)
-            except Exception:
-                as_proc.kill()
-        log_f.close()
-        if os.path.exists(ambient_wav):
-            try:
-                os.remove(ambient_wav)
-            except Exception:
-                pass
-        restore_volume_settings(init_vol, init_muted)
-
-    # Aggregate full telemetry JSONL
-    ticks = []
-    if os.path.exists(args.telemetry_jsonl):
-        with open(args.telemetry_jsonl) as tf:
-            for line in tf:
-                line = line.strip()
-                if line:
-                    try:
-                        ticks.append(json.loads(line))
-                    except Exception:
-                        pass
-
-    ring_fills = [t["telemetry"]["ringFillMs"] for t in ticks if t["telemetry"].get("ringFillMs", 0) > 0]
-    drift_ppms = [t["telemetry"]["driftCorrectionPPM"] for t in ticks]
-    slat_transitions = []
-    prev_slat = None
-    for t in ticks:
-        sl = t["telemetry"].get("homepodStreamLatencyFrames")
-        if prev_slat is not None and sl != prev_slat:
-            slat_transitions.append({
-                "elapsedSec": t.get("elapsedSec"),
-                "fromFrames": prev_slat,
-                "toFrames": sl,
-                "newBaseDelayMs": t["telemetry"].get("baseDelayMs"),
-            })
-        prev_slat = sl
-
-    all_res_abs = []
-    all_signed = []
-    all_hp_sub = []
-    cp_times_hr = []
-    cp_signed_p50 = []
-    for cp in checkpoints:
-        all_res_abs.extend([abs(x) for x in cp["signedErrorMsList"]])
-        all_signed.extend(cp["signedErrorMsList"])
-        all_hp_sub.extend(cp["homepodSubmitMsList"])
-        if cp["signedErrorP50Ms"] is not None:
-            cp_times_hr.append(cp["elapsedSeconds"] / 3600.0)
-            cp_signed_p50.append(cp["signedErrorP50Ms"])
-
-    # Compute linear drift slope (ms/hr) across checkpoints
-    drift_slope_ms_hr = None
-    if len(cp_times_hr) >= 2:
-        mx = sum(cp_times_hr) / len(cp_times_hr)
-        my = sum(cp_signed_p50) / len(cp_signed_p50)
-        denom = sum((x - mx) ** 2 for x in cp_times_hr)
-        if denom > 1e-12:
-            drift_slope_ms_hr = sum((x - mx) * (y - my) for x, y in zip(cp_times_hr, cp_signed_p50)) / denom
-
-    last_tm = ticks[-1]["telemetry"] if ticks else {}
-    total_tap_cbs = last_tm.get("tapCallbacks", 0)
-    total_non_silent = last_tm.get("nonSilentCallbacks", 0)
-
-    report = {
-        "evidenceTag": "REAL_DEVICE",
-        "mode": args.mode,
-        "startedAtISO8601": start_iso,
-        "finishedAtISO8601": datetime.now(timezone.utc).isoformat(),
-        "requestedDurationSec": args.duration_sec,
-        "actualElapsedSec": round(time.monotonic() - wall_start, 2) if wall_start else 0.0,
-        "airsyncCleanExitCode": as_proc.returncode,
-        "telemetryTicksCount": len(ticks),
-        "totalTapCallbacks": total_tap_cbs,
-        "totalOutputCallbacks": last_tm.get("outputCallbacks", 0),
-        "totalNonSilentCallbacks": total_non_silent,
-        "nonSilentRatio": round(total_non_silent / total_tap_cbs, 4) if total_tap_cbs > 0 else 0.0,
-        "finalUnderruns": last_tm.get("underruns", 0),
-        "finalOverruns": last_tm.get("overruns", 0),
-        "finalHomePodSampleRate": last_tm.get("homepodSampleRate"),
-        "finalHomePodStreamLatencyFrames": last_tm.get("homepodStreamLatencyFrames"),
-        "homepodStreamLatencyTransitions": slat_transitions,
-        "ringFillMsStats": {
-            "min": round(min(ring_fills), 3),
-            "mean": round(statistics.mean(ring_fills), 3),
-            "max": round(max(ring_fills), 3),
-            "stdev": round(statistics.stdev(ring_fills), 4) if len(ring_fills) > 1 else 0.0,
-        } if ring_fills else None,
-        "driftCorrectionPPMStats": {
-            "min": round(min(drift_ppms), 2),
-            "mean": round(statistics.mean(drift_ppms), 2),
-            "max": round(max(drift_ppms), 2),
-        } if drift_ppms else None,
-        "overallAcousticSummary": {
-            "checkpointCount": len(checkpoints),
-            "totalDualPeakTrials": len(all_res_abs),
-            "homepodSubmitP50Ms": round(percentile(all_hp_sub, 0.50), 3) if all_hp_sub else None,
-            "homepodSubmitP95Ms": round(percentile(all_hp_sub, 0.95), 3) if all_hp_sub else None,
-            "signedErrorP50Ms": round(percentile(all_signed, 0.50), 3) if all_signed else None,
-            "signedErrorMinMs": round(min(all_signed), 3) if all_signed else None,
-            "signedErrorMaxMs": round(max(all_signed), 3) if all_signed else None,
-            "residualAbsP50Ms": round(percentile(all_res_abs, 0.50), 3) if all_res_abs else None,
-            "residualAbsP95Ms": round(percentile(all_res_abs, 0.95), 3) if all_res_abs else None,
-            "residualAbsMaxMs": round(max(all_res_abs), 3) if all_res_abs else None,
-            "estimatedDriftSlopeMsPerHour": round(drift_slope_ms_hr, 3) if drift_slope_ms_hr is not None else None,
-        },
-        "checkpoints": checkpoints,
+                time.sleep(min(.5, args.status_interval))
+            report["actualElapsedSec"] = time.monotonic() - active_started
+            watch.poll()
+            final_age = time.monotonic() - watch.last_seen
+            final_elapsed = watch.last["elapsedSec"]
+            stop_process(ambient)
+            ambient = None
+            stop_requested = True
+            stop_process(process, signal.SIGINT, timeout=15)
+            with open(args.telemetry_jsonl) as source:
+                ticks = [json.loads(line) for line in source if line.strip()]
+            report["rawTelemetryTicks"] = [sample for sample in ticks if start_elapsed <= sample["elapsedSec"] <= final_elapsed]
+            report.update(telemetry_summary(report["rawTelemetryTicks"], start_elapsed, args.duration_sec,
+                                           args.status_interval, final_age, args.mode, args.homepod_device_id))
+        except (Exception, KeyboardInterrupt) as error:
+            report["executionFailures"].append(f"{type(error).__name__}: {error}")
+            if active_started is not None:
+                report["actualElapsedSec"] = time.monotonic() - active_started
+        finally:
+            for child, first_signal in ((ambient, signal.SIGTERM), (process, signal.SIGINT)):
+                try:
+                    stop_process(child, first_signal)
+                except Exception as error:
+                    report["executionFailures"].append(f"cleanup: {error}")
+            report["airsyncCleanExitCode"] = process.returncode if process is not None else None
+            if not stop_requested:
+                report["executionFailures"].append("normal soak shutdown was not reached")
+            signal.signal(signal.SIGTERM, previous_term)
+    residuals = [value for cp in report["checkpoints"] for value in cp["signedErrorMsList"]]
+    homepod_submits = [value for cp in report["checkpoints"] for value in cp["homepodSubmitMsList"]]
+    pairs = [(cp["elapsedSeconds"] / 3600, cp["signedErrorP50Ms"]) for cp in report["checkpoints"]]
+    drift = None
+    if len(pairs) >= 2:
+        xs, ys = zip(*pairs)
+        x_mean, y_mean = statistics.mean(xs), statistics.mean(ys)
+        denominator = sum((x - x_mean) ** 2 for x in xs)
+        if denominator > 0:
+            drift = sum((x - x_mean) * (y - y_mean) for x, y in pairs) / denominator
+    report["overallAcousticSummary"] = {
+        "method": "three-offset-signed-residual", "checkpointCount": len(report["checkpoints"]),
+        "totalDualPeakTrials": len(residuals), "signedErrorP50Ms": percentile(residuals, .5),
+        "residualAbsP50Ms": percentile([abs(value) for value in residuals], .5),
+        "residualAbsP95Ms": percentile([abs(value) for value in residuals], .95),
+        "residualAbsMaxMs": max((abs(value) for value in residuals), default=None),
+        "homepodSubmitP50Ms": percentile(homepod_submits, .5),
+        "estimatedDriftSlopeMsPerHour": drift,
+        "driftEstimateIsDescriptive": True,
     }
-
-    with open(args.out_json, "w") as outf:
-        json.dump(report, outf, indent=2)
-    print(f"\n[soak] Saved report to {args.out_json}", flush=True)
-    print(json.dumps(report["overallAcousticSummary"], indent=2), flush=True)
+    report["status"] = "COMPLETED"
+    report["finishedAtISO8601"] = datetime.now(timezone.utc).isoformat()
+    report["validationFailures"] = validation_failures(report)
+    report["validationPassed"] = not report["validationFailures"]
+    write_report(args.out_json, report)
+    print(json.dumps({"validationPassed": report["validationPassed"], "validationFailures": report["validationFailures"],
+                      "overallAcousticSummary": report["overallAcousticSummary"]}, indent=2), flush=True)
+    return 0 if report["validationPassed"] else 1
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

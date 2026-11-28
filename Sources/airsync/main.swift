@@ -499,7 +499,7 @@ nonisolated func discoverReceivers(browser: AirPlayBonjourBrowser,
     return browser.currentDevices
 }
 
-nonisolated func receiverProofIsValid(_ receiver: BonjourAirPlayDevice, devices: [BonjourAirPlayDevice]) -> Bool {
+@Sendable nonisolated func receiverProofIsValid(_ receiver: BonjourAirPlayDevice, devices: [BonjourAirPlayDevice]) -> Bool {
     guard receiver.deviceID != nil,
           devices.contains(where: { $0.id == receiver.id && $0.name == receiver.name && $0.isHomePod }) else { return false }
     return devices.filter {
@@ -517,6 +517,26 @@ nonisolated func makeReceiverProofCallback(receiver: BonjourAirPlayDevice, engin
         stopFlag.markFailed()
         fputs("ERROR: Confirmed receiver identity disappeared or became ambiguous; stopped the bridge.\n", stderr)
         if stopFlag.trigger() { engine?.stopAsync(); stopSema.signal() }
+    }
+}
+
+private enum CLIAsyncWait {
+    /// A .now() probe never blocks a thread; asynchronous waits below yield between probes.
+    private nonisolated static func takeSignal(_ semaphore: DispatchSemaphore) -> Bool {
+        semaphore.wait(timeout: .now()) == .success
+    }
+
+    nonisolated static func signal(_ semaphore: DispatchSemaphore, timeout: Double,
+                                  cancellation: AtomicStopFlag) async -> Bool {
+        let deadline = ProcessInfo.processInfo.systemUptime + max(0, timeout)
+        while !cancellation.isStopped {
+            if takeSignal(semaphore) { return true }
+            let remaining = deadline - ProcessInfo.processInfo.systemUptime
+            if remaining <= 0 { return false }
+            do { try await Task.sleep(for: .seconds(min(0.05, remaining))) }
+            catch { return false }
+        }
+        return false
     }
 }
 
@@ -686,7 +706,7 @@ if runCalibrateOnStart && !stopFlag.isStopped {
     fflush(stdout)
     let calSema = DispatchSemaphore(value: 0)
     engine.runInteractiveAcousticCalibration(amplitude: 0.30, completion: makeCalibrationCallback(sema: calSema, stopFlag: stopFlag))
-    if calSema.wait(timeout: .now() + 30.0) == .timedOut {
+    if !(await CLIAsyncWait.signal(calSema, timeout: 30, cancellation: stopFlag)) && !stopFlag.isStopped {
         engine.cancelAcousticCalibration()
         stopFlag.markFailed()
         fputs("ERROR: Calibration exceeded 30 seconds; cancellation requested.\n", stderr)
@@ -720,7 +740,7 @@ while !stopFlag.isStopped {
         if remaining <= 0 { break }
         waitSec = min(waitSec, remaining)
     }
-    if stopSema.wait(timeout: .now() + waitSec) == .success {
+    if await CLIAsyncWait.signal(stopSema, timeout: waitSec, cancellation: stopFlag) {
         break
     }
     if stopFlag.isStopped { break }
