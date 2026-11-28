@@ -9,10 +9,20 @@ final class RingCopyRegressionTests: XCTestCase {
         // Include signed zero, subnormals and NaN payloads: transport copies must
         // preserve every bit and must not add arithmetic while deinterleaving.
         let patterns: [UInt32] = [0, 0x80000000, 1, 0x80000001, 0x3f000000, 0xbf400000, 0x7fc00001]
-        return (0..<count).map { index in
-            Float(bitPattern: index % 11 == 0 ? patterns[(index / 11) % patterns.count]
-                : 0x3e000000 | ((UInt32(index) &* 397 &+ salt) & 0x007fffff))
+        var result: [Float] = []
+        result.reserveCapacity(count)
+        for index in 0..<count {
+            let bits: UInt32
+            if index % 11 == 0 {
+                bits = patterns[(index / 11) % patterns.count]
+            } else {
+                let product: UInt32 = UInt32(index) &* 397
+                let mantissa: UInt32 = (product &+ salt) & 0x007fffff
+                bits = 0x3e000000 | mantissa
+            }
+            result.append(Float(bitPattern: bits))
         }
+        return result
     }
 
     private func assertTail(_ ring: SPSCRingBuffer, _ reader: SPSCRingBuffer.ReaderCursor,
