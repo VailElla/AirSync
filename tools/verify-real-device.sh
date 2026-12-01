@@ -5,7 +5,8 @@ set -euo pipefail
 # Requires running in an interactive terminal session where the user can approve:
 #   1. System Settings > Privacy & Security > Microphone (for acoustic-bench)
 #   2. System Settings > Privacy & Security > System Audio Recording (for Process Tap / airsync)
-#   3. System Settings > Privacy & Security > Accessibility (for exact HomePod confirmation)
+#   For a generic AirPlay endpoint select the intended HomePod in Control Center first,
+#   then invoke this script with --confirm-current-homepod.
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
@@ -14,8 +15,12 @@ if [[ -z "${AIRSYNC_HOMEPOD_ID:-}" ]]; then
     echo 'Set AIRSYNC_HOMEPOD_ID to the intended ID shown by airsync --list-homepods.' >&2
     exit 2
 fi
+if (( $# > 1 )) || [[ $# -eq 1 && "$1" != "--confirm-current-homepod" ]]; then
+    echo "Usage: $0 [--confirm-current-homepod]" >&2
+    exit 2
+fi
 swift build -c release
-.build/release/airsync --homepod-device-id "$AIRSYNC_HOMEPOD_ID" --verify-homepod
+.build/release/airsync --homepod-device-id "$AIRSYNC_HOMEPOD_ID" --verify-homepod "$@"
 OUT_DIR="${AIRSYNC_EVIDENCE_DIR:-$ROOT/build/real-device-$(date +%Y%m%d-%H%M%S)}"
 mkdir -p "$OUT_DIR"
 .build/release/route-probe --json --outputs-only > "$OUT_DIR/hal-before.json"
@@ -50,7 +55,7 @@ echo "=== Step 2: P1 Process Tap Diagnostic (current endpoint; play music for no
 
 echo ""
 echo "=== Step 3: Selected HomePod Continuous P1 Alignment Check (80/120/160ms cross-check) ==="
-caffeinate -i python3 tools/soak-driver.py --homepod-device-id "$AIRSYNC_HOMEPOD_ID" \
+caffeinate -i python3 tools/soak-driver.py "$@" --homepod-device-id "$AIRSYNC_HOMEPOD_ID" \
     --mode p1-ring --duration-sec "${AIRSYNC_SOAK_DURATION_SEC:-3660}" --calibrate \
     --out-json "$OUT_DIR/soak.json" --telemetry-jsonl "$OUT_DIR/telemetry.jsonl"
 echo "Evidence directory: $OUT_DIR"

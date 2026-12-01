@@ -205,6 +205,15 @@ class SoakEvidenceGateTests(unittest.TestCase):
         report = self.report(); del report["rawTelemetryTicks"][5]["telemetry"]["localMuted"]
         self.assertTrue(DRIVER.validation_failures(report))
 
+    def test_manual_and_named_receiver_proofs_must_remain_stable(self):
+        for proof in ("bonjourAndUserConfirmation", "bonjourAndNamedHALOutput", "bonjourAndSystemReceiverID"):
+            report = self.report()
+            for reading in report["rawTelemetryTicks"]:
+                reading["routeConfirmation"] = proof
+            self.assertEqual(DRIVER.validation_failures(report), [])
+            report["rawTelemetryTicks"][-1]["routeConfirmation"] = "bonjourAndNativePicker"
+            self.assertTrue(DRIVER.validation_failures(report))
+
     def test_wrong_route_mode_or_physical_receiver_cannot_pass(self):
         report = self.report()
         for reading in report["rawTelemetryTicks"]:

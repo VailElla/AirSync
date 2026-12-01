@@ -29,28 +29,84 @@ public struct AcousticCalibrationResult: Codable, Sendable, Equatable {
     public let validBurstsOffset2: Int
     public let medianDeltaOffset1Ms: Double
     public let medianDeltaOffset2Ms: Double
+    /// Absent in reports written before three-offset calibration.
+    public let probes: [AcousticProbeEvidence]?
 }
 
 public enum AcousticCalibrationError: Error, CustomStringConvertible, Sendable {
     case engineNotActive
+    case pipelineNotReady
+    case pipelineNoInput
+    case audioInterrupted
+    case systemAudioMissing
+    case delayOutOfRange
+    case routeChanged
     case localMutedOrZeroGain
+    case outputVolumeTooLow(String)
+    case otherAudioPlaying
+    case weakTestSound
     case microphonePermissionDenied
     case microphoneNotFound
     case microphoneStartFailed(OSStatus)
     case microphoneStopFailed(OSStatus)
     case chirpPlaybackFailed(String)
+    case playerExited(Int32)
+    case playerTimedOut
+    case playerCleanupFailed
     case insufficientDualPeaks(offset1Count: Int, offset2Count: Int)
+    case insufficientProbePeaks(offsetMs: Double, usable: Int, attempts: Int)
+    case ambiguousArrivals
+    case probeNotApplied
     case inconsistentMeasurements(String)
     case invalidConfiguration
     case unsupportedMicrophoneFormat
     case cancelled
 
+    public func message(in language: ResolvedLanguage) -> String {
+        let key: L10nKey
+        switch self {
+        case .engineNotActive: key = .calibrationRequiresRunning
+        case .pipelineNoInput: key = .calibrationPipelineNoInput
+        case .pipelineNotReady: key = .calibrationPipelineNotReady
+        case .audioInterrupted: key = .calibrationAudioInterrupted
+        case .systemAudioMissing: key = .calibrationSystemAudioMissing
+        case .delayOutOfRange: key = .calibrationDelayOutOfRange
+        case .routeChanged: key = .calibrationRouteChanged
+        case .localMutedOrZeroGain: key = .calibrationMuted
+        case .outputVolumeTooLow(let speakers):
+            return String(format: L10n.t(.calibrationLowVolume, lang: language), speakers,
+                          Int((CalibrationReadiness.minimumSpeakerVolume * 100).rounded()))
+        case .otherAudioPlaying: key = .calibrationOtherAudio
+        case .weakTestSound: key = .calibrationWeakTestSound
+        case .microphonePermissionDenied: key = .calibrationMicPermission
+        case .microphoneNotFound: key = .calibrationMicMissing
+        case .microphoneStartFailed: key = .calibrationMicStartFailed
+        case .microphoneStopFailed: key = .calibrationMicStopFailed
+        case .playerExited(let code): return String(format: L10n.t(.calibrationPlayerExited, lang: language), code)
+        case .playerTimedOut: key = .calibrationPlayerTimedOut
+        case .playerCleanupFailed: key = .calibrationPlayerCleanupFailed
+        case .chirpPlaybackFailed: key = .calibrationPlaybackFailed
+        case .insufficientDualPeaks: key = .calibrationMissingPeaks
+        case .insufficientProbePeaks(let offset, let usable, let attempts):
+            return String(format: L10n.t(.calibrationProbeMissing, lang: language), offset, usable, attempts)
+        case .probeNotApplied: key = .calibrationProbeNotApplied
+        case .ambiguousArrivals: key = .calibrationAmbiguous
+        case .inconsistentMeasurements: key = .calibrationInconsistent
+        case .invalidConfiguration: key = .calibrationInvalidConfiguration
+        case .unsupportedMicrophoneFormat: key = .calibrationUnsupportedMic
+        case .cancelled: key = .calibrationCancelled
+        }
+        return L10n.t(key, lang: language)
+    }
+
     public var description: String {
         switch self {
+        case .pipelineNoInput, .pipelineNotReady, .audioInterrupted, .systemAudioMissing, .delayOutOfRange, .routeChanged,
+             .insufficientProbePeaks, .ambiguousArrivals, .probeNotApplied, .playerExited, .playerTimedOut, .playerCleanupFailed,
+             .localMutedOrZeroGain, .outputVolumeTooLow, .otherAudioPlaying, .weakTestSound:
+            return message(in: .en)
         case .engineNotActive:
             return "Start dual output before running live acoustic calibration."
-        case .localMutedOrZeroGain:
-            return "Unmute local speakers and keep Local Gain above 5% before calibrating."
         case .microphonePermissionDenied:
             return "Microphone permission denied. Allow Microphone access in Privacy & Security > Microphone to calibrate."
         case .microphoneNotFound:
@@ -103,11 +159,15 @@ private final class MicCaptureBox: @unchecked Sendable {
         active.store(true, ordering: .sequentiallyConsistent)
     }
 
-    func finishAndCopy() -> [Float] {
+    func disarm() {
         active.store(false, ordering: .sequentiallyConsistent)
         while inCallback.load(ordering: .sequentiallyConsistent) {
             usleep(200)
         }
+    }
+
+    func finishAndCopy() -> [Float] {
+        disarm()
         let n = min(maxSamples, max(0, count.load(ordering: .acquiring)))
         return Array(UnsafeBufferPointer(start: buffer, count: n))
     }
@@ -156,10 +216,14 @@ private func calMicIOProc(
 
 /// Optional on-demand acoustic calibrator using an external playback PID (`/usr/bin/afplay`) so
 /// `DualOutputEngine`'s self-excluding Process Tap captures the calibration chirp identically to user audio,
-/// combined with a two-offset (`+75 ms`, `+125 ms`) dual-peak solver that eliminates comb-filtering and sign ambiguity.
+/// combined with repeated chirps at three offsets to identify a consistent signed arrival difference.
 ///
 /// Microphone is opened ONLY during an explicit user calibration request and closed immediately upon return.
 public enum AcousticCalibrator {
+    public static let interactiveTimeoutSeconds = 125
+    public static let firstProbeMs = 75.0
+    public static let secondProbeMs = 125.0
+    static let confirmationStepMs = 45.0
 
     /// Solves the exact signed arrival residual (`t_local - t_homepod`) from unsigned dual-peak gaps
     /// measured at two distinct positive local delay probe offsets (`offset1Ms < offset2Ms`).
@@ -255,14 +319,44 @@ public enum AcousticCalibrator {
 
     /// Encodes a mono float buffer as a standard 16-bit stereo PCM WAV file (44-byte RIFF header).
     public static func encodeStereoPCM16WAV(monoSamples: [Float], sampleRate: UInt32) -> Data {
+        var data = pcmHeader(sampleRate: sampleRate, dataBytes: UInt32(monoSamples.count) * 4)
+        data.reserveCapacity(44 + monoSamples.count * 4)
+        for s in monoSamples {
+            let clamped = max(-1.0 as Float, min(1.0 as Float, s.isFinite ? s : 0))
+            let int16Val = Int16((clamped * 32767.0).rounded())
+            var stereo = (int16Val.littleEndian, int16Val.littleEndian)
+            withUnsafeBytes(of: &stereo) { data.append(contentsOf: $0) }
+        }
+        return data
+    }
+
+    @discardableResult
+    static func terminateAndReap(_ p: Process) -> Bool {
+        if p.isRunning {
+            p.terminate()
+            let killDeadline = ProcessInfo.processInfo.systemUptime + 0.3
+            while p.isRunning && ProcessInfo.processInfo.systemUptime < killDeadline {
+                usleep(10_000)
+            }
+            if p.isRunning {
+                kill(p.processIdentifier, SIGKILL)
+                let deadline = ProcessInfo.processInfo.systemUptime + 0.3
+                while p.isRunning && ProcessInfo.processInfo.systemUptime < deadline { usleep(10_000) }
+            }
+        }
+        // Foundation reaps Process asynchronously. Never block this cancellation path
+        // in waitUntilExit() if the OS is delayed in delivering process termination.
+        return !p.isRunning
+    }
+
+    private static func pcmHeader(sampleRate: UInt32, dataBytes: UInt32) -> Data {
         let numChannels: UInt16 = 2
         let bitsPerSample: UInt16 = 16
         let blockAlign: UInt16 = numChannels * (bitsPerSample / 8)
         let byteRate: UInt32 = sampleRate * UInt32(blockAlign)
-        let dataBytes: UInt32 = UInt32(monoSamples.count) * UInt32(blockAlign)
         let chunkSize: UInt32 = 36 + dataBytes
 
-        var data = Data(capacity: 44 + Int(dataBytes))
+        var data = Data(capacity: 44)
         func appendLE<T: FixedWidthInteger>(_ val: T) {
             var le = val.littleEndian
             withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
@@ -282,29 +376,72 @@ public enum AcousticCalibrator {
         data.append(contentsOf: [0x64, 0x61, 0x74, 0x61]) // "data"
         appendLE(dataBytes)
 
-        for s in monoSamples {
-            let clamped = max(-1.0 as Float, min(1.0 as Float, s.isFinite ? s : 0))
-            let int16Val = Int16((clamped * 32767.0).rounded())
-            appendLE(int16Val) // L
-            appendLE(int16Val) // R
-        }
         return data
     }
 
-    /// Runs live two-offset dual-output acoustic calibration using `/usr/bin/afplay` (separate PID so
-    /// Process Tap captures it) and a short-lived built-in microphone IOProc.
-    ///
-    /// - Parameters:
-    ///   - currentBaseDelayMs: Current `initialDelayMs` before calibration.
-    ///   - setProbeOffsetMs: Closure invoked to temporarily add a probe offset (ms) to the live local delay.
-    ///   - isCancelled: Atomic flag checked throughout execution for prompt cancellation.
-    ///   - onProgress: Optional status log callback.
+    /// Keep an external default-output stream alive across the readiness check, mic permission
+    /// dialog and gaps between chirps. Digital silence cannot contribute an acoustic match.
+    static func startCalibrationClock() throws -> (player: Process, file: URL) {
+        let rate: UInt32 = 48_000
+        let bytes = rate * 4 * UInt32(interactiveTimeoutSeconds + 5)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("airsync-clock-\(UUID()).wav")
+        let player = Process()
+        player.executableURL = URL(fileURLWithPath: "/usr/bin/afplay")
+        player.arguments = [url.path]
+        player.standardOutput = FileHandle.nullDevice
+        player.standardError = FileHandle.nullDevice
+        do {
+            try pcmHeader(sampleRate: rate, dataBytes: bytes).write(to: url, options: .withoutOverwriting)
+            let handle = try FileHandle(forWritingTo: url)
+            do { try handle.truncate(atOffset: 44 + UInt64(bytes)) }
+            catch { try? handle.close(); throw error }
+            try handle.close()
+            try player.run()
+            return (player, url)
+        } catch {
+            try? FileManager.default.removeItem(at: url)
+            throw AcousticCalibrationError.chirpPlaybackFailed("Cannot start calibration audio stream: \(error)")
+        }
+    }
+
+    /// Compatibility entry point for callers that configure the first two offsets.
     public static func runLiveTwoOffsetCalibration(
         currentBaseDelayMs: Double,
         amplitude: Float = 0.30,
-        offset1Ms: Double = 75.0,
-        offset2Ms: Double = 125.0,
+        offset1Ms: Double = firstProbeMs,
+        offset2Ms: Double = secondProbeMs,
         burstsPerOffset: Int = 2,
+        capturedSignalCount: (@Sendable () -> UInt64)? = nil,
+        isCancelled: @Sendable () -> Bool,
+        setProbeOffsetMs: @Sendable (Double) -> Void,
+        onProgress: (@Sendable (String) -> Void)? = nil
+    ) throws -> AcousticCalibrationResult {
+        try runLiveCalibration(currentBaseDelayMs: currentBaseDelayMs, amplitude: amplitude,
+            offset1Ms: offset1Ms, offset2Ms: offset2Ms, burstsPerOffset: burstsPerOffset,
+            capturedSignalCount: capturedSignalCount, isCancelled: isCancelled,
+            setProbeOffsetMs: setProbeOffsetMs, onProgress: onProgress)
+    }
+
+    /// The two primary offsets and a third confirmation offset are measured for every solution.
+    ///
+    /// - Parameters:
+    ///   - currentBaseDelayMs: Current `initialDelayMs` before calibration.
+    ///   - capturedSignalCount: Cumulative tap activity. A constant count indicates a quiet output.
+    ///   - maximumSignalCountPerBurst: Optional upper bound in the counter's units for one chirp.
+    ///   - setProbeOffsetMs: Closure invoked to temporarily add a probe offset (ms) to the live local delay.
+    ///   - isCancelled: Atomic flag checked throughout execution for prompt cancellation.
+    ///   - onProgress: Optional status log callback.
+    public static func runLiveCalibration(
+        currentBaseDelayMs: Double,
+        amplitude: Float = 0.30,
+        offset1Ms: Double = firstProbeMs,
+        offset2Ms: Double = secondProbeMs,
+        burstsPerOffset: Int = 2,
+        capturedSignalCount: (@Sendable () -> UInt64)? = nil,
+        maximumSignalCountPerBurst: UInt64? = nil,
+        probeIsApplied: (@Sendable (Double) -> Bool)? = nil,
+        canApplyProbe: (@Sendable (Double) -> Bool)? = nil,
+        onProbeProgress: (@Sendable (Int, Int) -> Void)? = nil,
         isCancelled: @Sendable () -> Bool,
         setProbeOffsetMs: @Sendable (Double) -> Void,
         onProgress: (@Sendable (String) -> Void)? = nil
@@ -328,6 +465,17 @@ public enum AcousticCalibrator {
                 Thread.sleep(forTimeInterval: min(0.01, max(0, deadline - ProcessInfo.processInfo.systemUptime)))
             }
             if isCancelled() { throw AcousticCalibrationError.cancelled }
+        }
+
+        var tapWindow = capturedSignalCount.map {
+            CalibrationTapWindow(baseline: $0(), maximumBurstActivity: maximumSignalCountPerBurst)
+        }
+        func requireQuietOutput() throws {
+            if let count = capturedSignalCount?() { try tapWindow?.requireQuiet(at: count) }
+        }
+        if tapWindow != nil {
+            try pause(0.5)
+            try requireQuietOutput()
         }
 
         // 1. Request microphone permission ONLY when user explicitly initiates calibration (cancellable!)
@@ -357,6 +505,7 @@ public enum AcousticCalibrator {
             throw AcousticCalibrationError.microphonePermissionDenied
         }
         if isCancelled() { throw AcousticCalibrationError.cancelled }
+        try requireQuietOutput()
 
         // 2. Locate built-in microphone (or default input)
         let snap = HALProber.snapshot()
@@ -377,18 +526,19 @@ public enum AcousticCalibrator {
 
         // 3. Build temporary WAV file for external `/usr/bin/afplay` playback (separate PID -> tapped!)
         let chirpSR = 48_000.0
+        let upperFrequency = min(4200, micSR * 0.45)
         let chirpTemplateOut = AcousticCorrelator.generateLogChirp(
             sampleRate: chirpSR,
-            durationSeconds: 0.12,
+            durationSeconds: CalibrationBurstPlayback.chirpSeconds,
             fStart: 700.0,
-            fEnd: 4200.0,
+            fEnd: upperFrequency,
             amplitude: amplitude
         )
         let chirpTemplateMic = AcousticCorrelator.generateLogChirp(
             sampleRate: micSR,
-            durationSeconds: 0.12,
+            durationSeconds: CalibrationBurstPlayback.chirpSeconds,
             fStart: 700.0,
-            fEnd: 4200.0,
+            fEnd: upperFrequency,
             amplitude: amplitude
         )
         let padSamples = Int(chirpSR * 0.04)
@@ -405,8 +555,11 @@ public enum AcousticCalibrator {
         }
 
         // 4. Open temporary microphone IOProc (closed unconditionally in `defer`!)
-        let recordSeconds = 1.45
-        let box = MicCaptureBox(maxSamples: Int(micSR * recordSeconds))
+        // The extra probe direction is only known after the first three groups.
+        // Reserve enough samples for either direction before starting the microphone IOProc.
+        let maximumDelay = abs(currentBaseDelayMs) + max(1000, offset2Ms + confirmationStepMs)
+        let maximumTail = maximumDelay / 1000 + 0.4
+        let box = MicCaptureBox(maxSamples: Int(ceil(micSR * (CalibrationBurstPlayback.onsetAllowanceSeconds + maximumTail))))
         let clientPtr = Unmanaged.passRetained(box).toOpaque()
         var micProcID: AudioDeviceIOProcID?
         let cSt = AudioDeviceCreateIOProcID(micDev.objectID, calMicIOProc, clientPtr, &micProcID)
@@ -440,148 +593,150 @@ public enum AcousticCalibrator {
             throw AcousticCalibrationError.microphoneStartFailed(sSt)
         }
 
-        func captureBursts(probeOffsetMs: Double) throws -> [Double] {
+        func measureProbe(index: Int, offset: Double) throws -> AcousticProbeAnalysis.Probe {
             if isCancelled() { throw AcousticCalibrationError.cancelled }
-            setProbeOffsetMs(probeOffsetMs)
-            // Wait 120 ms for raised-cosine delay crossfade to finish settling
-            try pause(0.12)
+            try requireQuietOutput()
+            let acousticTail = max(0.75, max(abs(currentBaseDelayMs), abs(currentBaseDelayMs + offset)) / 1000 + 0.4)
+            setProbeOffsetMs(offset)
+            if let probeIsApplied {
+                let deadline = ProcessInfo.processInfo.systemUptime + 1.5
+                while !probeIsApplied(offset) {
+                    if isCancelled() { throw AcousticCalibrationError.cancelled }
+                    guard ProcessInfo.processInfo.systemUptime < deadline else {
+                        throw AcousticCalibrationError.probeNotApplied
+                    }
+                    try pause(0.02)
+                }
+            } else {
+                try pause(0.12)
+            }
 
-            var deltas: [Double] = []
-            let minSep = max(25.0, min(abs(probeOffsetMs) * 0.40, 38.0))
-
-            for b in 1...max(1, burstsPerOffset) {
+            let repeats = index == 3 ? max(2, burstsPerOffset) : burstsPerOffset
+            return try AcousticProbeAnalysis.measure(offsetMs: offset, burstsPerOffset: repeats) { attempt in
+                if attempt > 1 { try pause(0.25) }
                 if isCancelled() { throw AcousticCalibrationError.cancelled }
+                onProbeProgress?(index + 1, attempt)
                 guard HALProber.getASBD(micStream.streamID, selector: kAudioStreamPropertyVirtualFormat) == micFormat else {
                     throw AcousticCalibrationError.unsupportedMicrophoneFormat
                 }
                 box.arm()
+                defer { box.disarm() }
 
                 let proc = Process()
                 proc.executableURL = URL(fileURLWithPath: "/usr/bin/afplay")
                 proc.arguments = [tmpURL.path]
                 proc.standardOutput = FileHandle.nullDevice
-                proc.standardError = FileHandle.nullDevice
+                // Use a file rather than a pipe so a noisy player cannot block its own exit.
+                let stderrURL = tmpURL.appendingPathExtension("stderr")
+                let created = FileManager.default.createFile(atPath: stderrURL.path, contents: nil,
+                                                             attributes: [.posixPermissions: 0o600])
+                let errors = created ? try? FileHandle(forUpdating: stderrURL) : nil
+                proc.standardError = errors ?? FileHandle.nullDevice
+                defer {
+                    if let errors {
+                        do {
+                            try errors.seek(toOffset: 0)
+                            if let data = try errors.read(upToCount: 2048), !data.isEmpty {
+                                onProgress?("afplay stderr: " + String(decoding: data, as: UTF8.self))
+                            }
+                        } catch { onProgress?("Could not read afplay diagnostics: \(error)") }
+                        try? errors.close()
+                    }
+                    if created { try? FileManager.default.removeItem(at: stderrURL) }
+                }
+                try requireQuietOutput()
+                let signalBeforePlayback = tapWindow?.baseline
                 do {
                     try proc.run()
                 } catch {
-                    _ = box.finishAndCopy()
                     throw AcousticCalibrationError.chirpPlaybackFailed("\(error)")
                 }
 
-                func terminateAndReap(_ p: Process) {
-                    if p.isRunning {
-                        p.terminate()
-                        let killDeadline = ProcessInfo.processInfo.systemUptime + 0.3
-                        while p.isRunning && ProcessInfo.processInfo.systemUptime < killDeadline {
-                            usleep(10_000)
+                defer { terminateAndReap(proc) }
+                let started = ProcessInfo.processInfo.systemUptime
+                onProgress?(String(format: "Probe group %d at %+.0f ms, burst %d: afplay started (pid %d)",
+                                   index + 1, offset, attempt, proc.processIdentifier))
+                var weakTestSound = false
+                let observation = try CalibrationBurstPlayback.observe(
+                    acousticTail: acousticTail,
+                    exitStatus: { proc.isRunning ? nil : proc.terminationStatus },
+                    tapHasSignal: { signalBeforePlayback.map { capturedSignalCount?() != $0 } },
+                    isCancelled: isCancelled,
+                    finishCapture: {
+                        let recording = box.finishAndCopy()
+                        guard HALProber.getASBD(micStream.streamID, selector: kAudioStreamPropertyVirtualFormat) == micFormat else {
+                            throw AcousticCalibrationError.unsupportedMicrophoneFormat
                         }
-                        if p.isRunning {
-                            kill(p.processIdentifier, SIGKILL)
+                        if let probeIsApplied, !probeIsApplied(offset) { throw AcousticCalibrationError.probeNotApplied }
+                        let tapAdvance = try capturedSignalCount.flatMap { try tapWindow?.finishBurst(at: $0()) }
+                        onProgress?(String(format: "Probe capture %.2f s: %d mic frames at %.0f Hz, tap activity +%@",
+                                           ProcessInfo.processInfo.systemUptime - started, recording.count, micSR,
+                                           tapAdvance.map(String.init) ?? "unavailable"))
+                        if tapAdvance == 0 { return nil }
+                        let peaks = AcousticCorrelator.correlate(recording: recording, template: chirpTemplateMic,
+                            sampleRate: micSR, maxPeaks: 4, minSeparationMs: 5, minSNR: 8)
+                        let peakInfo = peaks.map { String(format: "%.2fms/%.4f/%.1f", $0.lagMs, $0.magnitude, $0.snr) }
+                        onProgress?("Mic peaks (arrival/magnitude/SNR): " + peakInfo.joined(separator: ", "))
+                        if peaks.isEmpty, recording.count >= chirpTemplateMic.count,
+                           recording.allSatisfy({ abs($0) < Float(AcousticProbeAnalysis.minimumMatchedRMS) }) {
+                            weakTestSound = true
+                            return []
                         }
-                    }
-                    // Foundation reaps Process asynchronously. Never block this cancellation path
-                    // in waitUntilExit() if the OS is delayed in delivering process termination.
-                }
-
-                let deadline = ProcessInfo.processInfo.systemUptime + recordSeconds
-                while ProcessInfo.processInfo.systemUptime < deadline {
-                    if isCancelled() {
-                        terminateAndReap(proc)
-                        _ = box.finishAndCopy()
-                        throw AcousticCalibrationError.cancelled
-                    }
-                    usleep(10_000)
-                }
-                let playbackFinished = !proc.isRunning
-                terminateAndReap(proc)
-
-                let recording = box.finishAndCopy()
-                if isCancelled() { throw AcousticCalibrationError.cancelled }
-                guard playbackFinished, proc.terminationStatus == 0 else {
-                    throw AcousticCalibrationError.chirpPlaybackFailed("afplay failed or exceeded its capture window")
-                }
-                guard HALProber.getASBD(micStream.streamID, selector: kAudioStreamPropertyVirtualFormat) == micFormat else {
-                    throw AcousticCalibrationError.unsupportedMicrophoneFormat
-                }
-                let peaks = AcousticCorrelator.correlate(
-                    recording: recording,
-                    template: chirpTemplateMic,
-                    sampleRate: micSR,
-                    maxPeaks: 2,
-                    minSeparationMs: minSep,
-                    minSNR: 5.5
-                )
-                if peaks.count >= 2 {
-                    let delta = peaks[1].lagMs - peaks[0].lagMs
-                    deltas.append(delta)
-                    onProgress?(String(
-                        format: "Calibration probe %+.0fms burst %d/%d: dual-peak Δ=%.2fms (SNR=%.1f, %.1f)",
-                        probeOffsetMs, b, burstsPerOffset, delta, peaks[0].snr, peaks[1].snr
-                    ))
+                        let gaps: [Double]
+                        do {
+                            gaps = try AcousticProbeAnalysis.candidateGaps(peaks: peaks, templateFrames: chirpTemplateMic.count)
+                        } catch AcousticCalibrationError.weakTestSound {
+                            weakTestSound = true
+                            return []
+                        }
+                        let detail = gaps.map { String(format: "%.2f", $0) }.joined(separator: ", ")
+                        onProgress?("Probe candidate gaps [\(detail)] ms")
+                        return gaps
+                    })
+                if observation.playerStillDraining {
+                    guard terminateAndReap(proc) else { throw AcousticCalibrationError.playerCleanupFailed }
+                    onProgress?("Stopped draining player after receiving acoustic candidates")
                 } else {
-                    onProgress?(String(
-                        format: "Calibration probe %+.0fms burst %d/%d: only %d peak(s) detected",
-                        probeOffsetMs, b, burstsPerOffset, peaks.count
-                    ))
+                    onProgress?(String(format: "afplay exited normally, burst complete at %.2f s",
+                                       ProcessInfo.processInfo.systemUptime - started))
                 }
-
-                if b < burstsPerOffset {
-                    try pause(0.25)
-                }
-            }
-            return deltas
-        }
-
-        onProgress?("Acoustic calibration started (low-volume chirp via external player + temporary mic)...")
-        let deltas1 = try captureBursts(probeOffsetMs: offset1Ms)
-        let deltas2 = try captureBursts(probeOffsetMs: offset2Ms)
-
-        let requiredBursts = max(1, min(burstsPerOffset, max(2, (burstsPerOffset + 1) / 2)))
-        guard deltas1.count >= requiredBursts && deltas2.count >= requiredBursts else {
-            throw AcousticCalibrationError.insufficientDualPeaks(offset1Count: deltas1.count, offset2Count: deltas2.count)
-        }
-
-        guard let solved = solveTwoOffsetResidual(
-            offset1Ms: offset1Ms,
-            deltas1Ms: deltas1,
-            offset2Ms: offset2Ms,
-            deltas2Ms: deltas2,
-            maxConsistencyMs: 8.0
-        ) else {
-            throw AcousticCalibrationError.inconsistentMeasurements(
-                String(format: "Δ(+%.0f)=%.2fms, Δ(+%.0f)=%.2fms", offset1Ms, median(deltas1), offset2Ms, median(deltas2))
-            )
-        }
-
-        if solved.isCrossingRegime {
-            let offset3Ms = offset2Ms + 45.0
-            onProgress?(String(format: "Crossing regime detected; confirming with 3rd probe offset (+%.0fms)...", offset3Ms))
-            let deltas3 = try captureBursts(probeOffsetMs: offset3Ms)
-            guard deltas3.count >= requiredBursts,
-                  confirmCrossingWithThirdOffset(solved: solved, offset3Ms: offset3Ms, deltas3Ms: deltas3, maxConsistencyMs: 8.0) else {
-                throw AcousticCalibrationError.inconsistentMeasurements(
-                    String(format: "3rd-offset crossing check failed at +%.0fms (possible room reflection)", offset3Ms)
-                )
+                try requireQuietOutput()
+                if weakTestSound { throw AcousticCalibrationError.weakTestSound }
+                return observation.gaps
             }
         }
 
+        let offsets = [offset1Ms, offset2Ms, offset2Ms + confirmationStepMs]
+        let probes = try offsets.enumerated().map { try measureProbe(index: $0.offset, offset: $0.element) }
         if isCancelled() { throw AcousticCalibrationError.cancelled }
-        let newBase = currentBaseDelayMs + solved.suggestedTrimDeltaMs
+        let fit = try AcousticProbeAnalysis.solve(probes, canMeasure: { offset in
+            probeIsApplied != nil && canApplyProbe?(offset) == true
+        }, confirm: { offset in
+            onProgress?(String(format: "Competing paths; reversing arrival order at %+.0f ms", offset))
+            return try measureProbe(index: 3, offset: offset)
+        })
+        for item in fit.evidence {
+            onProgress?(String(format: "Accepted probe %+.0f ms: gap %.2f ms (%d/%d bursts)",
+                               item.offsetMs, item.gapMs, item.supportingBursts, item.attemptedBursts))
+        }
+        let newBase = currentBaseDelayMs - fit.residualMs
         let cleanupStatus = cleanupMicrophone()
         guard cleanupStatus == noErr else {
             throw AcousticCalibrationError.microphoneStopFailed(cleanupStatus)
         }
         if isCancelled() { throw AcousticCalibrationError.cancelled }
+        try requireQuietOutput()
         return AcousticCalibrationResult(
             previousBaseDelayMs: currentBaseDelayMs,
             newBaseDelayMs: newBase,
-            residualErrorMs: solved.residualErrorMs,
-            suggestedDeltaMs: solved.suggestedTrimDeltaMs,
-            consistencyErrorMs: solved.consistencyErrorMs,
-            validBurstsOffset1: deltas1.count,
-            validBurstsOffset2: deltas2.count,
-            medianDeltaOffset1Ms: solved.deltaAtOffset1Ms,
-            medianDeltaOffset2Ms: solved.deltaAtOffset2Ms
+            residualErrorMs: fit.residualMs,
+            suggestedDeltaMs: -fit.residualMs,
+            consistencyErrorMs: fit.spreadMs,
+            validBurstsOffset1: fit.evidence[0].supportingBursts,
+            validBurstsOffset2: fit.evidence[1].supportingBursts,
+            medianDeltaOffset1Ms: fit.evidence[0].gapMs,
+            medianDeltaOffset2Ms: fit.evidence[1].gapMs,
+            probes: fit.evidence
         )
     }
 

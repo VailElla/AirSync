@@ -116,6 +116,55 @@ public struct DualOutputTelemetry: Codable, Sendable {
     public let zeroDelayLocalPassthrough: Bool?
 }
 
+struct CalibrationReadiness {
+    static let ringToleranceMs = 0.75
+    static let minimumSpeakerVolume: Float = 0.10
+
+    static func checkOutputLevels(_ volume: VolumeSnapshot?, localMuted: Bool, localGain: Float) throws {
+        if localMuted || localGain < 0.05 || volume?.primaryMuted == true || volume?.localMuted == true {
+            throw AcousticCalibrationError.localMutedOrZeroGain
+        }
+        guard let volume else { return }
+        var quiet = [String]()
+        if volume.primaryAvailable && volume.primaryVolume < minimumSpeakerVolume { quiet.append("HomePod") }
+        if volume.localAvailable && volume.localVolume < minimumSpeakerVolume { quiet.append("Mac") }
+        if !quiet.isEmpty { throw AcousticCalibrationError.outputVolumeTooLow(quiet.joined(separator: " / ")) }
+    }
+
+    struct Sample {
+        let produced, outputs, underruns, overruns: UInt64
+        let ringFillMs: Double
+
+        init(_ ctx: RTContext) {
+            produced = ctx.ring?.totalFramesWritten ?? ctx.tapCallbacks.load(ordering: .relaxed)
+            outputs = ctx.outputCallbacks.load(ordering: .relaxed)
+            underruns = ctx.reader?.underrunCount ?? 0
+            overruns = ctx.reader?.overrunCount ?? 0
+            ringFillMs = Double(bitPattern: ctx.lastFillFramesBits.load(ordering: .relaxed)) / ctx.sampleRate * 1000
+        }
+    }
+    private var previous: Sample?
+    private var observedAt: TimeInterval = 0
+    private var stableSince: TimeInterval?
+
+    mutating func observe(_ sample: Sample, at now: TimeInterval, ringTargetMs: Double, maxCallbackGap: TimeInterval) -> Bool {
+        guard let previous, now - observedAt <= maxCallbackGap,
+              previous.underruns == sample.underruns, previous.overruns == sample.overruns,
+              ringTargetMs == 0 || abs(sample.ringFillMs - ringTargetMs) < Self.ringToleranceMs else {
+            self.previous = sample
+            observedAt = now
+            stableSince = nil
+            return false
+        }
+        guard sample.produced > previous.produced, sample.outputs > previous.outputs else { return false }
+        self.previous = sample
+        observedAt = now
+        if let stableSince { return now - stableSince >= 0.25 }
+        stableSince = now
+        return false
+    }
+}
+
 public enum DualOutputError: Error, CustomStringConvertible, Sendable {
     case deviceNotFound(String)
     case tapCreationFailed(OSStatus)
@@ -195,11 +244,14 @@ final class RTContext: @unchecked Sendable {
     let tapCallbacks = Atomic<UInt64>(0)
     let outputCallbacks = Atomic<UInt64>(0)
     let nonSilentCallbacks = Atomic<UInt64>(0)
+    let calibrationActiveFrames = Atomic<UInt64>(0)
     let consecutiveSilent = Atomic<UInt64>(0)
     let peakBits = Atomic<UInt32>(Float(0).bitPattern)
     let lastConsumerHostTime = Atomic<UInt64>(0)
     let lastRatePPMBits = Atomic<UInt64>(Double(0).bitPattern)
     let lastFillFramesBits = Atomic<UInt64>(Double(0).bitPattern)
+    let prepareRingForCalibration = Atomic<Bool>(false)
+    var waitingForRingRefill = false // Consumer IOProc only.
 
     // Dynamic P2 sub-device buffer spans (handles both interleaved [2,2] and non-interleaved [1,1,2] layouts)
     let p2LocalBufferStart: Int
@@ -314,8 +366,10 @@ final class RTContext: @unchecked Sendable {
     }
 
     @inline(__always)
-    func recordTapPeak(_ peak: Float) {
+    func recordTapPeak(_ peak: Float, frames: Int) {
         tapCallbacks.wrappingAdd(1, ordering: .relaxed)
+        // Exclude dither and near-silence from the calibration playback check.
+        if peak > 0.001 { calibrationActiveFrames.wrappingAdd(UInt64(frames), ordering: .relaxed) }
         if peak > 1e-6 {
             nonSilentCallbacks.wrappingAdd(1, ordering: .relaxed)
             consecutiveSilent.store(0, ordering: .relaxed)
@@ -470,7 +524,7 @@ private func p1SingleAggregateIOProc(
 
     let (frames, peak) = extractTapToScratch(inInputData, scratch: ctx.producerScratch, maxFrames: ctx.producerFrameLimit)
     guard frames >= 0 else { ctx.stopForCallbackFault(.inputBlockChanged); return noErr }
-    ctx.recordTapPeak(peak)
+    ctx.recordTapPeak(peak, frames: frames)
     guard frames > 0, !outABL.isEmpty else { return noErr }
     guard let outputFrames = stereoFrameCount(outABL, limit: ctx.consumerFrameLimit), outputFrames == frames else {
         ctx.stopForCallbackFault(.outputBlockChanged)
@@ -504,7 +558,7 @@ func p1RingProducerIOProc(
     guard ctx.active.load(ordering: .acquiring) else { return noErr }
     let (frames, peak) = extractTapToScratch(inInputData, scratch: ctx.producerScratch, maxFrames: ctx.producerFrameLimit)
     guard frames >= 0 else { ctx.stopForCallbackFault(.inputBlockChanged); return noErr }
-    ctx.recordTapPeak(peak)
+    ctx.recordTapPeak(peak, frames: frames)
     if frames > 0 {
         let ht = inNow.pointee.mFlags.contains(.hostTimeValid) ? inNow.pointee.mHostTime : mach_absolute_time()
         let nowSec = ctx.ticksToSeconds(ht)
@@ -547,7 +601,7 @@ func p1RingConsumerIOProc(
     if ctx.lastConsumerHostTime.load(ordering: .relaxed) == 0 {
         let tapCount = ctx.tapCallbacks.load(ordering: .acquiring)
         let written = ctx.ring?.totalFramesWritten ?? 0
-        if tapCount < 2 && written <= UInt64(targetF + frames) {
+        if written <= UInt64(targetF) || (tapCount < 2 && written <= UInt64(targetF + frames)) {
             return noErr
         }
     }
@@ -576,17 +630,32 @@ func p1RingConsumerIOProc(
         }
     }
 
-    let fill = reader.continuousFillFrames(atHostTimeSeconds: nowSec, nominalSampleRate: ctx.sampleRate)
-    let ratio = controller.update(currentFillFrames: fill, dtSeconds: dt)
-    ctx.lastFillFramesBits.store(fill.bitPattern, ordering: .relaxed)
-    ctx.lastRatePPMBits.store(((ratio - 1.0) * 1_000_000.0).bitPattern, ordering: .relaxed)
-
-    _ = reader.readResampledInterleaved(
-        into: ctx.consumerScratch,
-        frameCount: frames,
-        rateRatio: ratio,
-        targetRecoverFill: Int(controller.config.targetFillFrames.rounded())
-    )
+    var fill = reader.continuousFillFrames(atHostTimeSeconds: nowSec, nominalSampleRate: ctx.sampleRate)
+    if ctx.prepareRingForCalibration.load(ordering: .acquiring) {
+        ctx.prepareRingForCalibration.store(false, ordering: .relaxed)
+        if abs(fill - Double(targetF)) >= ctx.sampleRate * CalibrationReadiness.ringToleranceMs / 1000 {
+            ctx.waitingForRingRefill = true
+        }
+    }
+    if ctx.waitingForRingRefill && reader.resumeAtTarget(targetF, now: nowSec, sampleRate: ctx.sampleRate, blockFrames: frames) {
+        controller.reset()
+        ctx.waitingForRingRefill = false
+        fill = reader.continuousFillFrames(atHostTimeSeconds: nowSec, nominalSampleRate: ctx.sampleRate)
+    }
+    if ctx.waitingForRingRefill {
+        // Clock silence through the delay line while unread frames accumulate.
+        // This drains pending audio and avoids replaying it when the producer resumes.
+        memset(ctx.consumerScratch, 0, frames * 2 * MemoryLayout<Float>.size)
+        ctx.lastFillFramesBits.store(Double(0).bitPattern, ordering: .relaxed)
+        ctx.lastRatePPMBits.store(Double(0).bitPattern, ordering: .relaxed)
+    } else {
+        let ratio = controller.update(currentFillFrames: fill, dtSeconds: dt)
+        let delivered = reader.readResampledInterleaved(
+            into: ctx.consumerScratch, frameCount: frames, rateRatio: ratio, targetRecoverFill: targetF)
+        ctx.waitingForRingRefill = delivered < frames
+        ctx.lastFillFramesBits.store(fill.bitPattern, ordering: .relaxed)
+        ctx.lastRatePPMBits.store(((ratio - 1.0) * 1_000_000.0).bitPattern, ordering: .relaxed)
+    }
     ctx.delayLineLocal.processInterleaved(
         input: ctx.consumerScratch,
         output: ctx.consumerScratch,
@@ -619,7 +688,7 @@ func p2MutedFanOutIOProc(
 
     let (frames, peak) = extractTapToScratch(inInputData, scratch: ctx.producerScratch, maxFrames: ctx.producerFrameLimit)
     guard frames >= 0 else { ctx.stopForCallbackFault(.inputBlockChanged); return noErr }
-    ctx.recordTapPeak(peak)
+    ctx.recordTapPeak(peak, frames: frames)
     guard frames > 0, !outABL.isEmpty else { return noErr }
     guard outABL.count == ctx.p2LocalBufferCount + ctx.p2HomePodBufferCount,
           let localFrames = stereoFrameCount(outABL, start: ctx.p2LocalBufferStart,
@@ -721,6 +790,7 @@ public final class DualOutputEngine: @unchecked Sendable {
     private let sleeping = Atomic<Bool>(false)
     private var activeSessionEpoch: UInt64 = 0
     private var routeRevalidationNotified = false
+    private var measurementLatency: [UInt32?]?
     private var pendingLatencyReconcile = false
     private var driverCleanupFailed = false
     private let calibrationQueue = DispatchQueue(label: "com.airsync.dual-engine.calibration", qos: .userInitiated)
@@ -1235,9 +1305,10 @@ public final class DualOutputEngine: @unchecked Sendable {
 
     /// Runs optional on-demand live acoustic calibration while the engine is `.active`.
     /// Uses `/usr/bin/afplay` (separate PID -> not excluded by Process Tap) and opens the built-in
-    /// microphone ONLY for the brief measurement window (~5-6s), closing it unconditionally on completion.
+    /// microphone only during this measurement.
     public func runInteractiveAcousticCalibration(
         amplitude: Float = 0.30,
+        onProbeProgress: (@Sendable (Int, Int) -> Void)? = nil,
         completion: @escaping @Sendable (Result<AcousticCalibrationResult, Error>) -> Void
     ) {
         controlQueue.async { [weak self] in
@@ -1251,23 +1322,34 @@ public final class DualOutputEngine: @unchecked Sendable {
             let vf = self.volumeFollower
             self.stateLock.unlock()
 
-            guard curState == .active, let cfg else {
+            guard curState.canRequestAcousticCalibration, let cfg, let calibrationContext = self.rtContext else {
                 completion(.failure(AcousticCalibrationError.engineNotActive))
                 return
             }
-            let primaryMuted = vf?.isPrimaryMuted ?? false
-            let localMutedHW = vf?.isLocalMuted ?? false
-            let localOnly = cfg.zeroDelayLocalPassthrough == true
-            if localOnly || cfg.localMuted || localMutedHW || cfg.localGain < 0.05 || primaryMuted {
-                completion(.failure(AcousticCalibrationError.localMutedOrZeroGain))
+            do {
+                try CalibrationReadiness.checkOutputLevels(vf?.currentSnapshot(),
+                    localMuted: cfg.zeroDelayLocalPassthrough == true || cfg.localMuted, localGain: cfg.localGain)
+            } catch {
+                completion(.failure(error))
                 return
             }
 
+            if let vf {
+                self.onLog?(String(format: "Calibration start: HomePod %.0f%%, Mac %.0f%%, local gain %.0f%%, base %.2f ms, trim %+.2f ms",
+                                   Double(vf.currentPrimaryVolume) * 100, Double(vf.currentLocalVolume) * 100,
+                                   Double(cfg.localGain) * 100, cfg.initialDelayMs, cfg.manualTrimMs))
+            }
             let measuredHomePodID = self.homepodDeviceID
+            let largestProbe = AcousticCalibrator.secondProbeMs + AcousticCalibrator.confirmationStepMs
+            guard Self.isDelayRealizable(mode: cfg.mode, sampleRate: calibrationContext.sampleRate,
+                                         signedDelayMs: cfg.initialDelayMs + cfg.manualTrimMs + largestProbe) else {
+                completion(.failure(AcousticCalibrationError.delayOutOfRange))
+                return
+            }
             let measuredLocalID = self.localDeviceID
             let initialHomePodFormat = OutputFormatSignature.read(measuredHomePodID)
             let initialLocalFormat = OutputFormatSignature.read(measuredLocalID)
-            let initialLatency = Self.calibrationLatencySignature(homepod: measuredHomePodID, local: measuredLocalID)
+            self.measurementLatency = nil
             self.pendingLatencyReconcile = false
             let actions = self.mutateStateMachine { $0.handle(.calibrationRequested) }
             guard !actions.isEmpty else {
@@ -1289,34 +1371,75 @@ public final class DualOutputEngine: @unchecked Sendable {
                     return
                 }
                 do {
-                    // Wait briefly for tap producer + ring PI loop to reach steady state before measuring
-                    // (prevents biasing calibration if invoked immediately after AudioDeviceStart).
-                    let settleDeadline = ProcessInfo.processInfo.systemUptime + 3.0
-                    var settled = false
+                    if self.calibrationCancelled.load(ordering: .acquiring) { throw AcousticCalibrationError.cancelled }
+                    let initial = CalibrationReadiness.Sample(calibrationContext)
+                    let initialActivity = calibrationContext.calibrationActiveFrames.load(ordering: .relaxed)
+                    let clock = try AcousticCalibrator.startCalibrationClock()
+                    defer {
+                        AcousticCalibrator.terminateAndReap(clock.player)
+                        try? FileManager.default.removeItem(at: clock.file)
+                    }
+                    let settleDeadline = ProcessInfo.processInfo.systemUptime + 8.0
+                    let ringTarget = Self.minimumLocalDelayMs(mode: mode, sampleRate: calibrationContext.sampleRate)
+                    let maxBlockFrames = max(calibrationContext.producerFrameLimit, calibrationContext.consumerFrameLimit)
+                    let maxGap = max(0.2, 2 * Double(maxBlockFrames) / calibrationContext.sampleRate)
+                    var needsPrime = mode == .p1DecoupledRing
+                    var readiness = CalibrationReadiness()
+                    var settled: CalibrationReadiness.Sample?
                     while ProcessInfo.processInfo.systemUptime < settleDeadline {
                         if self.calibrationCancelled.load(ordering: .acquiring) || !self.sessionEpoch.matches(session)
                             || !self.pipelineEpoch.matches(pipeline) || !self.calibrationEpoch.matches(measurement)
                             || self.stopRequested.load(ordering: .acquiring) {
                             throw AcousticCalibrationError.cancelled
                         }
-                        let snap = self.telemetrySnapshot()
-                        let producerReady = snap.tapCallbacks >= 15
-                        let expectedRingMs = Self.minimumLocalDelayMs(mode: mode, sampleRate: snap.sampleRate)
-                        let ringReady = (mode != .p1DecoupledRing)
-                            || (snap.ringFillMs > 0.0 && abs(snap.ringFillMs - expectedRingMs) < 0.75)
-                        if producerReady && ringReady {
-                            settled = true
+                        guard clock.player.isRunning else {
+                            throw AcousticCalibrationError.chirpPlaybackFailed("Calibration audio stream exited during startup")
+                        }
+                        let snap = CalibrationReadiness.Sample(calibrationContext)
+                        guard calibrationContext.calibrationActiveFrames.load(ordering: .relaxed) == initialActivity else {
+                            throw AcousticCalibrationError.otherAudioPlaying
+                        }
+                        if needsPrime, snap.produced > initial.produced {
+                            calibrationContext.prepareRingForCalibration.store(true, ordering: .releasing)
+                            needsPrime = false
+                        }
+                        if readiness.observe(snap, at: ProcessInfo.processInfo.systemUptime, ringTargetMs: ringTarget, maxCallbackGap: maxGap) {
+                            settled = snap
                             break
                         }
                         Thread.sleep(forTimeInterval: 0.05)
                     }
 
-                    guard settled else {
-                        throw AcousticCalibrationError.inconsistentMeasurements("Audio pipeline did not reach a stable measurement state")
+                    guard let settled else {
+                        let end = CalibrationReadiness.Sample(calibrationContext)
+                        self.onLog?(String(format: "Calibration readiness: producer +%llu, output +%llu, ring %.2f ms (target %.2f ms)",
+                                           end.produced &- initial.produced, end.outputs &- initial.outputs, end.ringFillMs, ringTarget))
+                        throw end.produced == initial.produced ? AcousticCalibrationError.pipelineNoInput : .pipelineNotReady
                     }
-                    let result = try AcousticCalibrator.runLiveTwoOffsetCalibration(
+                    // Starting an idle AirPlay stream can change its latency. Bind the
+                    // measurement to the running route before the first acoustic probe.
+                    let initialLatency = try self.controlQueue.sync {
+                        guard self.calibrationEpoch.matches(measurement), self.pipelineEpoch.matches(pipeline),
+                              self.sessionEpoch.matches(session), !self.calibrationCancelled.load(ordering: .acquiring)
+                        else { throw AcousticCalibrationError.cancelled }
+                        let latency = Self.calibrationLatencySignature(homepod: measuredHomePodID, local: measuredLocalID)
+                        self.measurementLatency = latency
+                        return latency
+                    }
+                    let result = try AcousticCalibrator.runLiveCalibration(
                         currentBaseDelayMs: startBaseDelay,
                         amplitude: amplitude,
+                        capturedSignalCount: { calibrationContext.calibrationActiveFrames.load(ordering: .relaxed) },
+                        maximumSignalCountPerBurst: CalibrationTapWindow.maximumBurstFrames(
+                            sampleRate: calibrationContext.sampleRate, blockFrames: calibrationContext.producerFrameLimit),
+                        probeIsApplied: { offset in
+                            Self.probeDelayIsApplied(offset, config: cfg, ctx: calibrationContext)
+                        },
+                        canApplyProbe: { offset in
+                            Self.isDelayRealizable(mode: mode, sampleRate: calibrationContext.sampleRate,
+                                                  signedDelayMs: startBaseDelay + startTrim + offset)
+                        },
+                        onProbeProgress: onProbeProgress,
                         isCancelled: { [weak self] in
                             guard let self else { return true }
                             return self.calibrationCancelled.load(ordering: .acquiring)
@@ -1337,21 +1460,10 @@ public final class DualOutputEngine: @unchecked Sendable {
                     guard finalBase.isFinite, abs(finalBase) <= 3000,
                           Self.isDelayRealizable(mode: mode, sampleRate: self.telemetrySnapshot().sampleRate,
                                                  signedDelayMs: finalBase + startTrim) else {
-                        throw AcousticCalibrationError.inconsistentMeasurements("Measured delay is outside this route's realizable range")
+                        throw AcousticCalibrationError.delayOutOfRange
                     }
-                    let calibratedResult = AcousticCalibrationResult(
-                        previousBaseDelayMs: result.previousBaseDelayMs,
-                        newBaseDelayMs: finalBase,
-                        residualErrorMs: result.residualErrorMs,
-                        suggestedDeltaMs: result.suggestedDeltaMs,
-                        consistencyErrorMs: result.consistencyErrorMs,
-                        validBurstsOffset1: result.validBurstsOffset1,
-                        validBurstsOffset2: result.validBurstsOffset2,
-                        medianDeltaOffset1Ms: result.medianDeltaOffset1Ms,
-                        medianDeltaOffset2Ms: result.medianDeltaOffset2Ms
-                    )
 
-                    self.controlQueue.async { [weak self] in
+                    self.controlQueue.sync { [weak self] in
                         guard let self else {
                             completion(.failure(AcousticCalibrationError.cancelled))
                             return
@@ -1379,6 +1491,13 @@ public final class DualOutputEngine: @unchecked Sendable {
                             completion(.failure(AcousticCalibrationError.cancelled))
                             return
                         }
+                        let end = CalibrationReadiness.Sample(calibrationContext)
+                        guard end.produced > settled.produced, end.outputs > settled.outputs,
+                              end.underruns == settled.underruns, end.overruns == settled.overruns else {
+                            self.finishCancelledCalibrationIfCurrent(measurement: measurement, pipeline: pipeline, session: session)
+                            completion(.failure(AcousticCalibrationError.audioInterrupted))
+                            return
+                        }
                         let snapshot = HALProber.snapshot(outputsOnly: true)
                         guard let hp = snapshot.devices.first(where: { $0.uid == activeCfg.homepodUID && $0.isAlive }),
                               let local = snapshot.devices.first(where: { $0.uid == activeCfg.localUID && $0.isAlive }),
@@ -1388,7 +1507,7 @@ public final class DualOutputEngine: @unchecked Sendable {
                               OutputFormatSignature.read(local.objectID) == initialLocalFormat,
                               Self.calibrationLatencySignature(homepod: hp.objectID, local: local.objectID) == initialLatency else {
                             self.finishCancelledCalibrationIfCurrent(measurement: measurement, pipeline: pipeline, session: session)
-                            completion(.failure(AcousticCalibrationError.inconsistentMeasurements("Output route changed during calibration")))
+                            completion(.failure(AcousticCalibrationError.routeChanged))
                             return
                         }
                         let (_, halBase) = Self.computeAutoAlignment(mode: activeCfg.mode, homepod: hp,
@@ -1398,13 +1517,14 @@ public final class DualOutputEngine: @unchecked Sendable {
                         self.cachedHomePodStreamLat = hp.primaryOutputStreamLatency ?? 0
                         self.stateLock.unlock()
 
+                        self.pendingLatencyReconcile = false
                         let finActions = self.mutateStateMachine { $0.handle(.calibrationFinished(offsetMs: finalBase)) }
                         self.executeActions(finActions)
                         guard self.currentState == .active, self.currentCalibratedHALOffsetMs != nil else {
-                            completion(.failure(AcousticCalibrationError.inconsistentMeasurements("Calibrated delay was rejected by the active route")))
+                            completion(.failure(AcousticCalibrationError.delayOutOfRange))
                             return
                         }
-                        completion(.success(calibratedResult))
+                        completion(.success(result))
                     }
                 } catch {
                     self.controlQueue.async { [weak self] in
@@ -1686,6 +1806,19 @@ public final class DualOutputEngine: @unchecked Sendable {
         }
         return splitSignedDelay(mode: config.mode,
                                 signedDelayMs: config.initialDelayMs + config.manualTrimMs + probeOffsetMs)
+    }
+
+    static func probeDelayIsApplied(_ offset: Double, config: DualOutputConfig, ctx: RTContext) -> Bool {
+        let target = playbackDelayTargets(config: config, sampleRate: ctx.sampleRate, probeOffsetMs: offset)
+        let ringMs = minimumLocalDelayMs(mode: config.mode, sampleRate: ctx.sampleRate)
+        let samplesPerMs = ctx.sampleRate / 1000
+        func reached(_ line: FractionalDelayLine?, expectedMs: Double) -> Bool {
+            guard let line else { return expectedMs == 0 }
+            let expected = expectedMs * samplesPerMs
+            return abs(line.targetDelaySamples - expected) <= 1 && abs(line.activeDelaySamples - expected) <= 1
+        }
+        return reached(ctx.delayLineLocal, expectedMs: max(0, target.localMs - ringMs))
+            && reached(ctx.delayLineHomePod, expectedMs: target.homepodMs)
     }
 
     private func applyDelayTargets(cfg: DualOutputConfig, ctx: RTContext, sampleRate: Double) {
@@ -2370,7 +2503,10 @@ public final class DualOutputEngine: @unchecked Sendable {
             if event.selectors.contains(where: { latencySelectors.contains($0) }) {
                 if curState == .calibrating {
                     self.pendingLatencyReconcile = true
-                    self.cancelAcousticCalibration()
+                    if let baseline = self.measurementLatency, let hpID, let localID,
+                       Self.calibrationLatencySignature(homepod: hpID, local: localID) != baseline {
+                        self.cancelAcousticCalibration()
+                    }
                 } else {
                     self.refreshAlignmentFromHAL(preserveAcousticOffset: true)
                 }
@@ -2684,9 +2820,13 @@ public final class DualOutputEngine: @unchecked Sendable {
 
     private static func calibrationLatencySignature(homepod: AudioDeviceID, local: AudioDeviceID) -> [UInt32?] {
         [homepod, local].flatMap { device in
-            [HALProber.getUInt32(device, selector: kAudioDevicePropertyLatency, scope: kAudioDevicePropertyScopeOutput).0,
-             HALProber.getUInt32(device, selector: kAudioDevicePropertySafetyOffset, scope: kAudioDevicePropertyScopeOutput).0,
-             HALProber.primaryOutputStreamLatency(device)]
+            let streams = HALProber.probeStreams(device, scope: kAudioDevicePropertyScopeOutput)
+            let latency: [UInt32?] = [
+                HALProber.getUInt32(device, selector: kAudioDevicePropertyLatency, scope: kAudioDevicePropertyScopeOutput).0,
+                HALProber.getUInt32(device, selector: kAudioDevicePropertySafetyOffset, scope: kAudioDevicePropertyScopeOutput).0,
+                HALProber.primaryOutputStreamLatency(from: streams),
+            ]
+            return latency + streams.map { $0.isActive.map { $0 ? 1 : 0 } }
         }
     }
 

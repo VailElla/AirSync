@@ -2,9 +2,10 @@
 
 ## PR #1 revision boundary
 
-The measurements below were already present at review baseline `f04cb8cb53035995ec64c7791c2d2a0699d41c4a`. They are retained as a historical record, **not acceptance results for the repaired revision**. Current changes and revision-specific CI evidence are documented in [PR1_AUDIT.md](PR1_AUDIT.md). The present review runs on Linux plus GitHub macOS CI and has no callable physical Mac/HomePod execution channel.
+The measurements below belong to baseline `f04cb8cb53035995ec64c7791c2d2a0699d41c4a`. The PR #1 review ran on Linux and GitHub macOS CI without a physical Mac/HomePod execution channel. [PR1_AUDIT.md](PR1_AUDIT.md) records the changes and revision-specific CI evidence.
 
-The old soak tool used one +80 ms offset. An unsigned peak gap cannot uniquely determine signed alignment (`abs(error + 80)` aliases different errors), and the old telemetry gate did not establish complete continuous coverage. Consequently, the historical acoustic residual, drift and latency summaries below require revalidation even for their original recordings; their original `PASS` labels describe the original report, not the current review's conclusion. The ambiguity also affects inferred speaker labels and extra HomePod latency. Intermittent acoustic bursts cannot prove a continuous error bound between checkpoints. Raw evidence is preserved without alteration. The replacement tool requires three confirmed offsets, complete raw trials and fresh continuous telemetry, and fails with a nonzero exit status when evidence is incomplete.
+The old soak used one +80 ms offset. Different signed errors produce the same `abs(error + 80)`, leaving speaker labels and inferred extra HomePod latency ambiguous. Acoustic bursts and incomplete telemetry cannot establish continuous alignment. The original residual, drift and latency summaries require revalidation even on those recordings. Their `PASS` labels describe the historical report. The replacement tool requires three confirmed offsets, complete raw trials and fresh continuous telemetry; incomplete evidence yields a nonzero exit. The raw data is preserved.
+
 
 **Current-revision physical routing, acoustic accuracy, native-path quality, actual callback performance, reconnect and sleep/wake: `NOT_VERIFIED`.** macOS compilation and simulation do not substitute for these checks.
 

@@ -102,6 +102,23 @@ public final class SPSCRingBuffer: @unchecked Sendable {
             return w >= r ? Int(w - r) : 0
         }
 
+        /// Consumer only. Refill from unread audio after a gap. Use one stamped write
+        /// so a concurrent producer block cannot shift the new cursor by a whole block.
+        func resumeAtTarget(_ target: Int, now: Double, sampleRate: Double, blockFrames: Int) -> Bool {
+            guard let (end, time) = ring.latestStampedWrite() else { return false }
+            let phase = (now - time) * sampleRate
+            guard phase.isFinite, abs(phase) < Double(target) else { return false }
+            let keep = Int((Double(target) - phase).rounded())
+            guard keep >= blockFrames + 3, end >= UInt64(keep) else { return false }
+            let next = end - UInt64(keep)
+            let current = readPos.load(ordering: .relaxed)
+            guard next > current || (next == current && fracPos == 0) else { return false }
+            fracPos = 0
+            fracPosBits.store(Double(0).bitPattern, ordering: .relaxed)
+            readPos.store(next, ordering: .releasing)
+            return true
+        }
+
         /// Repositions this reader to trail the writer by `targetFillFrames` (capped to capacity).
         /// Call from consumer thread (or when consumer is stopped).
         public func reset(targetFillFrames: Int) {

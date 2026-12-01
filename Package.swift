@@ -14,8 +14,10 @@ let package = Package(
         .executable(name: "AirSyncMenuBar", targets: ["AirSyncMenuBar"]),
     ],
     targets: [
+        .target(name: "AirSyncRouteReader", linkerSettings: [.linkedFramework("AVFoundation")]),
         .target(
             name: "AirSyncCore",
+            dependencies: ["AirSyncRouteReader"],
             path: "Sources/AirSyncCore",
             linkerSettings: [
                 .linkedFramework("CoreAudio"),
@@ -23,7 +25,6 @@ let package = Package(
                 .linkedFramework("AVFoundation"),
                 .linkedFramework("Accelerate"),
                 .linkedFramework("Network"),
-                .linkedFramework("ApplicationServices"),
                 .linkedFramework("AppKit"),
             ]
         ),

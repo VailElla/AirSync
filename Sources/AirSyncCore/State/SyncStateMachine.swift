@@ -12,6 +12,10 @@ public enum SyncState: Equatable, Sendable {
     case sleeping
     case tccDenied
     case error(String)
+
+    /// Silence alone can put an otherwise live pipeline into tccDenied. An explicit
+    /// test sound can distinguish a quiet room from unavailable system audio.
+    public var canRequestAcousticCalibration: Bool { self == .active || self == .tccDenied }
 }
 
 public enum SyncEvent: Equatable, Sendable {
@@ -231,7 +235,7 @@ public struct SyncStateMachine: Sendable {
             ]
 
         case .calibrationRequested:
-            guard state == .active else { return [] }
+            guard state.canRequestAcousticCalibration else { return [] }
             state = .calibrating
             return [.runAcousticCalibration]
 

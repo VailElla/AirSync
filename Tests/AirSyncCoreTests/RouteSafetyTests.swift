@@ -1,4 +1,3 @@
-import ApplicationServices
 import Foundation
 import XCTest
 @testable import AirSyncCore
@@ -96,47 +95,6 @@ final class RouteSafetyTests: XCTestCase {
         XCTAssertNil(other)
     }
 
-    func testExpiredStageDoesNotMakeFinalConfirmationCall() {
-        var time = 0.0
-        let stage = RouteSwitchStage(timeout: 0.5, now: { time }, sleep: { time += $0 })
-        var callsAfterDeadline = 0
-        XCTAssertNil(stage.selectOutput(searchFor: 0.1, press: { true }, confirmedUID: {
-            if time >= 0.5 { callsAfterDeadline += 1; return "too-late" }
-            return nil
-        }))
-        XCTAssertEqual(callsAfterDeadline, 0)
-    }
-
-    func testIndeterminateNativeActionIsNeverPressedTwice() {
-        var time = 0.0
-        let stage = RouteSwitchStage(timeout: 1, now: { time }, sleep: { time += $0 })
-        var writes = 0
-        XCTAssertNil(stage.selectOutput(searchFor: 0.3, press: {
-            writes += 1
-            return AirPlayRouteSwitcher.selectionMayHaveExecuted(.cannotComplete)
-        }, confirmedUID: { nil }))
-        XCTAssertEqual(writes, 1)
-        XCTAssertFalse(AirPlayRouteSwitcher.selectionMayHaveExecuted(.actionUnsupported))
-        XCTAssertFalse(AirPlayRouteSwitcher.selectionMayHaveExecuted(.attributeUnsupported))
-    }
-
-    func testConfirmationRequiresConsecutiveCurrentUIDSamples() {
-        var confirmation = RouteConfirmation()
-        XCTAssertNil(confirmation.observe("first"))
-        XCTAssertNil(confirmation.observe("second"))
-        XCTAssertNil(confirmation.observe(nil))
-        XCTAssertNil(confirmation.observe("second"))
-        XCTAssertEqual(confirmation.observe("second"), "second")
-    }
-
-    func testAnotherSelectedReceiverInvalidatesAStableGenericHALUID() {
-        var confirmation = RouteConfirmation()
-        XCTAssertNil(confirmation.observe("generic-airplay"))
-        XCTAssertNil(confirmation.observe("generic-airplay", otherReceiverSelected: true))
-        XCTAssertNil(confirmation.observe("generic-airplay"))
-        XCTAssertEqual(confirmation.observe("generic-airplay"), "generic-airplay")
-    }
-
     func testNewRequestCancelsOldAndOldCompletionCannotClearNew() {
         let requests = RouteSwitchRequests()
         let old = RouteSwitchCancellation()
@@ -152,75 +110,47 @@ final class RouteSafetyTests: XCTestCase {
         XCTAssertFalse(newest.isCancelled)
     }
 
-    func testDismissedPickerRecoveryNavigatesWithoutRepeatingReceiverSelection() {
-        let barrier = RouteSelectionBarrier<String>()
-        barrier.record("selected-homepod")
-        var receiverWrites = 1 // Original accepted AX selection.
-        var navigationCount = 0
-        var visibleSelectedReceiver: String? = nil
-        let recovered = barrier.recover(directRead: { _ in false }, reopenAndRead: { requested in
-            navigationCount += 1
-            visibleSelectedReceiver = "selected-homepod"
-            return visibleSelectedReceiver == requested
-        })
-        XCTAssertTrue(recovered)
-        XCTAssertEqual(navigationCount, 1)
-        XCTAssertEqual(receiverWrites, 1) // Opening the picker did not click a receiver again.
-        if !barrier.blocksSelection { receiverWrites += 1 } // A new, subsequent user request.
-        XCTAssertEqual(receiverWrites, 2)
-    }
-
-    func testCancelledRequestDoesNotReopenDismissedSystemUI() {
-        let barrier = RouteSelectionBarrier<String>()
-        barrier.record("homepod")
-        XCTAssertFalse(barrier.recover(allowNavigation: false, directRead: { _ in false }, reopenAndRead: { _ in
-            XCTFail("A cancelled request must not open the output picker again")
-            return true
-        }))
-        XCTAssertTrue(barrier.blocksSelection)
-    }
-
-    func testNewRequestCancelledWhileDrainingCannotNavigateOrClearBarrier() {
-        let barrier = RouteSelectionBarrier<String>()
-        let cancellation = RouteSwitchCancellation()
-        barrier.record("pending-homepod")
-        XCTAssertFalse(barrier.recover(isCancelled: { cancellation.isCancelled }, directRead: { _ in
-            cancellation.cancel()
-            return false
-        }, reopenAndRead: { _ in
-            XCTFail("Cancellation during the initial read must prevent opening Control Center")
-            return true
-        }))
-        XCTAssertTrue(barrier.blocksSelection)
-        XCTAssertEqual(barrier.pending, "pending-homepod")
-    }
-
-    func testWrongOrUnavailableReceiverKeepsTheNativeWriteBarrierClosed() {
-        let barrier = RouteSelectionBarrier<String>()
-        barrier.record("requested-homepod")
-        var navigationCount = 0
-        for visibleReceiver in [nil, "other-homepod"] as [String?] {
-            XCTAssertFalse(barrier.recover(directRead: { _ in false }, reopenAndRead: { requested in
-                navigationCount += 1
-                return visibleReceiver == requested
-            }))
-            XCTAssertTrue(barrier.blocksSelection)
-            XCTAssertEqual(barrier.pending, "requested-homepod")
+    func testCurrentReceiverNeedsExplicitConfirmationForGenericOutput() {
+        let hp = homePod()
+        let target = AirPlayRouteTarget(device: hp, discoveredDevices: [hp])
+        for label in ["AirPlay", "HomePod", ""] {
+            XCTAssertFalse(AirPlayRouteSwitcher.canConfirmOutput(named: label, target: target, userConfirmed: false))
+            XCTAssertTrue(AirPlayRouteSwitcher.canConfirmOutput(named: label, target: target, userConfirmed: true))
         }
-        XCTAssertEqual(navigationCount, 2)
-        XCTAssertTrue(barrier.recover(directRead: { $0 == "requested-homepod" }, reopenAndRead: { _ in
-            XCTFail("An already observed settled route needs no UI navigation")
-            return false
-        }))
-        XCTAssertFalse(barrier.blocksSelection)
+        XCTAssertTrue(AirPlayRouteSwitcher.canConfirmOutput(named: hp.name, target: target, userConfirmed: false))
+        XCTAssertFalse(AirPlayRouteSwitcher.canConfirmOutput(named: "Other Room", target: target, userConfirmed: true))
+        let ambiguous = AirPlayRouteTarget(device: hp, discoveredDevices: [hp, homePod(id: "EE:22")])
+        XCTAssertFalse(AirPlayRouteSwitcher.canConfirmOutput(named: "AirPlay", target: ambiguous, userConfirmed: true))
     }
 
-    func testMixedAndFractionalAXValuesNeverProveSelection() {
-        XCTAssertEqual(AirPlayRouteSwitcher.exactSelectionState(NSNumber(value: true)), true)
-        XCTAssertEqual(AirPlayRouteSwitcher.exactSelectionState(NSNumber(value: false)), false)
-        for value in [2.0, 1.5, -1.0, Double.nan, Double.infinity] {
-            XCTAssertNil(AirPlayRouteSwitcher.exactSelectionState(NSNumber(value: value)))
+    func testGenericCurrentOutputStartsUnboundWithoutLookingUpANamedProfile() {
+        let hp = homePod()
+        let target = AirPlayRouteTarget(device: hp, discoveredDevices: [hp])
+        for ids in [nil, [], ["uncomparable-uuid"], ["00:00:00:00:00:01"],
+                    ["AA:BB:CC:DD:EE:01", "AA:BB:CC:DD:EE:02"]] as [[String]?] {
+            XCTAssertEqual(AirPlayRouteSwitcher.classifyCurrentOutput(uid: "system", name: "AirPlay",
+                systemReceiverIDs: ids, target: target, userConfirmed: false, followSystem: true),
+                .currentSystemAirPlay(deviceUID: "system"))
+            XCTAssertNil(AirPlayRouteSwitcher.classifyCurrentOutput(uid: "system", name: "AirPlay",
+                systemReceiverIDs: ids, target: target, userConfirmed: false, followSystem: false))
         }
+        XCTAssertEqual(AirPlayRouteSwitcher.classifyCurrentOutput(uid: "system", name: "AirPlay", systemReceiverIDs: nil,
+            target: nil, userConfirmed: false, followSystem: true), .currentSystemAirPlay(deviceUID: "system"))
+    }
+
+    func testSystemAudioReceiverIdentityMustMatchLivePhysicalTarget() {
+        let hp = homePod()
+        let target = AirPlayRouteTarget(device: hp, discoveredDevices: [hp])
+        XCTAssertEqual(AirPlayRouteSwitcher.classifyCurrentOutput(uid: "system", name: "AirPlay",
+            systemReceiverIDs: ["AA-BB-CC-DD-EE-01"], target: target, userConfirmed: false, followSystem: true),
+            .identifiedSystemReceiver(deviceUID: "system"))
+        // A contradictory physical ID beats a matching display name or a manual attestation.
+        XCTAssertNil(AirPlayRouteSwitcher.classifyCurrentOutput(uid: "system", name: hp.name,
+            systemReceiverIDs: ["aa:bb:cc:dd:ee:02"], target: target, userConfirmed: true, followSystem: false))
+        let absent = AirPlayRouteTarget(device: hp, discoveredDevices: [])
+        XCTAssertEqual(AirPlayRouteSwitcher.classifyCurrentOutput(uid: "system", name: hp.name,
+            systemReceiverIDs: ["aa:bb:cc:dd:ee:01"], target: absent, userConfirmed: false, followSystem: true),
+            .currentSystemAirPlay(deviceUID: "system"))
     }
 
     func testInvalidTimeoutCannotRunAnyOperation() {

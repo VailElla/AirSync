@@ -15,6 +15,7 @@ func printUsage() {
       --homepod-device-id <ID>        Required Bonjour HomePod device ID (use --list-homepods)
       --homepod-uid <UID>             Optional additional HAL UID constraint after native confirmation
       --list-homepods                 Discover HomePods for 4 seconds and print IDs; no route/audio changes
+      --confirm-current-homepod       I have selected the specified physical HomePod in Control Center
       --verify-homepod                Confirm the currently selected receiver without switching it, then exit
       --local-uid <UID>               Override local speaker UID (default: BuiltInSpeakerDevice)
       --delay-ms <auto|NUMBER>        Local delay in ms (default: auto from HAL non-overlapping estimate)
@@ -24,7 +25,8 @@ func printUsage() {
       --duration <SECONDS>            Auto-stop after N seconds (default: run until Ctrl-C)
       --status-interval <SECONDS>     Telemetry log interval (default: 1.0)
       --telemetry-jsonl <PATH>        Write structured JSONL telemetry ticks to file
-      --calibrate                     Run one-shot mic calibration; failure returns nonzero
+      --calibrate                     Run one-shot mic calibration. Pause other audio first.
+                                      Both speakers must be audible. Failure returns nonzero.
       --probe-offsets-ms <80,120,160>  SIGUSR1 cycles probe trims; SIGUSR2 restores base (default: 80)
       --simulation-jitter <MODE>      bipolar (default) or legacy for historical benchmark replay
       --simulate-60m [--json-out P]   Run accelerated 60-min independent-clock + jitter + reconnect simulation
@@ -46,7 +48,7 @@ func argVal(_ flag: String) -> String? {
 let valueOptions: Set<String> = ["--mode", "--homepod-device-id", "--homepod-uid", "--local-uid", "--delay-ms", "--trim-ms",
                                "--gain", "--duration", "--status-interval", "--telemetry-jsonl", "--json-out",
                                "--probe-offsets-ms", "--simulation-jitter"]
-let switches: Set<String> = ["--no-follow-volume", "--calibrate", "--simulate-60m", "--list-homepods", "--verify-homepod"]
+let switches: Set<String> = ["--no-follow-volume", "--calibrate", "--simulate-60m", "--list-homepods", "--verify-homepod", "--confirm-current-homepod"]
 var seenOptions: Set<String> = []
 var optionIndex = 0
 while optionIndex < args.count {
@@ -310,6 +312,14 @@ if !listingReceivers && (requestedReceiverID?.isEmpty ?? true) {
     activeSignalSources.forEach { $0.cancel() }
     exit(2)
 }
+let routeProofMonitor = makeRouteProofMonitor(engine: engine,
+    cancellation: routeCancellation, stopFlag: stopFlag, stopSema: stopSema)
+if !listingReceivers && !routeProofMonitor.startWatchingSystem() {
+    fputs("ERROR: Cannot monitor native route identity changes; receiver verification aborted.\n", stderr)
+    receiverBrowser.stop()
+    activeSignalSources.forEach { $0.cancel() }
+    exit(1)
+}
 print("[airsync] Discovering Bonjour HomePod identities (4-second bounded read)...")
 let discoveredReceivers = await discoverReceivers(browser: receiverBrowser, cancellation: routeCancellation)
 if routeCancellation.isCancelled || stopFlag.isStopped {
@@ -334,39 +344,30 @@ guard matchingReceivers.count == 1, let receiver = matchingReceivers.first else 
     activeSignalSources.forEach { $0.cancel() }
     exit(1)
 }
-let routeProofFence = ReceiverProofFence()
-let routeProofMonitor = makeRouteProofMonitor(fence: routeProofFence, engine: engine,
-    cancellation: routeCancellation, stopFlag: stopFlag, stopSema: stopSema)
-guard routeProofMonitor.startWatchingSystem() else {
-    fputs("ERROR: Cannot monitor native route identity changes; receiver verification aborted.\n", stderr)
-    receiverBrowser.stop()
-    activeSignalSources.forEach { $0.cancel() }
-    exit(1)
-}
 let target = AirPlayRouteTarget(device: receiver, preferredHALUID: argVal("--homepod-uid"),
                                discoveredDevices: discoveredReceivers,
                                liveDevices: { receiverBrowser.currentDevices })
-print("[airsync] Confirming HomePod \(receiver.name) (deviceID=\(receiver.deviceID ?? "")) in the native output picker...")
+print("[airsync] Checking the current system output for \(receiver.name)…")
 let verifyOnly = args.contains("--verify-homepod")
-let routeResult: AirPlayRouteSwitchResult
-if verifyOnly {
-    routeResult = await AirPlayRouteSwitcher.confirmHomePod(target: target, cancellation: routeCancellation)
-} else {
-    routeResult = await AirPlayRouteSwitcher.switchToHomePod(target: target, cancellation: routeCancellation,
-                                                            onLog: makeLogCallback())
+let routeResult = await AirPlayRouteSwitcher.confirmHomePod(target: target, cancellation: routeCancellation,
+    userConfirmed: args.contains("--confirm-current-homepod"))
+let routeConfirmation: String
+switch routeResult {
+case .identifiedSystemReceiver: routeConfirmation = "bonjourAndSystemReceiverID"
+case .manuallyConfirmed: routeConfirmation = "bonjourAndUserConfirmation"
+default: routeConfirmation = "bonjourAndNamedHALOutput"
 }
 guard let confirmedUID = routeResult.activeDeviceUID,
       argVal("--homepod-uid").map({ $0 == confirmedUID }) ?? true,
       !stopFlag.isStopped, !routeCancellation.isCancelled,
       receiverProofIsValid(receiver, devices: receiverBrowser.currentDevices) else {
-    fputs("ERROR: Selected HomePod was not verified with Bonjour identity, native picker selection and live HAL output: \(routeResult).\n", stderr)
+    fputs("ERROR: Select the named HomePod in Control Center → Sound, then pass --confirm-current-homepod if the output is generically labeled AirPlay. Route check: \(routeResult).\n", stderr)
     routeCancellation.cancel()
     receiverBrowser.stop()
     activeSignalSources.forEach { $0.cancel() }
     exit(stopFlag.isStopped ? 130 : 1)
 }
-routeProofFence.arm()
-print("[airsync] Verified receiver: deviceID=\(receiver.deviceID ?? "") name=\(receiver.name) HALUID=\(confirmedUID)")
+print("[airsync] Verified receiver: deviceID=\(receiver.deviceID ?? "") name=\(receiver.name) HALUID=\(confirmedUID) proof=\(routeConfirmation)")
 if verifyOnly {
     routeProofMonitor.stop()
     receiverBrowser.stop()
@@ -393,7 +394,7 @@ if let explicitLoc = argVal("--local-uid") {
 }
 
 guard let hp = homepodDev else {
-    fputs("ERROR: Selected AirPlay UID is not the live default output. Select the intended HomePod in System Settings / Control Center first.\n", stderr)
+    fputs("ERROR: Selected AirPlay UID is not the live default output. Select the intended HomePod in Control Center first.\n", stderr)
     exit(1)
 }
 guard let loc = localDev else {
@@ -469,17 +470,11 @@ final class ProbeOffsetSequence: @unchecked Sendable {
     }
 }
 
-final class ReceiverProofFence: Sendable {
-    private let armed = Atomic<Bool>(false)
-    func arm() { armed.store(true, ordering: .releasing) }
-    var isArmed: Bool { armed.load(ordering: .acquiring) }
-}
-
-nonisolated func makeRouteProofMonitor(fence: ReceiverProofFence, engine: DualOutputEngine,
+nonisolated func makeRouteProofMonitor(engine: DualOutputEngine,
                                        cancellation: RouteSwitchCancellation, stopFlag: AtomicStopFlag,
                                        stopSema: DispatchSemaphore) -> HALMonitor {
     HALMonitor { [weak engine] event in
-        guard fence.isArmed, !stopFlag.isStopped,
+        guard !stopFlag.isStopped,
               event.source == "Monitor:RegistrationFailed"
                 || event.selectors.contains(kAudioHardwarePropertyDefaultOutputDevice) else { return }
         cancellation.cancel()
@@ -637,10 +632,12 @@ nonisolated func makeCalibrationCallback(sema: DispatchSemaphore, stopFlag: Atom
     { res in
         switch res {
         case .success(let r):
-            print(String(
-                format: "[airsync] Acoustic calibration applied: residual=%+.2fms -> baseDelay=%.2fms (prev=%.2fms, stepErr=%.2fms, bursts=%d+%d)",
-                r.residualErrorMs, r.newBaseDelayMs, r.previousBaseDelayMs, r.consistencyErrorMs, r.validBurstsOffset1, r.validBurstsOffset2
-            ))
+            print(String(format: "[airsync] Acoustic calibration applied: residual=%+.2fms -> baseDelay=%.2fms (prev=%.2fms, spread=%.2fms)",
+                         r.residualErrorMs, r.newBaseDelayMs, r.previousBaseDelayMs, r.consistencyErrorMs))
+            for probe in r.probes ?? [] {
+                print(String(format: "[airsync] Probe %+.0fms: gap=%.2fms, agreeing bursts=%d/%d",
+                             probe.offsetMs, probe.gapMs, probe.supportingBursts, probe.attemptedBursts))
+            }
         case .failure(let err):
             if !(stopFlag.isStopped && (err as? AcousticCalibrationError).map({
                 if case .cancelled = $0 { return true }; return false
@@ -709,14 +706,14 @@ do {
 }
 
 if runCalibrateOnStart && !stopFlag.isStopped {
-    print("[airsync] Running optional live two-offset acoustic calibration (opens Built-in Mic briefly)...")
+    print("[airsync] Running optional live three-offset acoustic calibration (opens Built-in Mic briefly)...")
     fflush(stdout)
     let calSema = DispatchSemaphore(value: 0)
     engine.runInteractiveAcousticCalibration(amplitude: 0.30, completion: makeCalibrationCallback(sema: calSema, stopFlag: stopFlag))
-    if !(await CLIAsyncWait.signal(calSema, timeout: 30, cancellation: stopFlag)) && !stopFlag.isStopped {
+    if !(await CLIAsyncWait.signal(calSema, timeout: Double(AcousticCalibrator.interactiveTimeoutSeconds), cancellation: stopFlag)) && !stopFlag.isStopped {
         engine.cancelAcousticCalibration()
         stopFlag.markFailed()
-        fputs("ERROR: Calibration exceeded 30 seconds; cancellation requested.\n", stderr)
+        fputs("ERROR: Calibration exceeded \(AcousticCalibrator.interactiveTimeoutSeconds) seconds; cancellation requested.\n", stderr)
     }
     if stopFlag.hasFailed {
         activeSignalSources.forEach { $0.cancel() }
@@ -765,7 +762,7 @@ while !stopFlag.isStopped {
     if let fh = jsonlHandle {
         let tick = TelemetryTick(timestampISO8601: tickDateFmt.string(from: Date()), elapsedSec: elapsed,
                                  receiverDeviceID: receiver.deviceID ?? "", receiverName: receiver.name,
-                                 routeConfirmation: "bonjourAndNativePicker", telemetry: t)
+                                 routeConfirmation: routeConfirmation, telemetry: t)
         do {
             var line = try tickEncoder.encode(tick)
             line.append(0x0A)

@@ -98,7 +98,7 @@ Simultaneous silent HAL IOProcs were run for **12.0 seconds** on `AirPlay` (`4,5
 
 ### 3.1 P0 — System Multi-Output / Aggregate Device (`docs/evidence/m1-p0-matrix.json`, `REAL_DEVICE`)
 
-All 6 combinations (`isStacked: true` and `false`, BuiltIn vs AirPlay clock master, drift correction on/off) were created and started via public `AudioHardwareCreateAggregateDevice` + `AudioDeviceStart`:
+All six configurations in the table started through `AudioHardwareCreateAggregateDevice` and `AudioDeviceStart`.
 
 | Case | Create / Start | Output Channels & Buffers | Aggregate Stream Latencies | `VolumeScalar` | AirPlay During Run |
 |---|---|---|---|---|---|

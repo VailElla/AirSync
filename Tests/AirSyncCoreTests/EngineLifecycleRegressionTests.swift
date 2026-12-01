@@ -216,6 +216,96 @@ final class EngineLifecycleRegressionTests: XCTestCase {
         XCTAssertGreaterThan(runRingCallbackModel(producerFrames: 1024, consumerFrames: 512, producerPhaseFrames: 256), 0)
     }
 
+    func testCalibrationRefillsLowRingAndRecoversFromProducerGap() throws {
+        let ctx = RTContext(sampleRate: 48_000, initialLocalDelayFrames: 1200,
+                            initialHomePodDelayFrames: 0, localGain: 1, localMuted: false,
+                            useDecoupledRing: true, useP2: false)
+        let ring = try XCTUnwrap(ctx.ring)
+        let reader = try XCTUnwrap(ctx.reader)
+        let client = Unmanaged.passUnretained(ctx).toOpaque()
+        let frames = 512
+        var output = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(mNumberChannels: 2,
+            mDataByteSize: UInt32(frames * 2 * MemoryLayout<Float>.size), mData: ctx.p2HomePodScratch))
+        var input = AudioBufferList(mNumberBuffers: 0, mBuffers: AudioBuffer())
+        var dummyIn = AudioTimeStamp()
+        var dummyOut = AudioTimeStamp()
+        var step = 0
+        func render(produce: Bool) {
+            step += 1
+            let seconds = 10 + Double(step * frames) / ctx.sampleRate
+            var stamp = AudioTimeStamp()
+            stamp.mFlags = .hostTimeValid
+            stamp.mHostTime = UInt64((seconds / ctx.ticksToSeconds(1)).rounded())
+            if produce {
+                ring.writeInterleaved(from: ctx.producerScratch, frameCount: frames, hostTimeSeconds: seconds)
+                ctx.recordTapPeak(0, frames: frames)
+            }
+            _ = p1RingConsumerIOProc(0, &stamp, &input, &dummyIn, &output, &dummyOut, client)
+        }
+        // At the next producer block the active consumer sees 835 frames (17.4 ms).
+        reader.reset(targetFillFrames: 835 - frames)
+        ctx.lastConsumerHostTime.store(1, ordering: .relaxed)
+        ctx.prepareRingForCalibration.store(true, ordering: .releasing)
+        render(produce: true)
+        XCTAssertTrue(ctx.waitingForRingRefill)
+        XCTAssertEqual(reader.availableIntegerFrames, 835, "Do not rewind into already played audio")
+        render(produce: true)
+        XCTAssertFalse(ctx.waitingForRingRefill)
+        XCTAssertEqual(CalibrationReadiness.Sample(ctx).ringFillMs, 25, accuracy: 0.01)
+        XCTAssertEqual(reader.underrunCount, 0)
+
+        for _ in 0..<12 { render(produce: false) }
+        XCTAssertTrue(ctx.waitingForRingRefill)
+        XCTAssertEqual(reader.underrunCount, 1, "One producer gap is one underrun")
+        for _ in 0..<6 { render(produce: true) }
+        XCTAssertFalse(ctx.waitingForRingRefill)
+        XCTAssertEqual(reader.underrunCount, 1)
+        XCTAssertEqual(CalibrationReadiness.Sample(ctx).ringFillMs, 25, accuracy: 0.01)
+    }
+
+    func testCalibrationReadinessRequiresFreshStableAudioAfterAnInterruption() {
+        let ctx = RTContext(sampleRate: 48_000, initialLocalDelayFrames: 1200, initialHomePodDelayFrames: 0,
+                            localGain: 1, localMuted: false, useDecoupledRing: true, useP2: false)
+        var readiness = CalibrationReadiness()
+        func observe(_ time: Double, fill: Double, produce: Bool = true) -> Bool {
+            ctx.lastFillFramesBits.store((fill * 48).bitPattern, ordering: .relaxed)
+            if produce { ctx.ring?.writeSilence(frameCount: 512) }
+            ctx.outputCallbacks.wrappingAdd(1, ordering: .relaxed)
+            return readiness.observe(.init(ctx), at: time, ringTargetMs: 25, maxCallbackGap: 0.2)
+        }
+        XCTAssertFalse(observe(0.0, fill: 17.4))
+        XCTAssertFalse(observe(0.1, fill: 25))
+        XCTAssertFalse(observe(0.2, fill: 25))
+        XCTAssertFalse(observe(0.3, fill: 17.4))
+        XCTAssertFalse(observe(0.4, fill: 25))
+        XCTAssertFalse(observe(0.5, fill: 25, produce: false))
+        XCTAssertFalse(observe(0.7, fill: 25, produce: false))
+        XCTAssertFalse(observe(0.8, fill: 25))
+        XCTAssertFalse(observe(0.9, fill: 25))
+        XCTAssertFalse(observe(1.0, fill: 25))
+        XCTAssertTrue(observe(1.1, fill: 25))
+    }
+
+    func testUserCanCalibrateSilentPipelineAndSeeTheSpecificFailure() {
+        var state = SyncStateMachine()
+        _ = state.handle(.userStart(homepodUID: "hp", localUID: "local", initialDefaultUID: "hp"))
+        _ = state.handle(.pipelineStarted)
+        _ = state.handle(.silentCallbacksThresholdReached)
+        XCTAssertEqual(state.state, .tccDenied)
+        XCTAssertEqual(state.handle(.calibrationRequested), [.runAcousticCalibration])
+        XCTAssertFalse(SyncState.idle.canRequestAcousticCalibration)
+        XCTAssertFalse(SyncState.reconnecting.canRequestAcousticCalibration)
+        let readinessError = AcousticCalibrationError.pipelineNotReady
+        let peakError = AcousticCalibrationError.insufficientDualPeaks(offset1Count: 0, offset2Count: 1)
+        XCTAssertTrue(readinessError.message(in: .zhHans).contains("尚未开始测量"))
+        for language in ResolvedLanguage.allCases {
+            XCTAssertNotEqual(readinessError.message(in: language), peakError.message(in: language))
+            if language != .en {
+                XCTAssertNotEqual(readinessError.message(in: language), readinessError.description)
+            }
+        }
+    }
+
     private func runRingCallbackModel(producerFrames: Int, consumerFrames: Int, producerPhaseFrames: Int) -> UInt64 {
         let sampleRate = 48_000.0
         let context = RTContext(sampleRate: sampleRate, initialLocalDelayFrames: 1200,

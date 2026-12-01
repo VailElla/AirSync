@@ -98,6 +98,11 @@ public enum L10nKey: Sendable {
     case disconnectHomePodHelp
     case connectHomePodAutoTakeoverFormat
     case waitingForHomePodTakeoverFormat
+    case checkingCurrentReceiverFormat
+    case modeAirPlayOnly
+    case confirmReceiverProfileFormat
+    case followingSystemAirPlay
+    case sessionCalibrationCompleteFormat
     case confirmSelectedHomePodFormat
     case cancelWaitingButton
     case accessibilityQuickSwitchButton
@@ -161,6 +166,35 @@ public enum L10nKey: Sendable {
     case calibrationCancelling
     case calibrationRequiresRunning
     case calibrationRunning
+    case calibrationProbeProgress
+    case calibrationReverseProgress
+    case calibrationProbeMissing
+    case calibrationAmbiguous
+    case calibrationProbeNotApplied
+    case calibrationPipelineNoInput
+    case calibrationPipelineNotReady
+    case calibrationAudioInterrupted
+    case calibrationSystemAudioMissing
+    case calibrationDelayOutOfRange
+    case calibrationRouteChanged
+    case calibrationMuted
+    case calibrationLowVolume
+    case calibrationOtherAudio
+    case calibrationWeakTestSound
+    case calibrationPreparationHint
+    case calibrationMicPermission
+    case calibrationMicMissing
+    case calibrationMicStartFailed
+    case calibrationMicStopFailed
+    case calibrationPlaybackFailed
+    case calibrationPlayerExited
+    case calibrationPlayerTimedOut
+    case calibrationPlayerCleanupFailed
+    case calibrationMissingPeaks
+    case calibrationInconsistent
+    case calibrationInvalidConfiguration
+    case calibrationUnsupportedMic
+    case calibrationCancelled
     case calibrationCompleteFormat
 
     // Options & Telemetry & Footer
@@ -335,11 +369,11 @@ public enum L10n {
             }
         case .stateTCCDenied:
             switch lang {
-            case .en: return "Audio Permission Needed"
-            case .zhHans: return "需要音频录制权限"
-            case .zhHant: return "需要音訊錄製權限"
-            case .ja: return "音声収録の権限が必要"
-            case .ko: return "시스템 오디오 녹음 권한 필요"
+            case .en: return "Waiting for system audio"
+            case .zhHans: return "等待系统音频输入"
+            case .zhHant: return "等待系統音訊輸入"
+            case .ja: return "システム音声を待機中"
+            case .ko: return "시스템 오디오 대기 중"
             }
         case .stateErrorFormat:
             switch lang {
@@ -505,13 +539,53 @@ public enum L10n {
             case .ja: return "%@ に接続"
             case .ko: return "%@ 연결"
             }
+        case .confirmReceiverProfileFormat:
+            switch lang {
+            case .en: return "I selected %@ · Use its settings"
+            case .zhHans: return "我确认当前是 %@，使用设备专属设置"
+            case .zhHant: return "我確認目前是 %@，使用裝置專屬設定"
+            case .ja: return "%@ を選択済み · このデバイスの設定を使う"
+            case .ko: return "%@ 선택 확인 · 기기별 설정 사용"
+            }
+        case .modeAirPlayOnly:
+            switch lang {
+            case .en: return "AirPlay only"
+            case .zhHans: return "仅 AirPlay"
+            case .zhHant: return "僅 AirPlay"
+            case .ja: return "AirPlayのみ"
+            case .ko: return "AirPlay만"
+            }
+        case .followingSystemAirPlay:
+            switch lang {
+            case .en: return "Following the current system AirPlay output. This session starts with automatic HAL delay."
+            case .zhHans: return "已识别系统当前的 AirPlay 输出。本次使用 HAL 自动延迟，不载入专属校准。"
+            case .zhHant: return "已辨識系統目前的 AirPlay 輸出。本次使用 HAL 自動延遲，不載入專屬校準。"
+            case .ja: return "システムの現在のAirPlay出力を使用します。開始時の遅延はHALで自動調整します。"
+            case .ko: return "시스템의 현재 AirPlay 출력을 사용합니다. 시작 시 HAL 자동 지연을 적용합니다."
+            }
+        case .sessionCalibrationCompleteFormat:
+            switch lang {
+            case .en: return "Applied for this session. Before correction %+.2f ms · New base %.1f ms · Spread %.2f ms"
+            case .zhHans: return "已应用到本次连接。校准前时间差 %+.2f 毫秒，新基准 %.1f 毫秒，各组最大差 %.2f 毫秒。"
+            case .zhHant: return "已套用至本次連線。校準前時間差 %+.2f 毫秒，新基準 %.1f 毫秒，各組最大差 %.2f 毫秒。"
+            case .ja: return "この接続に適用しました。校正前 %+.2f ms、基準 %.1f ms、推定差 %.2f ms。"
+            case .ko: return "현재 연결에 적용했습니다. 보정 전 %+.2f ms, 새 기준 %.1f ms, 편차 %.2f ms."
+            }
+        case .checkingCurrentReceiverFormat:
+            switch lang {
+            case .en: return "Checking the current connection to %@…"
+            case .zhHans: return "正在检查与 %@ 的现有连接…"
+            case .zhHant: return "正在檢查與 %@ 的現有連線…"
+            case .ja: return "%@ への現在の接続を確認中…"
+            case .ko: return "%@의 현재 연결을 확인하는 중…"
+            }
         case .waitingForHomePodTakeoverFormat:
             switch lang {
-            case .en: return "Select %@ in Sound Settings. If asked, confirm your selection here."
-            case .zhHans: return "在系统声音设置中选择 %@。需要时请返回这里确认。"
-            case .zhHant: return "在系統聲音設定中選擇 %@。需要時請回到這裡確認。"
-            case .ja: return "サウンド設定で %@ を選択してください。確認が必要な場合はここに戻ってください。"
-            case .ko: return "사운드 설정에서 %@를 선택하세요. 필요한 경우 여기로 돌아와 확인하세요."
+            case .en: return "Select %@ in Control Center → Sound. Dual output starts when AirPlay becomes the system output."
+            case .zhHans: return "在控制中心 → 声音中选择 %@。系统输出切到 AirPlay 后会自动接入。"
+            case .zhHant: return "在控制中心 → 聲音中選擇 %@。系統輸出切到 AirPlay 後會自動接入。"
+            case .ja: return "コントロールセンターのサウンドで %@ を選択してください。AirPlay接続後に自動で引き継ぎます。"
+            case .ko: return "제어 센터의 사운드에서 %@를 선택하세요. AirPlay가 시스템 출력이 되면 자동 연결됩니다."
             }
         case .confirmSelectedHomePodFormat:
             switch lang {
@@ -668,8 +742,8 @@ public enum L10n {
         case .noHomePodOrLocalError:
             switch lang {
             case .en: return "No connected HomePod or local speaker found. Switch to HomePod first."
-            case .zhHans: return "未检测到已连接的 HomePod 或 Mac 扬声器，请先点击“切到 HomePod”。"
-            case .zhHant: return "未偵測到已連線的 HomePod 或 Mac 揚聲器，請先點擊「切至 HomePod」。"
+            case .zhHans: return "未检测到已连接的 HomePod 或 Mac 扬声器，请在控制中心的“声音”中确认所选 HomePod。"
+            case .zhHant: return "未偵測到已連線的 HomePod 或 Mac 揚聲器，請在控制中心的「聲音」確認所選 HomePod。"
             case .ja: return "接続済みの HomePod または Mac スピーカーが見つかりません。先に HomePod へ切り替えてください。"
             case .ko: return "연결된 HomePod 또는 Mac 스피커가 없습니다. 먼저 HomePod로 전환해 주세요."
             }
@@ -967,21 +1041,253 @@ public enum L10n {
             case .ja: return "マイク音響校正を行う前にデュアル出力を開始してください。"
             case .ko: return "마이크 음향 보정 전에 먼저 듀얼 출력을 시작하세요."
             }
+        case .calibrationReverseProgress:
+            switch lang {
+            case .en: return "Checking direct sound with reversed arrival order · burst %d"
+            case .zhHans: return "正在反向调整延迟，复核直达声 · 第 %d 次"
+            case .zhHant: return "正在反向調整延遲，複核直達聲 · 第 %d 次"
+            case .ja: return "到達順を逆にして直接音を確認中 · %d 回目"
+            case .ko: return "도착 순서를 바꾸어 직접음 확인 중 · %d회차"
+            }
+        case .calibrationProbeProgress:
+            switch lang {
+            case .en: return "Measuring delay · group %d of 3, burst %d"
+            case .zhHans: return "正在测量延迟 · 第 %d/3 组，第 %d 次"
+            case .zhHant: return "正在測量延遲 · 第 %d/3 組，第 %d 次"
+            case .ja: return "遅延を測定中 · %d/3 組目、%d 回目"
+            case .ko: return "지연 측정 중 · %d/3 그룹, %d회차"
+            }
+        case .calibrationProbeMissing:
+            switch lang {
+            case .en: return "At %+.0f ms, both speakers were distinguishable in %d of %d bursts. Pause other audio and check that both speakers are audible."
+            case .zhHans: return "在 %+.0f 毫秒这组测量中，只有 %d/%d 次能分辨两台扬声器。请暂停其他声音，确认两台扬声器都能听见后重试。"
+            case .zhHant: return "在 %+.0f 毫秒這組測量中，只有 %d/%d 次能分辨兩台揚聲器。請暫停其他聲音，確認兩台揚聲器都聽得到後再試。"
+            case .ja: return "%+.0f ms の測定で両方の音を識別できたのは %d/%d 回でした。他の音を止め、両方のスピーカーを確認してください。"
+            case .ko: return "%+.0f ms 측정에서 두 소리를 구분한 횟수는 %d/%d회입니다. 다른 소리를 멈추고 양쪽 스피커를 확인하세요."
+            }
+        case .calibrationAmbiguous:
+            switch lang {
+            case .en: return "More than one delay fits the test sounds. Move the microphone away from reflective surfaces and retry."
+            case .zhHans: return "测试音对应多个可能的延迟，本次结果未保存。请让麦克风远离墙面等反射物后重试。"
+            case .zhHant: return "測試音對應多個可能的延遲，本次結果未儲存。請讓麥克風遠離牆面等反射物後再試。"
+            case .ja: return "複数の遅延が測定音と一致したため保存しませんでした。マイクを反射面から離して再試行してください。"
+            case .ko: return "테스트 소리에 맞는 지연 값이 여러 개여서 저장하지 않았습니다. 마이크를 반사면에서 떨어뜨리고 다시 시도하세요."
+            }
+        case .calibrationProbeNotApplied:
+            switch lang {
+            case .en: return "The test delay did not take effect reliably. Wait for steady playback and retry."
+            case .zhHans: return "测试用的延迟未能稳定生效。请等双输出播放平稳后重试。"
+            case .zhHant: return "測試用的延遲未能穩定生效。請等雙輸出播放平穩後再試。"
+            case .ja: return "テスト用の遅延が安定しませんでした。再生が安定してから再試行してください。"
+            case .ko: return "테스트 지연이 안정적으로 적용되지 않았습니다. 재생이 안정되면 다시 시도하세요."
+            }
         case .calibrationRunning:
             switch lang {
-            case .en: return "Playing low-volume calibration chirps (~5s)…"
-            case .zhHans: return "正在播放低音量校准扫频并测距（约 5 秒）…"
-            case .zhHant: return "正在播放低音量校準掃頻並測距（約 5 秒）…"
-            case .ja: return "小音量の校正チャープを再生して計測中（約 5 秒）…"
-            case .ko: return "저음량 보정 신호를 재생하여 측정 중(약 5초)…"
+            case .en: return "Checking that the output is quiet before playing test sounds…"
+            case .zhHans: return "正在检查是否有其他声音播放，随后会播放测试音…"
+            case .zhHant: return "正在檢查是否有其他聲音播放，稍後會播放測試音…"
+            case .ja: return "テスト音を鳴らす前に、他の音が再生されていないか確認中…"
+            case .ko: return "테스트 음을 재생하기 전에 다른 소리가 재생 중인지 확인하는 중…"
+            }
+        case .calibrationPreparationHint:
+            switch lang {
+            case .en: return "Pause music and videos. Set both speakers to a comfortable, audible level before calibrating."
+            case .zhHans: return "请先暂停音乐和视频，将两台扬声器调到能清楚听见的舒适音量，再开始校准。"
+            case .zhHant: return "請先暫停音樂和影片，將兩台揚聲器調到能清楚聽見的舒適音量，再開始校準。"
+            case .ja: return "音楽や動画を一時停止し、両方のスピーカーが無理なく聞こえる音量にしてから校正してください。"
+            case .ko: return "음악과 동영상을 일시 정지하고 양쪽 스피커가 편안하게 들리는 음량에서 보정을 시작하세요."
+            }
+        case .calibrationLowVolume:
+            switch lang {
+            case .en: return "%@ volume is too low for calibration. Raise it to at least %d%% and retry."
+            case .zhHans: return "%@ 音量过低。请调到至少 %d%%，再点“麦克风校准”。"
+            case .zhHant: return "%@ 音量過低。請調到至少 %d%%，再點「麥克風校準」。"
+            case .ja: return "%@ の音量が小さすぎます。%d%% 以上に上げてから、もう一度校正してください。"
+            case .ko: return "%@ 음량이 너무 낮습니다. %d%% 이상으로 올리고 다시 보정하세요."
+            }
+        case .calibrationOtherAudio:
+            switch lang {
+            case .en: return "Other audio was detected on this output. Pause music or video, wait for the sound to stop, then retry."
+            case .zhHans: return "检测到此输出正在播放其他声音。请暂停音乐或视频，等声音停下后重新校准。"
+            case .zhHant: return "偵測到此輸出正在播放其他聲音。請暫停音樂或影片，等聲音停止後重新校準。"
+            case .ja: return "この出力で他の音を検出しました。音楽や動画を一時停止し、音が止まってから再試行してください。"
+            case .ko: return "이 출력에서 다른 소리가 감지되었습니다. 음악이나 동영상을 일시 정지하고 소리가 멈추면 다시 시도하세요."
+            }
+        case .calibrationWeakTestSound:
+            switch lang {
+            case .en: return "The test sound was too faint at the microphone. Raise the quieter speaker slightly or move the microphone closer, then retry."
+            case .zhHans: return "麦克风收到的测试音太弱。请稍微调高较轻一端的音量，或将麦克风移近，再试一次。"
+            case .zhHant: return "麥克風收到的測試音太弱。請稍微調高較小聲那一端的音量，或將麥克風移近，再試一次。"
+            case .ja: return "マイクに届くテスト音が弱すぎます。小さい方の音量を少し上げるか、マイクを近づけて再試行してください。"
+            case .ko: return "마이크에 도달한 테스트 음이 너무 약합니다. 더 작은 쪽의 음량을 조금 올리거나 마이크를 가까이 옮긴 뒤 다시 시도하세요."
+            }
+        case .calibrationPipelineNoInput:
+            switch lang {
+            case .en: return "AirSync started a silent stream, but received no audio frames. Check the selected HomePod and AirSync’s system audio recording permission."
+            case .zhHans: return "已尝试唤醒 AirPlay，但 AirSync 仍未收到音频帧。请检查控制中心选中的 HomePod，以及 AirSync 的系统音频录制权限。"
+            case .zhHant: return "已嘗試喚醒 AirPlay，但 AirSync 仍未收到音訊框架。請檢查控制中心選用的 HomePod 以及 AirSync 的系統音訊錄製權限。"
+            case .ja: return "無音ストリームを開始しましたが音声が届きません。コントロールセンターのHomePodとシステム音声収録の許可を確認してください。"
+            case .ko: return "무음 스트림을 시작했으나 오디오가 수신되지 않았습니다. 제어 센터의 HomePod와 시스템 오디오 녹음 권한을 확인하세요."
+            }
+        case .calibrationPipelineNotReady:
+            switch lang {
+            case .en: return "AirSync received audio, but the Mac output did not stabilize. Restart dual output and retry calibration."
+            case .zhHans: return "AirSync 已收到音频，但 Mac 输出缓冲未稳定，尚未开始测量。请重新开启双输出，再点“麦克风校准”。"
+            case .zhHant: return "AirSync 已收到音訊，但 Mac 輸出緩衝未穩定。請重新開啟雙輸出，再點「麥克風校準」。"
+            case .ja: return "音声の準備中です。両方のスピーカーで再生が安定してから、もう一度校正してください。"
+            case .ko: return "오디오를 버퍼링하고 있습니다. 두 스피커의 재생이 안정되면 다시 보정하세요."
+            }
+        case .calibrationSystemAudioMissing:
+            switch lang {
+            case .en: return "AirSync received no system audio during the test tones. Check the selected HomePod and allow system audio recording in Privacy & Security."
+            case .zhHans: return "播放测试音时，AirSync 没有收到系统音频。请确认选中的 HomePod，并在“隐私与安全性”中允许 AirSync 录制系统音频后重试。"
+            case .zhHant: return "播放測試音時，AirSync 沒有收到系統音訊。請確認選用的 HomePod，並在「隱私權與安全性」中允許 AirSync 錄製系統音訊後再試。"
+            case .ja: return "テスト音の再生中にシステム音声を取得できませんでした。HomePodの選択と「プライバシーとセキュリティ」のシステム音声収録の許可を確認してください。"
+            case .ko: return "테스트 중 시스템 오디오가 수신되지 않았습니다. 선택한 HomePod와 개인정보 보호 및 보안의 시스템 오디오 녹음 권한을 확인하세요."
+            }
+        case .calibrationAudioInterrupted:
+            switch lang {
+            case .en: return "Audio dropped out during measurement. Wait for steady playback and retry."
+            case .zhHans: return "测量中声音出现中断。等播放平稳后，再点“麦克风校准”。"
+            case .zhHant: return "測量時聲音中斷了。等播放平穩後，再點「麥克風校準」。"
+            case .ja: return "測定中に音が途切れました。再生が安定してから再試行してください。"
+            case .ko: return "측정 중 소리가 끊겼습니다. 재생이 안정되면 다시 시도하세요."
+            }
+        case .calibrationDelayOutOfRange:
+            switch lang {
+            case .en: return "This output cannot apply the measured delay. Restore automatic delay and retry."
+            case .zhHans: return "当前输出无法应用测得的延迟。请恢复自动延迟后重试。"
+            case .zhHant: return "目前的輸出無法套用測得的延遲。請恢復自動延遲後再試。"
+            case .ja: return "測定した遅延はこの出力に適用できません。自動遅延に戻して再試行してください。"
+            case .ko: return "현재 출력에 측정된 지연을 적용할 수 없습니다. 자동 지연으로 복원한 뒤 다시 시도하세요."
+            }
+        case .calibrationRouteChanged:
+            switch lang {
+            case .en: return "The output or its delay changed during calibration. Confirm both speakers and retry."
+            case .zhHans: return "测量期间输出设备或延迟发生了变化。请确认当前选用的两台扬声器后重试。"
+            case .zhHant: return "測量期間輸出裝置或延遲發生變化。請確認目前選用的兩台揚聲器後再試。"
+            case .ja: return "測定中に出力先または遅延が変わりました。両方のスピーカーを確認して再試行してください。"
+            case .ko: return "측정 중 출력 장치 또는 지연이 변경되었습니다. 두 스피커를 확인한 뒤 다시 시도하세요."
+            }
+        case .calibrationMuted:
+            switch lang {
+            case .en: return "Unmute both speakers and set local gain to at least 5%, then retry."
+            case .zhHans: return "请取消两台扬声器的静音，并把本地增益调到至少 5% 后重试。"
+            case .zhHant: return "請取消兩台揚聲器的靜音，並將本機增益調到至少 5% 後再試。"
+            case .ja: return "両方のスピーカーの消音を解除し、本体ゲインを5%以上にして再試行してください。"
+            case .ko: return "두 스피커의 음소거를 해제하고 로컬 게인을 5% 이상으로 설정한 뒤 다시 시도하세요."
+            }
+        case .calibrationMicPermission:
+            switch lang {
+            case .en: return "Allow AirSync to use the microphone in System Settings, then retry."
+            case .zhHans: return "请在“系统设置 → 隐私与安全性 → 麦克风”中允许 AirSync 使用麦克风，然后重试。"
+            case .zhHant: return "請在「系統設定 → 隱私權與安全性 → 麥克風」中允許 AirSync 使用麥克風，然後再試。"
+            case .ja: return "「システム設定 → プライバシーとセキュリティ → マイク」でAirSyncを許可し、再試行してください。"
+            case .ko: return "시스템 설정 → 개인정보 보호 및 보안 → 마이크에서 AirSync를 허용한 뒤 다시 시도하세요."
+            }
+        case .calibrationMicMissing:
+            switch lang {
+            case .en: return "No microphone is available. Select an input in Sound settings and retry."
+            case .zhHans: return "找不到可用的麦克风。请在“声音”设置中选择输入设备后重试。"
+            case .zhHant: return "找不到可用的麥克風。請在「聲音」設定中選擇輸入裝置後再試。"
+            case .ja: return "マイクが見つかりません。「サウンド」設定で入力を選び、再試行してください。"
+            case .ko: return "사용할 마이크가 없습니다. 사운드 설정에서 입력 장치를 선택한 뒤 다시 시도하세요."
+            }
+        case .calibrationMicStartFailed:
+            switch lang {
+            case .en: return "The microphone could not start. Check the input in Sound settings and retry."
+            case .zhHans: return "麦克风启动失败。请在“声音”设置中检查输入设备后重试。"
+            case .zhHant: return "麥克風啟動失敗。請在「聲音」設定中檢查輸入裝置後再試。"
+            case .ja: return "マイクを開始できません。「サウンド」設定で入力を確認して再試行してください。"
+            case .ko: return "마이크를 시작할 수 없습니다. 사운드 설정에서 입력 장치를 확인한 뒤 다시 시도하세요."
+            }
+        case .calibrationMicStopFailed:
+            switch lang {
+            case .en: return "Microphone capture could not close cleanly. The result was discarded. Restart AirSync."
+            case .zhHans: return "麦克风未正常关闭，本次结果已舍弃。请重新打开 AirSync。"
+            case .zhHant: return "麥克風未正常關閉，本次結果已捨棄。請重新開啟 AirSync。"
+            case .ja: return "マイクを正常に終了できず、結果を破棄しました。AirSyncを再起動してください。"
+            case .ko: return "마이크를 정상적으로 종료하지 못해 결과를 폐기했습니다. AirSync를 다시 시작하세요."
+            }
+        case .calibrationPlaybackFailed:
+            switch lang {
+            case .en: return "AirSync could not prepare or run the test player. See the diagnostic log for the system error."
+            case .zhHans: return "AirSync 未能准备或运行测试音播放器。系统返回的具体原因已记入诊断日志。"
+            case .zhHant: return "AirSync 無法準備或執行測試音播放器。系統錯誤已寫入診斷記錄。"
+            case .ja: return "テスト音の準備またはプレーヤーの実行に失敗しました。診断ログのシステムエラーを確認してください。"
+            case .ko: return "테스트 소리를 준비하거나 플레이어를 실행하지 못했습니다. 진단 로그에서 시스템 오류를 확인하세요."
+            }
+        case .calibrationPlayerExited:
+            switch lang {
+            case .en: return "The test player exited unexpectedly (status %d). This measurement was discarded."
+            case .zhHans: return "测试音播放器异常退出（状态码 %d），本次测量已舍弃。"
+            case .zhHant: return "測試音播放器異常結束（狀態碼 %d），本次測量已捨棄。"
+            case .ja: return "テストプレーヤーが異常終了しました（ステータス %d）。測定結果を破棄しました。"
+            case .ko: return "테스트 플레이어가 비정상 종료되었습니다(상태 코드 %d). 측정값을 폐기했습니다."
+            }
+        case .calibrationPlayerTimedOut:
+            switch lang {
+            case .en: return "The test player did not finish and the recording contained insufficient timing evidence. Calibration was not saved."
+            case .zhHans: return "测试音播放器超时，采集的数据也不足以确认两路声音的到达时间。本次未保存。"
+            case .zhHant: return "測試音播放器逾時，擷取的資料也不足以確認兩路聲音的到達時間。本次未儲存。"
+            case .ja: return "プレーヤーがタイムアウトし、到達時間を確認できなかったため保存しませんでした。"
+            case .ko: return "재생 시간이 초과되었고 도착 시간을 확인할 데이터가 부족하여 저장하지 않았습니다."
+            }
+        case .calibrationPlayerCleanupFailed:
+            switch lang {
+            case .en: return "The previous test player could not be stopped. Calibration was cancelled to prevent overlapping sounds."
+            case .zhHans: return "上一次测试音的播放器未能停止。为避免测试音重叠，本次校准已取消。"
+            case .zhHant: return "上一次測試音的播放器未能停止。為避免測試音重疊，本次校準已取消。"
+            case .ja: return "前のテスト音を停止できないため、音が重ならないよう校正を中止しました。"
+            case .ko: return "이전 테스트 플레이어를 중지하지 못해 소리가 겹치지 않도록 보정을 취소했습니다."
+            }
+        case .calibrationMissingPeaks:
+            switch lang {
+            case .en: return "The microphone could not distinguish both speakers. Pause other audio and make sure both test sounds are audible."
+            case .zhHans: return "麦克风未能分辨两台扬声器的测试音。请暂停其他声音，确认两台扬声器都能听见后重试。"
+            case .zhHant: return "麥克風未能分辨兩台揚聲器的測試音。請暫停其他聲音，確認兩台揚聲器都聽得到後再試。"
+            case .ja: return "両方のテスト音を識別できません。他の音を止め、両方のスピーカーから音が出ることを確認してください。"
+            case .ko: return "두 스피커의 테스트 소리를 구분하지 못했습니다. 다른 소리를 멈추고 양쪽에서 소리가 나는지 확인하세요."
+            }
+        case .calibrationInconsistent:
+            switch lang {
+            case .en: return "The measured delays did not agree. Pause other audio and retry in a quiet room."
+            case .zhHans: return "几次测得的延迟差异过大。请暂停其他声音，在安静的环境下重试。"
+            case .zhHant: return "幾次測得的延遲差異過大。請暫停其他聲音，在安靜的環境下再試。"
+            case .ja: return "測定した遅延にばらつきがあります。他の音を止め、静かな環境で再試行してください。"
+            case .ko: return "측정한 지연 값의 차이가 큽니다. 다른 소리를 멈추고 조용한 환경에서 다시 시도하세요."
+            }
+        case .calibrationInvalidConfiguration:
+            switch lang {
+            case .en: return "Invalid calibration settings. Restore automatic delay and retry."
+            case .zhHans: return "校准参数无效。请恢复自动延迟后重试。"
+            case .zhHant: return "校準參數無效。請恢復自動延遲後再試。"
+            case .ja: return "校正設定が無効です。自動遅延に戻して再試行してください。"
+            case .ko: return "보정 설정이 유효하지 않습니다. 자동 지연으로 복원한 뒤 다시 시도하세요."
+            }
+        case .calibrationUnsupportedMic:
+            switch lang {
+            case .en: return "The microphone input format is unsupported. Select the built-in microphone and retry."
+            case .zhHans: return "当前麦克风的输入格式不受支持。请选择内置麦克风后重试。"
+            case .zhHant: return "目前麥克風的輸入格式不受支援。請選擇內建麥克風後再試。"
+            case .ja: return "マイクの入力形式に対応していません。内蔵マイクを選んで再試行してください。"
+            case .ko: return "지원되지 않는 마이크 입력 형식입니다. 내장 마이크를 선택한 뒤 다시 시도하세요."
+            }
+        case .calibrationCancelled:
+            switch lang {
+            case .en: return "Calibration was cancelled."
+            case .zhHans: return "校准已取消。"
+            case .zhHant: return "校準已取消。"
+            case .ja: return "校正を中止しました。"
+            case .ko: return "보정이 취소되었습니다."
             }
         case .calibrationCompleteFormat:
             switch lang {
-            case .en: return "Calibrated & saved: residual %+.2f ms -> base %.1f ms (step err %.2f ms)"
-            case .zhHans: return "校准完成并已记住：残差 %+.2f ms → 基准 %.1f ms（步进误差 %.2f ms）"
-            case .zhHant: return "校準完成並已記住：殘差 %+.2f ms → 基準 %.1f ms（步進誤差 %.2f ms）"
-            case .ja: return "校正完了・保存済: 残差 %+.2f ms → 基準 %.1f ms（誤差 %.2f ms）"
-            case .ko: return "보정 완료 및 저장됨: 잔차 %+.2f ms → 기준 %.1f ms (오차 %.2f ms)"
+            case .en: return "Saved. Before correction %+.2f ms · New base %.1f ms · Spread across probes %.2f ms"
+            case .zhHans: return "已保存。校准前到达时间差 %+.2f 毫秒，新基准 %.1f 毫秒，各组估计相差最多 %.2f 毫秒。"
+            case .zhHant: return "已儲存。校準前到達時間差 %+.2f 毫秒，新基準 %.1f 毫秒，各組估計最多相差 %.2f 毫秒。"
+            case .ja: return "保存しました。校正前の到達差 %+.2f ms、新しい基準 %.1f ms、各組の推定差は最大 %.2f ms です。"
+            case .ko: return "저장했습니다. 보정 전 도착 차이 %+.2f ms, 새 기준 %.1f ms, 추정값의 최대 차이 %.2f ms."
             }
 
         // Options & Telemetry & Footer
@@ -1035,9 +1341,9 @@ public enum L10n {
             }
         case .tccSilenceWarning:
             switch lang {
-            case .en: return "No audio captured — allow System Audio Recording"
-            case .zhHans: return "未捕获到音频 — 请授予“系统音频录制”权限"
-            case .zhHant: return "未擷取到音訊 — 請授予「系統音訊錄製」權限"
+            case .en: return "No audio signal. If audio is playing, check system audio recording access."
+            case .zhHans: return "暂未收到声音。如果正在播放，请检查系统音频录制权限。"
+            case .zhHant: return "暫未收到聲音。如果正在播放，請檢查系統音訊錄製權限。"
             case .ja: return "音声が取得できません —「システム音声収録」を許可してください"
             case .ko: return "오디오 캡처 없음 — '시스템 오디오 녹음' 권한을 허용하세요"
             }
@@ -1141,11 +1447,11 @@ public enum L10n {
             }
         case .routeAutoSwitchFailedFormat:
             switch lang {
-            case .en: return "Could not automatically switch to HomePod \"%@\". Verify it is online or select it manually in Sound Settings."
-            case .zhHans: return "未能自动切换到 HomePod “%@”。请确认它在同一局域网在线，或在系统“声音”设置中手动选择。"
-            case .zhHant: return "未能自動切換至 HomePod「%@」。請確認其在同一區域網路在線，或於系統「聲音」設定中手動選擇。"
-            case .ja: return "HomePod「%@」への自動切替に失敗しました。オンラインか確認するか、サウンド設定から選択してください。"
-            case .ko: return "HomePod \"%@\"(으)로 자동 전환하지 못했습니다. 온라인 상태를 확인하거나 사운드 설정에서 직접 선택하세요."
+            case .en: return "Could not confirm %@ as the current output. Check the receiver in Control Center → Sound and retry."
+            case .zhHans: return "未能确认当前输出为“%@”。请在控制中心 → 声音中核对设备后重试。"
+            case .zhHant: return "無法確認目前輸出為「%@」。請在控制中心 → 聲音中確認裝置後再試。"
+            case .ja: return "現在の出力が %@ であることを確認できません。コントロールセンターのサウンドで確認して再試行してください。"
+            case .ko: return "%@이 현재 출력인지 확인할 수 없습니다. 제어 센터의 사운드에서 확인하고 다시 시도하세요."
             }
         case .loginItemEnabledLog:
             switch lang {

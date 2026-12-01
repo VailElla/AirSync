@@ -71,8 +71,8 @@ def validate_tick(tick, expected_mode=None, expected_device_id=None):
     if telemetry.get("state") != "active":
         raise ValueError(f"pipeline is not continuously active: {telemetry.get('state')}")
     receiver = normalized_device_id(tick.get("receiverDeviceID"))
-    if not receiver or tick.get("routeConfirmation") != "bonjourAndNativePicker":
-        raise ValueError("missing physical HomePod/native-picker confirmation")
+    if not receiver or tick.get("routeConfirmation") not in ("bonjourAndNativePicker", "bonjourAndUserConfirmation", "bonjourAndNamedHALOutput", "bonjourAndSystemReceiverID"):
+        raise ValueError("missing physical HomePod confirmation")
     if expected_device_id is not None and receiver != normalized_device_id(expected_device_id):
         raise ValueError("telemetry belongs to a different physical HomePod")
     for name in ("homepodUID", "localUID", "mode"):
@@ -119,7 +119,7 @@ def telemetry_summary(ticks, start_elapsed, requested_duration, status_interval,
     max_observed_gap = 0.0
     for tick in relevant:
         tm = validate_tick(tick, expected_mode, expected_device_id)
-        identity = tuple(tm[key] for key in ("homepodUID", "localUID", "mode", "sampleRate", "homepodSampleRate")) + (normalized_device_id(tick["receiverDeviceID"]),)
+        identity = tuple(tm[key] for key in ("homepodUID", "localUID", "mode", "sampleRate", "homepodSampleRate")) + (normalized_device_id(tick["receiverDeviceID"]), tick["routeConfirmation"])
         if first is None:
             first = identity
         if identity != first:
@@ -414,7 +414,7 @@ class TelemetryWatch:
             if tick["elapsedSec"] < self.start_elapsed:
                 continue
             tm = validate_tick(tick, self.expected_mode, self.expected_device_id)
-            identity = tuple(tm[key] for key in ("homepodUID", "localUID", "mode", "sampleRate", "homepodSampleRate")) + (normalized_device_id(tick["receiverDeviceID"]),)
+            identity = tuple(tm[key] for key in ("homepodUID", "localUID", "mode", "sampleRate", "homepodSampleRate")) + (normalized_device_id(tick["receiverDeviceID"]), tick["routeConfirmation"])
             if self.identity is not None and identity != self.identity:
                 raise RuntimeError("live output identity changed during soak")
             self.identity = identity
@@ -486,6 +486,7 @@ def generate_ambient_wav(path, seconds=30, rate=48000):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("p1-single", "p1-ring", "p2"), default="p1-ring")
+    parser.add_argument("--confirm-current-homepod", action="store_true", help="I verified the currently selected physical receiver in Control Center")
     parser.add_argument("--homepod-device-id", required=True, help="selected physical HomePod Bonjour device ID (see airsync --list-homepods)")
     parser.add_argument("--homepod-uid", help="optional additional HAL UID constraint")
     parser.add_argument("--duration-sec", type=float, default=180)
@@ -556,6 +557,8 @@ def main():
                        "--homepod-device-id", args.homepod_device_id,
                        "--trim-ms", str(args.trim_ms), "--status-interval", str(args.status_interval),
                        "--telemetry-jsonl", args.telemetry_jsonl, "--probe-offsets-ms", "80,120,160"]
+            if args.confirm_current_homepod:
+                command.append("--confirm-current-homepod")
             if args.calibrate:
                 command.append("--calibrate")
             if args.homepod_uid:
