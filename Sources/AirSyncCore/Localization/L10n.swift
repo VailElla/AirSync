@@ -69,6 +69,7 @@ public enum L10nKey: Sendable {
     case stateActive
     case stateCalibrating
     case stateHomePodDisconnected
+    case stateWaitingForLocalOutput
     case stateFallbackLocalOnly
     case stateReconnecting
     case stateSleeping
@@ -342,6 +343,14 @@ public enum L10n {
             case .zhHant: return "HomePod 已斷線"
             case .ja: return "HomePod 切断"
             case .ko: return "HomePod 연결 끊김"
+            }
+        case .stateWaitingForLocalOutput:
+            switch lang {
+            case .en: return "Waiting for local output"
+            case .zhHans: return "等待本地输出重新连接"
+            case .zhHant: return "等待本機輸出重新連線"
+            case .ja: return "ローカル出力の再接続待ち"
+            case .ko: return "로컬 출력 재연결 대기 중"
             }
         case .stateFallbackLocalOnly:
             switch lang {

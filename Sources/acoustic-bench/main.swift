@@ -42,6 +42,9 @@ struct BenchReport: Codable {
     let inputSampleRate: Double
     let amplitude: Float
     let chirpDurationMs: Double
+    let maxPeaks: Int
+    let minSeparationMs: Double
+    let probeOffsetMs: Double?
     let trials: [BenchTrial]
     let summaryPrimarySubmitMs: SummaryStats?
     let summaryPrimaryScheduledMs: SummaryStats?
@@ -685,6 +688,9 @@ if let outPath = jsonOut {
         inputSampleRate: inSR,
         amplitude: amplitude,
         chirpDurationMs: chirpMs,
+        maxPeaks: maxPeaks,
+        minSeparationMs: minSepMs,
+        probeOffsetMs: probeOffsetMs,
         trials: trials,
         summaryPrimarySubmitMs: sSub,
         summaryPrimaryScheduledMs: sSch,

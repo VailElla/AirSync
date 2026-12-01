@@ -153,7 +153,7 @@ Revision-specific evidence and reproduction steps are maintained in [docs/PR1_AU
 | `SIMULATED` | Routing identity/cancellation models, lifecycle and concurrent DSP regression tests, deterministic drift/jitter workloads, evidence-gate negative cases. |
 | `REAL_DEVICE` | Historical recordings only; current-revision routing, acoustic alignment, CPU/RSS, reconnect and sleep/wake remain `NOT_VERIFIED`. |
 
-The soak tool now requires fresh continuous telemetry, advancing input/output callbacks, all requested trials, confirmed 80/120/160 ms probe offsets, signed residual consistency and an independent third-offset check. Missing or failed evidence returns a nonzero status. Historical single-offset summaries cannot substitute for this validation.
+The soak tool now requires fresh continuous telemetry, advancing input/output callbacks, all requested trials, confirmed 80/120/160 ms probe offsets, and consistent signed residuals across the three offsets. Each capture retains up to six peaks with 5 ms separation. When multiple paths fit, the tool requests a reverse step of up to 80 ms, checks its rendered delay, and includes the reverse trials in the residual distribution. Unresolved echoes fail verification. Missing or failed evidence returns a nonzero status. Historical single-offset summaries cannot substitute for this validation.
 
 ---
 

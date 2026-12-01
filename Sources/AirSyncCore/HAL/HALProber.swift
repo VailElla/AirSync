@@ -445,6 +445,12 @@ public enum HALProber {
     }
 
     public static func probeDevice(_ deviceID: AudioDeviceID, defaults: (out: AudioDeviceID, sysOut: AudioDeviceID, input: AudioDeviceID)) -> HALDeviceInfo {
+        probeDevice(deviceID, defaults: defaults, output: channelCounts(deviceID, scope: kAudioDevicePropertyScopeOutput))
+    }
+
+    private static func probeDevice(_ deviceID: AudioDeviceID,
+                                    defaults: (out: AudioDeviceID, sysOut: AudioDeviceID, input: AudioDeviceID),
+                                    output outCh: (total: Int, buffers: [Int])) -> HALDeviceInfo {
         let uid = getString(deviceID, selector: kAudioDevicePropertyDeviceUID).0 ?? "<unknown>"
         let name = getString(deviceID, selector: kAudioObjectPropertyName).0 ?? "<unknown>"
         let mfg = getString(deviceID, selector: kAudioObjectPropertyManufacturer).0 ?? "<unknown>"
@@ -454,7 +460,6 @@ public enum HALProber {
         let hidden = getUInt32(deviceID, selector: kAudioDevicePropertyIsHidden).0.map { $0 != 0 }
         let running = (getUInt32(deviceID, selector: kAudioDevicePropertyDeviceIsRunningSomewhere).0 ?? 0) != 0
         let inCh = channelCounts(deviceID, scope: kAudioDevicePropertyScopeInput)
-        let outCh = channelCounts(deviceID, scope: kAudioDevicePropertyScopeOutput)
         let sr = getFloat64(deviceID, selector: kAudioDevicePropertyNominalSampleRate).0 ?? 0
         let availSR = availableSampleRates(deviceID)
         let bfs = getUInt32(deviceID, selector: kAudioDevicePropertyBufferFrameSize, scope: kAudioObjectPropertyScopeGlobal).0
@@ -518,9 +523,10 @@ public enum HALProber {
         let defSysOut = getDeviceID(forSystemSelector: kAudioHardwarePropertyDefaultSystemOutputDevice)
         let defIn = getDeviceID(forSystemSelector: kAudioHardwarePropertyDefaultInputDevice)
         let defaults = (defOut, defSysOut, defIn)
-        var infos = allDeviceIDs().map { probeDevice($0, defaults: defaults) }
-        if outputsOnly {
-            infos = infos.filter { $0.outputChannels > 0 }
+        let infos = allDeviceIDs().compactMap { device -> HALDeviceInfo? in
+            let output = channelCounts(device, scope: kAudioDevicePropertyScopeOutput)
+            guard !outputsOnly || output.total > 0 else { return nil }
+            return probeDevice(device, defaults: defaults, output: output)
         }
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]

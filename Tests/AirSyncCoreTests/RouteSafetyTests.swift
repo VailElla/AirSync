@@ -113,6 +113,8 @@ final class RouteSafetyTests: XCTestCase {
     func testCurrentReceiverNeedsExplicitConfirmationForGenericOutput() {
         let hp = homePod()
         let target = AirPlayRouteTarget(device: hp, discoveredDevices: [hp])
+        XCTAssertNil(AirPlayRouteSwitcher.classifyCurrentOutput(uid: "system", name: nil,
+            systemReceiverIDs: nil, target: target, userConfirmed: true, followSystem: false))
         for label in ["AirPlay", "HomePod", ""] {
             XCTAssertFalse(AirPlayRouteSwitcher.canConfirmOutput(named: label, target: target, userConfirmed: false))
             XCTAssertTrue(AirPlayRouteSwitcher.canConfirmOutput(named: label, target: target, userConfirmed: true))

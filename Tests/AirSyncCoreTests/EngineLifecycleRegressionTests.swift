@@ -52,6 +52,43 @@ final class EngineLifecycleRegressionTests: XCTestCase {
         XCTAssertEqual(state.state, .calibrating)
     }
 
+    func testStoppingWhileWaitingForLocalOutputCancelsRecovery() {
+        var machine = SyncStateMachine()
+        _ = machine.handle(.userStart(homepodUID: "hp", localUID: "usb", initialDefaultUID: "hp"))
+        _ = machine.handle(.pipelineStarted)
+        let lost = machine.handle(.localDeviceDisconnected)
+        XCTAssertTrue(lost.contains(.stopDualPipeline(fadeOut: false)))
+        XCTAssertEqual(machine.state, .waitingForLocalOutput)
+        XCTAssertTrue(machine.state.isWaitingForOutput)
+        XCTAssertTrue(machine.handle(.homepodReappeared(newUID: "other")).isEmpty)
+        _ = machine.handle(.userStop)
+        XCTAssertTrue(machine.handle(.localDeviceReappeared).isEmpty)
+        XCTAssertEqual(machine.state, .idle)
+    }
+
+    func testCancelWhileCalibrationIsQueued() {
+        let engine = DualOutputEngine()
+        let entered = expectation(description: "control queue held")
+        let cancelled = expectation(description: "queued request cancelled before preflight")
+        let release = DispatchSemaphore(value: 0)
+        engine.applyAutoHALDelay { _ in
+            entered.fulfill()
+            _ = release.wait(timeout: .now() + 5)
+        }
+        wait(for: [entered], timeout: 2)
+        engine.runInteractiveAcousticCalibration { result in
+            guard case .failure(let error) = result, case .cancelled = error as? AcousticCalibrationError else {
+                XCTFail("Expected cancellation before engine or microphone preflight")
+                cancelled.fulfill()
+                return
+            }
+            cancelled.fulfill()
+        }
+        engine.cancelAcousticCalibration()
+        release.signal()
+        wait(for: [cancelled], timeout: 2)
+    }
+
     func testCanceledGenerationCannotBeRevivedByNewStart() {
         let session = EngineOperationEpoch()
         let first = session.advance()

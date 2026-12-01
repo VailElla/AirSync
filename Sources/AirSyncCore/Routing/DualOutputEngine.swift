@@ -41,6 +41,7 @@ public struct DualOutputConfig: Codable, Sendable, Equatable {
     public var initialCalibratedHALOffsetMs: Double?
     public var initialCalibrationContext: CalibrationProfileContext?
     public var localGain: Float
+    /// Explicit DSP mute, independent of system hardware mute changes.
     public var localMuted: Bool
     public var followSystemVolume: Bool
     /// Signed relative balance offset (`local - homepod`) preserved across reconnects and synced volume steps.
@@ -797,7 +798,7 @@ public final class DualOutputEngine: @unchecked Sendable {
     /// Lightweight lock ONLY for fast state/telemetry reads (NEVER held across CoreAudio blocking calls!).
     private let stateLock = NSLock()
     private let stopRequested = Atomic<Bool>(false)
-    private let calibrationCancelled = Atomic<Bool>(false)
+    private let calibrationCancellation = EngineOperationEpoch()
 
     // Owned by controlQueue; mirrored under stateLock for non-blocking telemetry/state reads.
     private var config: DualOutputConfig?
@@ -882,7 +883,7 @@ public final class DualOutputEngine: @unchecked Sendable {
 
     private func invalidateCalibration(_ reason: String) {
         calibrationEpoch.advance()
-        calibrationCancelled.store(true, ordering: .releasing)
+        calibrationCancellation.advance()
         stateLock.lock()
         calibratedHALOffsetMs = nil
         config?.initialCalibratedHALOffsetMs = nil
@@ -986,7 +987,7 @@ public final class DualOutputEngine: @unchecked Sendable {
     public func stopAsync(completion: (@Sendable () -> Void)? = nil) {
         let request = sessionEpoch.advance()
         stopRequested.store(true, ordering: .releasing)
-        calibrationCancelled.store(true, ordering: .releasing)
+        calibrationCancellation.advance()
         calibrationEpoch.advance()
         controlQueue.async { [weak self] in
             guard let self else { completion?(); return }
@@ -1000,7 +1001,7 @@ public final class DualOutputEngine: @unchecked Sendable {
     public func stopSync() {
         let request = sessionEpoch.advance()
         stopRequested.store(true, ordering: .releasing)
-        calibrationCancelled.store(true, ordering: .releasing)
+        calibrationCancellation.advance()
         calibrationEpoch.advance()
         serialized {
             if sessionEpoch.matches(request) { stopInternalOnControlQueue() }
@@ -1018,7 +1019,7 @@ public final class DualOutputEngine: @unchecked Sendable {
 
     public func handleSystemWillSleep() {
         sleeping.store(true, ordering: .releasing)
-        calibrationCancelled.store(true, ordering: .releasing)
+        calibrationCancellation.advance()
         calibrationEpoch.advance()
         controlQueue.async { [weak self] in
             guard let self else { return }
@@ -1174,13 +1175,10 @@ public final class DualOutputEngine: @unchecked Sendable {
             self.cancelAcousticCalibration()
             self.stateLock.lock()
             self.config?.localMuted = muted
-            let follow = self.config?.followSystemVolume ?? true
             let ctx = self.rtContext
             let vf = self.volumeFollower
             self.stateLock.unlock()
-            let mirroredMute = vf?.currentSnapshot().shouldMirrorMuteToLocal ?? false
-            let hwLocalMuted = vf?.isLocalMuted ?? false
-            ctx?.localGainSmoother.setMuted(muted || hwLocalMuted || (follow && mirroredMute))
+            ctx?.localGainSmoother.setMuted(vf?.currentSnapshot().mutesLocalPlayback(softwareMuted: muted) ?? muted)
         }
     }
 
@@ -1202,9 +1200,6 @@ public final class DualOutputEngine: @unchecked Sendable {
             guard let self else { return }
             self.stateLock.lock()
             guard self.config?.zeroDelayLocalPassthrough != true else { self.stateLock.unlock(); return }
-            if value > 0.001 {
-                self.config?.localMuted = false
-            }
             let vf = self.volumeFollower
             self.stateLock.unlock()
             vf?.setSyncedMasterVolume(value)
@@ -1217,7 +1212,6 @@ public final class DualOutputEngine: @unchecked Sendable {
             guard let self else { return }
             self.stateLock.lock()
             guard self.config?.zeroDelayLocalPassthrough != true else { self.stateLock.unlock(); return }
-            self.config?.localMuted = muted
             let vf = self.volumeFollower
             self.stateLock.unlock()
             vf?.setSyncedMasterMute(muted)
@@ -1251,9 +1245,6 @@ public final class DualOutputEngine: @unchecked Sendable {
         controlQueue.async { [weak self] in
             guard let self else { return }
             self.stateLock.lock()
-            if value > 0.001 {
-                self.config?.localMuted = false
-            }
             let vf = self.volumeFollower
             self.stateLock.unlock()
             vf?.setLocalVolumeIndependent(value)
@@ -1265,14 +1256,9 @@ public final class DualOutputEngine: @unchecked Sendable {
         controlQueue.async { [weak self] in
             guard let self else { return }
             self.stateLock.lock()
-            self.config?.localMuted = muted
             let vf = self.volumeFollower
-            let ctx = self.rtContext
-            let follow = self.config?.followSystemVolume ?? true
             self.stateLock.unlock()
             vf?.setLocalMuteIndependent(muted)
-            let mirroredMute = vf?.currentSnapshot().shouldMirrorMuteToLocal ?? false
-            ctx?.localGainSmoother.setMuted(muted || (follow && mirroredMute))
         }
     }
 
@@ -1298,7 +1284,7 @@ public final class DualOutputEngine: @unchecked Sendable {
 
     /// Cancels any in-flight interactive acoustic calibration immediately.
     public func cancelAcousticCalibration() {
-        calibrationCancelled.store(true, ordering: .releasing)
+        calibrationCancellation.advance()
         // The old worker keeps its generation until its own cleanup runs; a subsequent
         // measurement always advances it, so an old defer cannot clear the new probe.
     }
@@ -1311,8 +1297,13 @@ public final class DualOutputEngine: @unchecked Sendable {
         onProbeProgress: (@Sendable (Int, Int) -> Void)? = nil,
         completion: @escaping @Sendable (Result<AcousticCalibrationResult, Error>) -> Void
     ) {
+        // Bind cancellation to the request before queueing any HAL or microphone work.
+        let cancellation = calibrationCancellation.current
+        let session = sessionEpoch.current
+        let pipeline = pipelineEpoch.current
         controlQueue.async { [weak self] in
-            guard let self else {
+            guard let self, self.calibrationCancellation.matches(cancellation),
+                  self.sessionEpoch.matches(session), self.pipelineEpoch.matches(pipeline) else {
                 completion(.failure(AcousticCalibrationError.cancelled))
                 return
             }
@@ -1356,10 +1347,7 @@ public final class DualOutputEngine: @unchecked Sendable {
                 completion(.failure(AcousticCalibrationError.engineNotActive))
                 return
             }
-            self.calibrationCancelled.store(false, ordering: .releasing)
             let measurement = self.calibrationEpoch.advance()
-            let pipeline = self.pipelineEpoch.current
-            let session = self.activeSessionEpoch
 
             let startBaseDelay = cfg.initialDelayMs
             let startTrim = cfg.manualTrimMs
@@ -1371,7 +1359,7 @@ public final class DualOutputEngine: @unchecked Sendable {
                     return
                 }
                 do {
-                    if self.calibrationCancelled.load(ordering: .acquiring) { throw AcousticCalibrationError.cancelled }
+                    if !self.calibrationCancellation.matches(cancellation) { throw AcousticCalibrationError.cancelled }
                     let initial = CalibrationReadiness.Sample(calibrationContext)
                     let initialActivity = calibrationContext.calibrationActiveFrames.load(ordering: .relaxed)
                     let clock = try AcousticCalibrator.startCalibrationClock()
@@ -1387,7 +1375,7 @@ public final class DualOutputEngine: @unchecked Sendable {
                     var readiness = CalibrationReadiness()
                     var settled: CalibrationReadiness.Sample?
                     while ProcessInfo.processInfo.systemUptime < settleDeadline {
-                        if self.calibrationCancelled.load(ordering: .acquiring) || !self.sessionEpoch.matches(session)
+                        if !self.calibrationCancellation.matches(cancellation) || !self.sessionEpoch.matches(session)
                             || !self.pipelineEpoch.matches(pipeline) || !self.calibrationEpoch.matches(measurement)
                             || self.stopRequested.load(ordering: .acquiring) {
                             throw AcousticCalibrationError.cancelled
@@ -1420,7 +1408,7 @@ public final class DualOutputEngine: @unchecked Sendable {
                     // measurement to the running route before the first acoustic probe.
                     let initialLatency = try self.controlQueue.sync {
                         guard self.calibrationEpoch.matches(measurement), self.pipelineEpoch.matches(pipeline),
-                              self.sessionEpoch.matches(session), !self.calibrationCancelled.load(ordering: .acquiring)
+                              self.sessionEpoch.matches(session), self.calibrationCancellation.matches(cancellation)
                         else { throw AcousticCalibrationError.cancelled }
                         let latency = Self.calibrationLatencySignature(homepod: measuredHomePodID, local: measuredLocalID)
                         self.measurementLatency = latency
@@ -1442,13 +1430,13 @@ public final class DualOutputEngine: @unchecked Sendable {
                         onProbeProgress: onProbeProgress,
                         isCancelled: { [weak self] in
                             guard let self else { return true }
-                            return self.calibrationCancelled.load(ordering: .acquiring)
+                            return !self.calibrationCancellation.matches(cancellation)
                                 || self.stopRequested.load(ordering: .acquiring)
                                 || !self.sessionEpoch.matches(session) || !self.pipelineEpoch.matches(pipeline)
                                 || !self.calibrationEpoch.matches(measurement)
                         },
                         setProbeOffsetMs: { [weak self] offset in
-                            self?.setCalibrationProbeOffsetMs(offset, measurement: measurement,
+                            self?.setCalibrationProbeOffsetMs(offset, cancellation: cancellation, measurement: measurement,
                                                                pipeline: pipeline, session: session)
                         },
                         onProgress: { [weak self] msg in
@@ -1469,7 +1457,7 @@ public final class DualOutputEngine: @unchecked Sendable {
                             return
                         }
                         guard self.sessionEpoch.matches(session), self.pipelineEpoch.matches(pipeline),
-                              self.calibrationEpoch.matches(measurement), !self.calibrationCancelled.load(ordering: .acquiring),
+                              self.calibrationEpoch.matches(measurement), self.calibrationCancellation.matches(cancellation),
                               self.sessionCanContinue else {
                             self.finishCancelledCalibrationIfCurrent(measurement: measurement, pipeline: pipeline, session: session)
                             completion(.failure(AcousticCalibrationError.cancelled))
@@ -1569,16 +1557,16 @@ public final class DualOutputEngine: @unchecked Sendable {
         reconcileAdaptiveHomePodStreamLatencyIfActive()
     }
 
-    private func setCalibrationProbeOffsetMs(_ offsetMs: Double, measurement: UInt64, pipeline: UInt64, session: UInt64) {
+    private func setCalibrationProbeOffsetMs(_ offsetMs: Double, cancellation: UInt64, measurement: UInt64, pipeline: UInt64, session: UInt64) {
         serialized {
             guard sessionEpoch.matches(session), pipelineEpoch.matches(pipeline), calibrationEpoch.matches(measurement),
                   currentState == .calibrating, offsetMs.isFinite,
-                  offsetMs == 0 || !calibrationCancelled.load(ordering: .acquiring) else { return }
+                  offsetMs == 0 || calibrationCancellation.matches(cancellation) else { return }
             stateLock.lock()
             if let cfg = config, !Self.isDelayRealizable(mode: cfg.mode, sampleRate: sampleRate,
                                                         signedDelayMs: cfg.initialDelayMs + cfg.manualTrimMs + offsetMs) {
                 stateLock.unlock()
-                calibrationCancelled.store(true, ordering: .releasing)
+                calibrationCancellation.advance()
                 onLog?("Calibration probe would exceed the realizable delay range; canceled without applying it")
                 return
             }
@@ -1845,7 +1833,7 @@ public final class DualOutputEngine: @unchecked Sendable {
             guard let self, self.sessionEpoch.matches(session), self.pipelineEpoch.matches(retryGeneration), self.sessionCanContinue else { return }
             self.reconnectRetryWorkItem = nil
             self.checkForRecovery()
-            if self.currentState == .fallbackLocalOnly || self.isRecoverableError {
+            if !self.routeRevalidationNotified && self.currentState.isWaitingForOutput {
                 self.scheduleReconnectRetryIfNeeded()
             }
         }
@@ -1853,13 +1841,15 @@ public final class DualOutputEngine: @unchecked Sendable {
         controlQueue.asyncAfter(deadline: .now() + delaySec, execute: item)
     }
 
-    private var isRecoverableError: Bool {
-        if case .error = currentState { return true }
-        return false
-    }
-
     private func checkForRecovery() {
         guard sessionCanContinue, !routeRevalidationNotified else { return }
+        if currentState == .waitingForLocalOutput, !routeEpoch.matches(activeRouteEpoch) {
+            stopRequested.store(true, ordering: .releasing)
+            sessionEpoch.advance()
+            stopInternalOnControlQueue()
+            onRouteRevalidationRequired?(.defaultOutputChanged)
+            return
+        }
         stateLock.lock()
         let cfg = config
         stateLock.unlock()
@@ -2267,11 +2257,10 @@ public final class DualOutputEngine: @unchecked Sendable {
             self.lastVolumeSnapshot = snap
             self.config?.initialLocalVolumeOffset = snap.balanceOffset
             let userMuted = self.config?.localMuted ?? false
-            let follow = self.config?.followSystemVolume ?? true
             let liveCtx = self.rtContext
             self.stateLock.unlock()
             if wasCalibrating { self.cancelAcousticCalibration() }
-            liveCtx?.localGainSmoother.setMuted(userMuted || snap.localMuted || (follow && snap.shouldMirrorMuteToLocal))
+            liveCtx?.localGainSmoother.setMuted(snap.mutesLocalPlayback(softwareMuted: userMuted))
             liveCtx?.homepodGainSmoother?.setMuted(snap.primaryMuted || snap.primarySilencedForLocalOnly)
             self.onVolumeChanged?(snap)
         }
@@ -2427,7 +2416,8 @@ public final class DualOutputEngine: @unchecked Sendable {
             guard curState != .idle, curState != .sleeping, let cfg else { return }
             self.onLog?("HAL event: \(event.source) \(event.selector) -> \(event.detail)")
 
-            if curState == .fallbackLocalOnly || self.isRecoverableError {
+            if case .error = curState { return }
+            if curState.isWaitingForOutput {
                 self.checkForRecovery()
                 return
             }
@@ -2728,7 +2718,7 @@ public final class DualOutputEngine: @unchecked Sendable {
     private func teardownResources(fadeOut: Bool, stopMonitor: Bool = false, restoreLocalHardware: Bool = false) {
         pipelineEpoch.advance()
         calibrationEpoch.advance()
-        calibrationCancelled.store(true, ordering: .releasing)
+        calibrationCancellation.advance()
         stateLock.lock()
         let liveCtx = rtContext
         stateLock.unlock()

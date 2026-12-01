@@ -7,11 +7,14 @@ public enum SyncState: Equatable, Sendable {
     case active
     case calibrating
     case homepodDisconnected
+    case waitingForLocalOutput
     case fallbackLocalOnly
     case reconnecting
     case sleeping
     case tccDenied
     case error(String)
+
+    var isWaitingForOutput: Bool { self == .fallbackLocalOnly || self == .waitingForLocalOutput }
 
     /// Silence alone can put an otherwise live pipeline into tccDenied. An explicit
     /// test sound can distinguish a quiet room from unavailable system audio.
@@ -83,7 +86,6 @@ public struct SyncStateMachine: Sendable {
             lastCalibratedDelayMs = nil
             pendingReconnectRecalibration = false
             wasFallbackBeforeSleep = false
-            isLocalDeviceMissing = false
             reconnectingFromLocalMissing = false
             state = .starting
             return [
@@ -136,7 +138,7 @@ public struct SyncStateMachine: Sendable {
             return []
 
         case .homepodDisconnected:
-            guard state == .active || state == .calibrating || state == .starting || state == .awaitingTCC || state == .tccDenied || state == .reconnecting || (isErrorState && !isLocalDeviceMissing) else {
+            guard state == .active || state == .calibrating || state == .starting || state == .awaitingTCC || state == .tccDenied || state == .reconnecting || isErrorState else {
                 return []
             }
             pendingReconnectRecalibration = false
@@ -152,7 +154,7 @@ public struct SyncStateMachine: Sendable {
             return actions
 
         case .homepodReappeared(let newUID):
-            guard state == .fallbackLocalOnly || state == .homepodDisconnected || (isErrorState && !isLocalDeviceMissing) else {
+            guard state == .fallbackLocalOnly || state == .homepodDisconnected || isErrorState else {
                 return []
             }
             homepodUID = newUID
@@ -175,16 +177,14 @@ public struct SyncStateMachine: Sendable {
             }
             pendingReconnectRecalibration = false
             reconnectingFromLocalMissing = false
-            isLocalDeviceMissing = true
-            state = .error("Local output device disconnected")
+            state = .waitingForLocalOutput
             return [
                 .log("Local output device lost; stopping tap bridge cleanly (HomePod native path preserved)"),
                 .stopDualPipeline(fadeOut: false),
             ]
 
         case .localDeviceReappeared:
-            if case .error = state, isLocalDeviceMissing, let hp = homepodUID, let loc = localUID {
-                isLocalDeviceMissing = false
+            if state == .waitingForLocalOutput, let hp = homepodUID, let loc = localUID {
                 reconnectingFromLocalMissing = true
                 pendingReconnectRecalibration = true
                 state = .reconnecting
@@ -196,10 +196,9 @@ public struct SyncStateMachine: Sendable {
             return []
 
         case .localDeviceReappearedWithHomePodState(let liveHomePodUID):
-            guard case .error = state, isLocalDeviceMissing, let loc = localUID else {
+            guard state == .waitingForLocalOutput, let loc = localUID else {
                 return []
             }
-            isLocalDeviceMissing = false
             if let hp = liveHomePodUID {
                 let uidChanged = (hp != homepodUID)
                 homepodUID = hp
@@ -299,8 +298,7 @@ public struct SyncStateMachine: Sendable {
             if reconnectingFromLocalMissing {
                 reconnectingFromLocalMissing = false
                 pendingReconnectRecalibration = false
-                isLocalDeviceMissing = true
-                state = .error("Local output reconnect failed: \(msg)")
+                state = .waitingForLocalOutput
                 return [
                     .log("Transient local-output reconnect failure (\(msg)); preserving HomePod native path"),
                     .stopDualPipeline(fadeOut: false),
@@ -329,7 +327,6 @@ public struct SyncStateMachine: Sendable {
             let wasFallback = (state == .fallbackLocalOnly) || (state == .sleeping && wasFallbackBeforeSleep)
             pendingReconnectRecalibration = false
             wasFallbackBeforeSleep = false
-            isLocalDeviceMissing = false
             reconnectingFromLocalMissing = false
             state = .idle
             var actions: [SyncAction] = [

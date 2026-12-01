@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Continuous real-device soak with acknowledged 80/120/160 ms acoustic probes.
 
-One airsync process runs throughout. Three offsets identify the signed local-minus-
-HomePod residual and reject stationary room echoes. Missing/stale telemetry, failed
+One airsync process runs throughout. Three forward offsets estimate the signed
+local-minus-HomePod delay. Competing paths require a verified reverse measurement. Missing/stale telemetry, failed
 trials, route changes, counter resets and incomplete cleanup fail verification.
 """
 import argparse
 import hashlib
+from itertools import product
 import json
 import math
 import os
@@ -22,6 +23,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 OFFSETS = (80.0, 120.0, 160.0)
+REVERSE_OFFSET = -80.0
+PROBE_MAX_PEAKS = 6
+PROBE_SEPARATION_MS = 5.0
+ACOUSTIC_METHOD = "multi-peak-signed-residual-v2"
+
+
+class ReverseProbeRequired(ValueError):
+    """Several arrival paths explain the forward probes."""
+
 MODES = {"p1-single": "p1SingleAggregate", "p1-ring": "p1DecoupledRing", "p2": "p2MutedFanOut"}
 ROUTE_SIGNATURE = ("homepodUID", "localUID", "mode", "sampleRate", "homepodSampleRate",
                    "baseDelayMs", "homepodStreamLatencyFrames")
@@ -176,17 +186,18 @@ def validate_probe_telemetry(checkpoint, report, ticks):
     assert_probe_state(baseline, base_trim, signed_base, signature)
     assert_probe_state(restored, base_trim, signed_base, signature)
     phases = checkpoint.get("probePhases")
-    if not isinstance(phases, list) or len(phases) != 3:
-        raise ValueError("missing full telemetry for each of the three acoustic phases")
+    offsets = checkpoint["probeOffsetsMs"]
+    if not isinstance(phases, list) or len(phases) != len(offsets):
+        raise ValueError("missing full telemetry for each acoustic phase")
     boundary = baseline["elapsedSec"]
     previous_trim = base_trim
     windows = []
-    for phase, offset in zip(phases, OFFSETS):
+    for phase, offset in zip(phases, offsets):
         command, ack, completed = (phase.get(key) for key in ("commandAfterElapsedSec", "ackElapsedSec", "completedElapsedSec"))
         duration = phase.get("measuredDurationSec")
         if (phase.get("probeOffsetMs") != offset or any(not finite(value) for value in (command, ack, completed, duration))
                 or not boundary <= command < ack < completed <= restored["elapsedSec"]
-                or duration < checkpoint["totalTrials"] / 3 * 1.25):
+                or duration < report["probeReps"] * 1.25):
             raise ValueError("invalid/missing acoustic phase timing or offset")
         raw = [tick for tick in ticks if ack <= tick["elapsedSec"] <= completed]
         if (len(raw) < 2 or raw[0]["elapsedSec"] != ack or raw[-1]["elapsedSec"] != completed
@@ -215,7 +226,7 @@ def validate_probe_telemetry(checkpoint, report, ticks):
 
 
 def solve_probe_triplet(deltas, offsets=OFFSETS, max_consistency_ms=8.0):
-    """Same signed two-offset hypotheses as AcousticCalibrator, always checked at a third offset.
+    """Fit the arrival order of a candidate path and check it against a third offset.
 
     Return each offset's inferred residual independently; do not average away a bad
     measurement before computing the acoustic percentile.
@@ -241,11 +252,87 @@ def solve_probe_triplet(deltas, offsets=OFFSETS, max_consistency_ms=8.0):
             "consistencyErrorMs": error, "thirdOffsetErrorMs": third_error}
 
 
+def credible_arrivals(trial, template_frames):
+    peaks, snrs, magnitudes = (trial.get(key) for key in ("peaksMsFromSubmit", "peaksSNR", "peaksMagnitude"))
+    if (not isinstance(peaks, list) or not 2 <= len(peaks) <= PROBE_MAX_PEAKS
+            or trial.get("peakCount") != len(peaks) or any(not finite(p) or p < 0 for p in peaks)
+            or any(b <= a for a, b in zip(peaks, peaks[1:]))
+            or not isinstance(snrs, list) or len(snrs) != len(peaks) or any(not finite(v) or v < 6 for v in snrs)
+            or not isinstance(magnitudes, list) or len(magnitudes) != len(peaks)
+            or any(not finite(v) or v <= 0 for v in magnitudes)):
+        raise ValueError("incomplete or invalid acoustic peaks")
+    floor = max(.00020 * math.sqrt(template_frames), .04 * max(magnitudes))
+    arrivals = [p for p, magnitude in zip(peaks, magnitudes) if magnitude >= floor]
+    if len(arrivals) < 2:
+        raise ValueError("fewer than two audible arrivals")
+    return arrivals
+
+
+def solve_arrivals(arrivals, reverse_offset=None):
+    # Anchor every candidate to the earliest credible arrival. Per-offset residuals
+    # are kept separately so a good median cannot hide a bad acoustic trial.
+    gaps = [[peak - group[0] for peak in group[1:]] for group in arrivals]
+    forward = gaps[:3]
+
+    def stationary(gap):
+        return all(any(abs(gap - other) <= 3 for other in group) for group in forward)
+
+    moving = [[gap for gap in group if not stationary(gap)] for group in forward]
+    fits = []
+    for path in product(*moving):
+        try:
+            fit = solve_probe_triplet(path)
+        except ValueError:
+            continue
+        residuals = fit["signedResidualsMs"]
+        fits.append((statistics.median(residuals), fit, path))
+    if not fits:
+        raise ValueError("no signed path across the three forward probes")
+    if reverse_offset is not None:
+        if any(not all(fit["localAfterHomePod"]) or residual + reverse_offset >= -PROBE_SEPARATION_MS
+               for residual, fit, _ in fits):
+            raise ValueError("reverse offset cannot reverse the arrival order for all competing paths")
+        confirmed = []
+        for residual, fit, path in fits:
+            # The delayed local speaker must move from last to first. A reflection
+            # after its direct arrival can no longer impersonate the first arrival.
+            for gap in gaps[3]:
+                observed = -gap - reverse_offset
+                if abs(observed - residual) <= 3:
+                    extended = {**fit, "signedResidualsMs": fit["signedResidualsMs"] + [observed],
+                                "localAfterHomePod": fit["localAfterHomePod"] + [False]}
+                    confirmed.append((residual, extended, path + (gap,)))
+        fits = confirmed
+        if not fits:
+            raise ValueError("reverse probe did not confirm a direct arrival")
+    low, high = min(x[0] for x in fits), max(x[0] for x in fits)
+    crosses_limit = len({max(abs(x) for x in fit["signedResidualsMs"]) <= 5 for _, fit, _ in fits}) > 1
+    if high - low > 3 or crosses_limit:
+        if len(arrivals) == 3:
+            raise ReverseProbeRequired("competing arrival paths require a reverse probe")
+        raise ValueError("competing paths remain after the reverse probe")
+    _, fit, path = min(fits, key=lambda x: max(x[1]["signedResidualsMs"]) - min(x[1]["signedResidualsMs"]))
+    times = [group[0] if after else group[0] + gap
+             for group, after, gap in zip(arrivals, fit["localAfterHomePod"], path)]
+    return fit, times
+
+
 def analyze_checkpoint(bench_reports, reps, expected_homepod_uid):
-    if len(bench_reports) != 3 or reps < 1:
+    if len(bench_reports) not in (3, 4) or reps < 1:
         raise ValueError("all three probe reports and at least one trial are required")
     identity = None
-    for report in bench_reports:
+    offsets = list(OFFSETS)
+    reverse_offset = None
+    if len(bench_reports) == 4:
+        reverse_offset = bench_reports[-1].get("probeOffsetMs")
+        if not finite(reverse_offset) or not REVERSE_OFFSET <= reverse_offset < 0:
+            raise ValueError("invalid reverse probe offset")
+        offsets.append(reverse_offset)
+    captures = []
+    for offset, report in zip(offsets, bench_reports):
+        if (report.get("probeOffsetMs") != offset or report.get("maxPeaks") != PROBE_MAX_PEAKS
+                or report.get("minSeparationMs") != PROBE_SEPARATION_MS or report.get("chirpDurationMs") != 120):
+            raise ValueError("probe does not contain multi-peak capture evidence for the expected offset")
         current = tuple(report.get(key) for key in ("targetDeviceUID", "inputDeviceUID", "targetSampleRate", "inputSampleRate"))
         if current[0] != expected_homepod_uid or not isinstance(current[1], str) or not current[1]:
             raise ValueError("acoustic probe used a different receiver or unknown microphone")
@@ -259,23 +346,15 @@ def analyze_checkpoint(bench_reports, reps, expected_homepod_uid):
             raise ValueError("incomplete acoustic trials")
         if [trial.get("trial") for trial in trials] != list(range(1, reps + 1)):
             raise ValueError("duplicate or missing acoustic trial identities")
-        for trial in trials:
-            peaks, snrs = trial.get("peaksMsFromSubmit"), trial.get("peaksSNR")
-            if (not isinstance(peaks, list) or len(peaks) != 2 or trial.get("peakCount") != 2
-                    or any(not finite(value) for value in peaks) or not 0 <= peaks[0] < peaks[1]
-                    or not isinstance(snrs, list) or len(snrs) != 2
-                    or any(not finite(value) or value < 6 for value in snrs)):
-                raise ValueError("acoustic trial lacks two finite, ordered, high-SNR peaks")
+        captures.append([credible_arrivals(trial, current[3] * .12) for trial in trials])
     residuals, homepod_submits, solved_trials = [], [], []
-    for index in range(reps):
-        peaks = [report["trials"][index]["peaksMsFromSubmit"] for report in bench_reports]
-        solved = solve_probe_triplet([pair[1] - pair[0] for pair in peaks])
+    for arrivals in zip(*captures):
+        solved, times = solve_arrivals(arrivals, reverse_offset)
         residuals.extend(solved["signedResidualsMs"])
-        homepod_submits.extend(pair[0 if local_after else 1]
-                               for pair, local_after in zip(peaks, solved["localAfterHomePod"]))
+        homepod_submits.extend(times)
         solved_trials.append(solved)
-    return {"acousticMethod": "three-offset-signed-residual", "probeOffsetsMs": list(OFFSETS),
-            "validDualPeakTrials": reps * 3, "totalTrials": reps * 3,
+    return {"acousticMethod": ACOUSTIC_METHOD, "probeOffsetsMs": list(offsets),
+            "validDualPeakTrials": reps * len(offsets), "totalTrials": reps * len(offsets),
             "signedErrorMsList": residuals, "signedErrorP50Ms": percentile(residuals, .5),
             "residualAbsP95Ms": percentile([abs(value) for value in residuals], .95),
             "residualAbsMaxMs": max(abs(value) for value in residuals),
@@ -325,18 +404,19 @@ def validation_failures(report):
     checkpoint_windows = []
     for checkpoint in checkpoints:
         count = checkpoint.get("validDualPeakTrials")
-        if (checkpoint.get("acousticMethod") != "three-offset-signed-residual"
-                or checkpoint.get("probeOffsetsMs") != list(OFFSETS)
+        if (checkpoint.get("acousticMethod") != ACOUSTIC_METHOD
+                or not isinstance(checkpoint.get("probeOffsetsMs"), list)
+                or len(checkpoint["probeOffsetsMs"]) not in (3, 4)
                 or type(count) is not int or count < 3 or count != checkpoint.get("totalTrials")):
             failures.append("incomplete acoustic trials")
             break
         try:
-            if count % 3:
-                raise ValueError("trial count is not a complete three-offset set")
-            if type(report.get("probeReps")) is not int or count != report["probeReps"] * 3:
+            if type(report.get("probeReps")) is not int or count != report["probeReps"] * len(checkpoint["probeOffsetsMs"]):
                 raise ValueError("acoustic trials do not match the requested repetitions")
-            verified = analyze_checkpoint(checkpoint.get("rawProbeReports", []), count // 3, report.get("homepodUID"))
-            if checkpoint.get("signedErrorMsList") != verified["signedErrorMsList"]:
+            verified = analyze_checkpoint(checkpoint.get("rawProbeReports", []), report["probeReps"], report.get("homepodUID"))
+            if (checkpoint["probeOffsetsMs"] != verified["probeOffsetsMs"]
+                    or checkpoint.get("signedErrorMsList") != verified["signedErrorMsList"]
+                    or checkpoint.get("homepodSubmitMsList") != verified["homepodSubmitMsList"]):
                 raise ValueError("stored residuals do not match raw acoustic evidence")
             checkpoint_windows.append(validate_probe_telemetry(checkpoint, report, ticks))
             all_residuals.extend(verified["signedErrorMsList"])
@@ -440,7 +520,9 @@ class TelemetryWatch:
             time.sleep(.1)
         raise RuntimeError("missing fresh telemetry after acoustic phase completion")
 
-    def wait_for_trim(self, process, trim, newer_than, baseline_signed_delay, offset, timeout):
+    def wait_for_trim(self, process, base_trim, newer_than, baseline_signed_delay, offset, timeout):
+        # A reverse request uses up to 80 ms of the live route's available delay.
+        # Read back its actual negative step and verify both the target and rendered delay.
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if process.poll() is not None:
@@ -450,8 +532,9 @@ class TelemetryWatch:
                 tm = tick["telemetry"]
                 target = tm["targetLocalDelayMs"] - tm["targetHomePodDelayMs"]
                 actual = tm["activeLocalDelayMs"] - tm["activeHomePodDelayMs"]
-                if (abs(tm["manualTrimMs"] - trim) < .01
-                        and abs(target - baseline_signed_delay - offset) < .5
+                applied = round(tm["manualTrimMs"] - base_trim, 6)
+                matches = REVERSE_OFFSET <= applied < 0 if offset == REVERSE_OFFSET else abs(applied - offset) < .01
+                if (matches and abs(target - baseline_signed_delay - applied) < .5
                         and abs(actual - target) < 1):
                     return tick
             time.sleep(.1)
@@ -508,9 +591,13 @@ def main():
             and 1 <= args.probe_reps <= 100 and finite(args.status_interval) and .05 <= args.status_interval <= 10
             and finite(args.trim_ms) and abs(args.trim_ms) <= 50):
         parser.error("invalid duration, probe interval/count, telemetry interval or trim")
-    checkpoint_budget = 3 * (args.probe_reps * 2.1 + 1.5 + 2 * args.status_interval) + 2 * args.status_interval
+    phase_budget = args.probe_reps * 2.1 + 1.5 + 2 * args.status_interval
+    checkpoint_budget = 3 * phase_budget + 2 * args.status_interval
     if args.duration_sec < 2 * checkpoint_budget + 5 or args.probe_interval_sec < checkpoint_budget:
         parser.error(f"three-offset validation needs duration >= {2 * checkpoint_budget + 5:.0f}s and probe interval >= {checkpoint_budget:.0f}s")
+    # Reserve room for a witness when the requested schedule allows it. A witness
+    # on a shorter schedule can extend the recording; phases never overlap.
+    checkpoint_budget = min(checkpoint_budget + phase_budget, args.probe_interval_sec, (args.duration_sec - 5) / 2)
     probe_times = [2.0]
     next_time = args.probe_interval_sec
     final_start = args.duration_sec - checkpoint_budget
@@ -556,7 +643,8 @@ def main():
             command = [str(binaries["airsync"]), "--mode", args.mode, "--delay-ms", "auto",
                        "--homepod-device-id", args.homepod_device_id,
                        "--trim-ms", str(args.trim_ms), "--status-interval", str(args.status_interval),
-                       "--telemetry-jsonl", args.telemetry_jsonl, "--probe-offsets-ms", "80,120,160"]
+                       "--telemetry-jsonl", args.telemetry_jsonl, "--probe-offsets-ms", "80,120,160",
+                       "--probe-witness-ms", str(REVERSE_OFFSET)]
             if args.confirm_current_homepod:
                 command.append("--confirm-current-homepod")
             if args.calibrate:
@@ -596,18 +684,29 @@ def main():
                     route_signature = tuple(before[key] for key in ROUTE_SIGNATURE)
                     assert_probe_state(tick, args.trim_ms, before["baseDelayMs"] + args.trim_ms, route_signature)
                     bench_reports, probe_phases, restored = [], [], None
+                    report["incompleteCheckpoint"] = {"index": probe_index, "rawProbeReports": bench_reports,
+                                                      "probePhases": probe_phases}
                     checkpoint_start = elapsed
                     try:
-                        for offset_index, offset in enumerate(OFFSETS):
+                        for offset_index, offset in enumerate((*OFFSETS, REVERSE_OFFSET)):
+                            if offset == REVERSE_OFFSET:
+                                try:
+                                    analyze_checkpoint(bench_reports, args.probe_reps, before["homepodUID"])
+                                    break
+                                except ReverseProbeRequired:
+                                    print("[soak] competing forward paths; measuring reverse offset", flush=True)
                             newer_than = watch.last["elapsedSec"]
                             process.send_signal(signal.SIGUSR1)
-                            ack = watch.wait_for_trim(process, args.trim_ms + offset, newer_than, baseline_signed,
+                            ack = watch.wait_for_trim(process, args.trim_ms, newer_than, baseline_signed,
                                                       offset, timeout=max(8, args.status_interval * 4))
+                            if offset == REVERSE_OFFSET:
+                                offset = round(ack["telemetry"]["manualTrimMs"] - args.trim_ms, 6)
                             watch.probe_state = (args.trim_ms + offset, baseline_signed + offset, route_signature)
                             assert_probe_state(ack, *watch.probe_state)
                             probe_path = Path(directory) / f"checkpoint-{probe_index}-{offset_index}.json"
                             bench_command = [str(binaries["acoustic-bench"]), "--target", before["homepodUID"],
-                                             "--max-peaks", "2", "--reps", str(args.probe_reps), "--gap", ".85",
+                                             "--max-peaks", str(PROBE_MAX_PEAKS), "--min-sep-ms", str(PROBE_SEPARATION_MS),
+                                             "--reps", str(args.probe_reps), "--gap", ".85",
                                              "--record-sec", "1.25", "--amplitude", ".30", "--min-snr", "6",
                                              "--probe-offset-ms", str(offset), "--json-out", str(probe_path)]
                             child = subprocess.Popen(bench_command, stdout=log, stderr=subprocess.STDOUT)
@@ -619,8 +718,10 @@ def main():
                                         raise RuntimeError("acoustic probe timed out or audio engine exited")
                                     watch.poll()
                                     time.sleep(.1)
-                                if child.returncode != 0:
-                                    raise RuntimeError(f"acoustic probe failed with exit code {child.returncode}")
+                                if probe_path.exists():
+                                    bench_reports.append(json.loads(probe_path.read_text()))
+                                if child.returncode != 0 or len(bench_reports) != offset_index + 1:
+                                    raise RuntimeError(f"acoustic probe incomplete (exit {child.returncode})")
                                 phase_duration = time.monotonic() - phase_started
                                 # Include every sample during capture and a newly emitted sample
                                 # after child exit, preventing a pre-recording acknowledgement from
@@ -636,7 +737,6 @@ def main():
                             finally:
                                 watch.probe_state = None
                                 stop_process(child)
-                            bench_reports.append(json.loads(probe_path.read_text()))
                             current = watch.poll()["telemetry"]
                             if tuple(current[key] for key in ROUTE_SIGNATURE) != route_signature:
                                 raise RuntimeError("route latency or device combination changed during an acoustic checkpoint")
@@ -656,8 +756,9 @@ def main():
                                        "baseDelayMs": before["baseDelayMs"],
                                        "homepodStreamLatencyFrames": before["homepodStreamLatencyFrames"]})
                     report["checkpoints"].append(checkpoint)
+                    del report["incompleteCheckpoint"]
                     probe_index += 1
-                    print(f"[soak cp#{probe_index}] all {args.probe_reps * 3} trials valid; |residual| P95={checkpoint['residualAbsP95Ms']:.3f}ms", flush=True)
+                    print(f"[soak cp#{probe_index}] all {checkpoint['totalTrials']} trials valid; |residual| P95={checkpoint['residualAbsP95Ms']:.3f}ms", flush=True)
                     continue
                 if tick["telemetry"]["peakDBFS"] < -95:
                     silent_since = now if silent_since is None else silent_since
@@ -704,7 +805,7 @@ def main():
         if denominator > 0:
             drift = sum((x - x_mean) * (y - y_mean) for x, y in pairs) / denominator
     report["overallAcousticSummary"] = {
-        "method": "three-offset-signed-residual", "checkpointCount": len(report["checkpoints"]),
+        "method": ACOUSTIC_METHOD, "checkpointCount": len(report["checkpoints"]),
         "totalDualPeakTrials": len(residuals), "signedErrorP50Ms": percentile(residuals, .5),
         "residualAbsP50Ms": percentile([abs(value) for value in residuals], .5),
         "residualAbsP95Ms": percentile([abs(value) for value in residuals], .95),

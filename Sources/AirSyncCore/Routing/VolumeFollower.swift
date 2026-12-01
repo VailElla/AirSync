@@ -78,6 +78,10 @@ public struct VolumeSnapshot: Equatable, Sendable {
     /// True while HomePod is intentionally kept mounted & muted for instant zero-disconnect Mac-only passthrough.
     public let primarySilencedForLocalOnly: Bool
 
+    func mutesLocalPlayback(softwareMuted: Bool) -> Bool {
+        softwareMuted || localMuted || (syncEnabled && shouldMirrorMuteToLocal)
+    }
+
     public init(
         primaryAvailable: Bool,
         primaryVolume: Float32,
@@ -209,6 +213,8 @@ public final class VolumeFollower: @unchecked Sendable {
     private let localVolumeBits = Atomic<UInt32>(Float32(0.0).bitPattern)
     private let hasLocalVolume = Atomic<Bool>(false)
     private let localMutedAtomic = Atomic<Bool>(false)
+    // Only used when a live output cannot apply a mute in hardware.
+    private let localMuteFallback = Atomic<Bool>(false)
 
     private let listenerOwner = UUID()
     private let listenerRegistry = HALPropertyListenerRegistry.shared
@@ -303,7 +309,7 @@ public final class VolumeFollower: @unchecked Sendable {
     }
 
     public var isLocalMuted: Bool {
-        localMutedAtomic.load(ordering: .acquiring)
+        localMuteFallback.load(ordering: .acquiring) || localMutedAtomic.load(ordering: .acquiring)
             || (hasLocalVolume.load(ordering: .acquiring) && currentLocalVolume <= 0.0001)
     }
 
@@ -334,7 +340,7 @@ public final class VolumeFollower: @unchecked Sendable {
         let pMuted = primaryMutedAtomic.load(ordering: .acquiring) || (hasP && pVol <= 0.0001)
         let hasL = hasLocalVolume.load(ordering: .acquiring)
         let lVol = hasL ? Float32(bitPattern: localVolumeBits.load(ordering: .acquiring)) : 0.0
-        let lMuted = localMutedAtomic.load(ordering: .acquiring) || (hasL && lVol <= 0.0001)
+        let lMuted = localMuteFallback.load(ordering: .acquiring) || localMutedAtomic.load(ordering: .acquiring) || (hasL && lVol <= 0.0001)
 
         return VolumeSnapshot(
             primaryAvailable: hasP,
@@ -409,6 +415,7 @@ public final class VolumeFollower: @unchecked Sendable {
         hasSavedLocal = true
         hasPrimaryVolume.store(false, ordering: .releasing)
         hasLocalVolume.store(savedLocalVolume != nil, ordering: .releasing)
+        localMuteFallback.store(false, ordering: .releasing)
         localMutedAtomic.store(savedLocalMuted ?? false, ordering: .releasing)
         if let lv = savedLocalVolume {
             localVolumeBits.store(lv.bitPattern, ordering: .releasing)
@@ -888,7 +895,11 @@ public final class VolumeFollower: @unchecked Sendable {
             }
         }
         if let m = readMuted {
-            localMutedAtomic.store(m, ordering: .releasing)
+            let wasMuted = localMutedAtomic.exchange(m, ordering: .acquiringAndReleasing)
+            if m { localMuteFallback.store(false, ordering: .releasing) }
+            if wasMuted && !m && !echoGuard.matchesMuteEcho(false, now: now) {
+                lock.withLock { lastMirroredMuteToLocal = false }
+            }
         }
         ioLock.unlock()
         detailCb?(currentSnapshot())
@@ -1071,9 +1082,9 @@ public final class VolumeFollower: @unchecked Sendable {
             return
         }
         let succeeded = Self.writeMuteStatic(localDeviceID, muted: muted)
-        if let actual = succeeded ? muted : Self.readMuteStatic(localDeviceID) {
-            localMutedAtomic.store(actual, ordering: .releasing)
-        }
+        let actual = succeeded ? muted : Self.readMuteStatic(localDeviceID)
+        localMuteFallback.store(muted && actual != true, ordering: .releasing)
+        if let actual { localMutedAtomic.store(actual, ordering: .releasing) }
     }
 
     // MARK: - Static CoreAudio Volume / Mute Accessors

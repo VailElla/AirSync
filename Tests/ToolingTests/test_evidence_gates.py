@@ -35,8 +35,9 @@ def tick(elapsed):
 
 def acoustic_reports(residual=1.5, reps=5):
     return [{"targetDeviceUID": "hp", "inputDeviceUID": "mic", "targetSampleRate": 48000,
-             "inputSampleRate": 48000,
-             "trials": [{"trial": index + 1, "peakCount": 2, "peaksSNR": [20, 30],
+             "inputSampleRate": 48000, "maxPeaks": DRIVER.PROBE_MAX_PEAKS, "minSeparationMs": 5,
+             "probeOffsetMs": offset, "chirpDurationMs": 120,
+             "trials": [{"trial": index + 1, "peakCount": 2, "peaksSNR": [20, 30], "peaksMagnitude": [.1, .2],
                          "peaksMsFromSubmit": [100, 100 + abs(offset + residual)]} for index in range(reps)]}
             for offset in DRIVER.OFFSETS]
 
@@ -124,6 +125,39 @@ class AcousticEvidenceTests(unittest.TestCase):
         self.assertEqual(checkpoint["residualAbsP95Ms"], 1.5)
         self.assertEqual(len(checkpoint["rawProbeReports"]), 3)
 
+    def test_stronger_late_reflection_needs_reverse_and_cannot_hide_12ms_error(self):
+        reports = acoustic_reports(reps=2)
+        for report in reports:
+            for trial in report["trials"]:
+                offset = report["probeOffsetMs"]
+                trial.update(peakCount=3, peaksMsFromSubmit=[350, 338 + offset, 350 + offset],
+                             peaksSNR=[50, 20, 40], peaksMagnitude=[1, .4, .8])
+        with self.assertRaises(DRIVER.ReverseProbeRequired):
+            DRIVER.analyze_checkpoint(reports, 2, "hp")
+        reverse = copy.deepcopy(reports[0])
+        reverse["probeOffsetMs"] = DRIVER.REVERSE_OFFSET
+        for trial in reverse["trials"]:
+            trial.update(peaksMsFromSubmit=[258, 270, 350], peaksMagnitude=[.4, .8, 1])
+        checkpoint = DRIVER.analyze_checkpoint(reports + [reverse], 2, "hp")
+        self.assertEqual(checkpoint["signedErrorMsList"], [-12] * 8)
+        self.assertEqual(checkpoint["residualAbsP95Ms"], 12)
+        clipped = copy.deepcopy(reverse)
+        clipped["probeOffsetMs"] = -35
+        for trial in clipped["trials"]:
+            trial.update(peaksMsFromSubmit=[303, 315, 350])
+        self.assertEqual(DRIVER.analyze_checkpoint(reports + [clipped], 2, "hp")["signedErrorMsList"], [-12] * 8)
+        for trial in reverse["trials"]:
+            trial.update(peakCount=4, peaksMsFromSubmit=[258, 270, 338, 350],
+                         peaksMagnitude=[.4, .8, .6, 1], peaksSNR=[20, 40, 30, 50])
+        with self.assertRaisesRegex(ValueError, "competing paths remain"):
+            DRIVER.analyze_checkpoint(reports + [reverse], 2, "hp")
+
+    def test_old_two_peak_capture_cannot_be_revalidated_as_direct_sound(self):
+        reports = acoustic_reports()
+        reports[0]["maxPeaks"] = 2
+        with self.assertRaisesRegex(ValueError, "multi-peak"):
+            DRIVER.analyze_checkpoint(reports, 5, "hp")
+
     def test_no_averaging_away_a_bad_residual(self):
         # Pair's average is +5ms, but one actual inferred arrival is +9ms.
         reports = acoustic_reports(5)
@@ -148,13 +182,14 @@ class AcousticEvidenceTests(unittest.TestCase):
 
 
 class SoakEvidenceGateTests(unittest.TestCase):
-    def report(self):
+    def report(self, reverse=False):
         ticks = [tick(value) for value in range(0, 101, 5)]
         by_time = {reading["elapsedSec"]: reading for reading in ticks}
         checkpoints = []
-        for start in (0, 60):
+        offsets = [*DRIVER.OFFSETS, -35] if reverse else DRIVER.OFFSETS
+        for start in (0, 55 if reverse else 60):
             phases = []
-            for index, offset in enumerate(DRIVER.OFFSETS):
+            for index, offset in enumerate(offsets):
                 command, ack, completed = start + index * 10, start + index * 10 + 5, start + index * 10 + 10
                 for at in (ack, completed):
                     by_time[at]["telemetry"].update({"manualTrimMs": offset, "targetLocalDelayMs": 300 + offset,
@@ -162,8 +197,18 @@ class SoakEvidenceGateTests(unittest.TestCase):
                 phases.append({"probeOffsetMs": offset, "commandAfterElapsedSec": command,
                                "ackElapsedSec": ack, "completedElapsedSec": completed, "measuredDurationSec": 1.5,
                                "rawTelemetryTicks": [by_time[ack], by_time[completed]]})
-            checkpoint = DRIVER.analyze_checkpoint(acoustic_reports(reps=1), 1, "hp")
-            checkpoint.update({"baselineTick": by_time[start], "restoredTick": by_time[start + 35],
+            reports = acoustic_reports(reps=1)
+            if reverse:
+                for capture in reports:
+                    trial = capture["trials"][0]
+                    trial["peaksMsFromSubmit"].append(trial["peaksMsFromSubmit"][1] + 12)
+                    trial.update(peakCount=3, peaksMagnitude=[1, .4, .8], peaksSNR=[50, 20, 40])
+                witness = copy.deepcopy(reports[0])
+                witness["probeOffsetMs"] = offsets[-1]
+                witness["trials"][0]["peaksMsFromSubmit"] = [66.5, 78.5, 100]
+                reports.append(witness)
+            checkpoint = DRIVER.analyze_checkpoint(reports, 1, "hp")
+            checkpoint.update({"baselineTick": by_time[start], "restoredTick": by_time[start + 10 * len(offsets) + 5],
                                "probePhases": phases})
             checkpoints.append(checkpoint)
         result = DRIVER.telemetry_summary(ticks, 0, 100, 5, 1, "p1-ring", "aabbccddeeff")
@@ -177,6 +222,16 @@ class SoakEvidenceGateTests(unittest.TestCase):
 
     def test_complete_measurements_pass(self):
         self.assertEqual(DRIVER.validation_failures(self.report()), [])
+
+    def test_reverse_witness_requires_matching_raw_phase_and_rendered_delay(self):
+        report = self.report(reverse=True)
+        self.assertEqual(DRIVER.validation_failures(report), [])
+        checkpoint = report["checkpoints"][0]
+        checkpoint["probePhases"][-1]["probeOffsetMs"] = -80
+        self.assertTrue(DRIVER.validation_failures(report))
+        report = self.report(reverse=True)
+        report["checkpoints"][0]["rawProbeReports"].pop()
+        self.assertTrue(DRIVER.validation_failures(report))
 
     def test_empty_short_missing_or_stale_evidence_fails(self):
         self.assertTrue(DRIVER.validation_failures({}))

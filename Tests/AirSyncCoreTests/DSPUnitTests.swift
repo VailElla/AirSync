@@ -751,9 +751,9 @@ final class DSPUnitTests: XCTestCase {
         XCTAssertEqual(fsm.state, .active)
         XCTAssertEqual(fsm.reconnectCount, 1)
 
-        // 5. Local device disconnect sets error & blocks homepodReappeared until localDeviceReappeared
+        // 5. Local device disconnect waits for the selected local output & blocks homepodReappeared until localDeviceReappeared
         _ = fsm.handle(.localDeviceDisconnected)
-        if case .error = fsm.state {} else { XCTFail("Expected .error after localDeviceDisconnected") }
+        XCTAssertEqual(fsm.state, .waitingForLocalOutput)
         XCTAssertTrue(fsm.handle(.homepodReappeared(newUID: "hp-other")).isEmpty)
         let locRec = fsm.handle(.localDeviceReappeared)
         XCTAssertEqual(fsm.state, .reconnecting)
@@ -977,7 +977,7 @@ final class DSPUnitTests: XCTestCase {
         // 1. Local speaker drops; HomePod remains Default Output
         let disc = fsm.handle(.localDeviceDisconnected)
         XCTAssertFalse(disc.contains(.switchDefaultOutputToLocalFallback(localUID: "BuiltInSpeakerDevice")))
-        if case .error = fsm.state {} else { XCTFail("Expected .error on localDeviceDisconnected") }
+        XCTAssertEqual(fsm.state, .waitingForLocalOutput)
 
         // 2. Local speaker reappears, starts reconnecting, then transiently fails during startPipelineInternal
         let retry1 = fsm.handle(.localDeviceReappeared)
@@ -988,9 +988,7 @@ final class DSPUnitTests: XCTestCase {
         let localFail = fsm.handle(.pipelineFailed("transient local device start error"))
         // CRITICAL: Must NOT switch Default Output away from working HomePod onto broken local device!
         XCTAssertFalse(localFail.contains(.switchDefaultOutputToLocalFallback(localUID: "BuiltInSpeakerDevice")))
-        if case .error = fsm.state {} else {
-            XCTFail("Transient local-output reconnect failure must stay in .error (preserving HomePod), got \(fsm.state)")
-        }
+        XCTAssertEqual(fsm.state, .waitingForLocalOutput)
 
         // 3. While local was missing, HomePod ALSO changed UID -> local reappears with new HomePod UID -> MUST recover!
         let recNewHP = fsm.handle(.localDeviceReappearedWithHomePodState(homepodUID: "hp-new"))

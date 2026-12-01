@@ -389,7 +389,7 @@ public enum AirPlayRouteSwitcher {
         return matchesTargetName(outputName, targetName: target.device.name)
     }
 
-    static func classifyCurrentOutput(uid: String, name: String, systemReceiverIDs: [String]?,
+    static func classifyCurrentOutput(uid: String, name: String?, systemReceiverIDs: [String]?,
                                       target: AirPlayRouteTarget?, userConfirmed: Bool,
                                       followSystem: Bool) -> AirPlayRouteSwitchResult? {
         let unbound: AirPlayRouteSwitchResult? = followSystem && !userConfirmed ? .currentSystemAirPlay(deviceUID: uid) : nil
@@ -404,7 +404,7 @@ public enum AirPlayRouteSwitcher {
                 }
             }
         }
-        if canConfirmOutput(named: name, target: target, userConfirmed: userConfirmed) {
+        if let name, canConfirmOutput(named: name, target: target, userConfirmed: userConfirmed) {
             return userConfirmed ? .manuallyConfirmed(deviceUID: uid) : .alreadyActive(deviceUID: uid)
         }
         return unbound
@@ -426,20 +426,22 @@ public enum AirPlayRouteSwitcher {
                     var previousID: AudioDeviceID?
                     var previousResult: AirPlayRouteSwitchResult?
                     let confirmed = stage.poll(for: 1, every: 0.12) { () -> AirPlayRouteSwitchResult? in
-                        let snapshot = HALProber.snapshot(outputsOnly: true)
-                        guard let device = snapshot.devices.first(where: { $0.objectID == snapshot.defaultOutputDeviceID }),
-                              device.isAlive, device.outputChannels > 0, device.transportRaw == kAudioDeviceTransportTypeAirPlay,
-                              target?.preferredHALUID.map({ $0 == device.uid }) ?? true else {
+                        let deviceID = HALProber.getDeviceID(forSystemSelector: kAudioHardwarePropertyDefaultOutputDevice)
+                        guard HALProber.getUInt32(deviceID, selector: kAudioDevicePropertyTransportType).0 == kAudioDeviceTransportTypeAirPlay,
+                              HALProber.isLiveOutputDevice(deviceID),
+                              let uid = HALProber.getString(deviceID, selector: kAudioDevicePropertyDeviceUID).0, !uid.isEmpty,
+                              target?.preferredHALUID.map({ $0 == uid }) ?? true else {
                             previousID = nil
                             previousResult = nil
                             return nil
                         }
                         let ids = target != nil ? ASCurrentSystemAudioReceiverIDs() : nil
-                        let proof = classifyCurrentOutput(uid: device.uid, name: device.name, systemReceiverIDs: ids,
+                        let name = HALProber.getString(deviceID, selector: kAudioObjectPropertyName).0
+                        let proof = classifyCurrentOutput(uid: uid, name: name, systemReceiverIDs: ids,
                                                           target: target, userConfirmed: userConfirmed, followSystem: followSystem)
-                        defer { previousID = device.objectID; previousResult = proof }
-                        guard previousID == device.objectID, proof == previousResult,
-                              HALProber.getDeviceID(forSystemSelector: kAudioHardwarePropertyDefaultOutputDevice) == device.objectID
+                        defer { previousID = deviceID; previousResult = proof }
+                        guard previousID == deviceID, proof == previousResult,
+                              HALProber.getDeviceID(forSystemSelector: kAudioHardwarePropertyDefaultOutputDevice) == deviceID
                         else { return nil }
                         return proof
                     }

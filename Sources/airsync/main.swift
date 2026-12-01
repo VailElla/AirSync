@@ -28,6 +28,7 @@ func printUsage() {
       --calibrate                     Run one-shot mic calibration. Pause other audio first.
                                       Both speakers must be audible. Failure returns nonzero.
       --probe-offsets-ms <80,120,160>  SIGUSR1 cycles probe trims; SIGUSR2 restores base (default: 80)
+      --probe-witness-ms <-MS>        Maximum reverse step (limited by available delay); SIGUSR2 restarts the sequence
       --simulation-jitter <MODE>      bipolar (default) or legacy for historical benchmark replay
       --simulate-60m [--json-out P]   Run accelerated 60-min independent-clock + jitter + reconnect simulation
       --help                          Show this help
@@ -47,7 +48,7 @@ func argVal(_ flag: String) -> String? {
 
 let valueOptions: Set<String> = ["--mode", "--homepod-device-id", "--homepod-uid", "--local-uid", "--delay-ms", "--trim-ms",
                                "--gain", "--duration", "--status-interval", "--telemetry-jsonl", "--json-out",
-                               "--probe-offsets-ms", "--simulation-jitter"]
+                               "--probe-offsets-ms", "--probe-witness-ms", "--simulation-jitter"]
 let switches: Set<String> = ["--no-follow-volume", "--calibrate", "--simulate-60m", "--list-homepods", "--verify-homepod", "--confirm-current-homepod"]
 var seenOptions: Set<String> = []
 var optionIndex = 0
@@ -92,6 +93,12 @@ let probeOffsets = rawProbeOffsets.compactMap { Double($0) }
 guard probeOffsets.count == rawProbeOffsets.count, (1...8).contains(probeOffsets.count),
       probeOffsets.allSatisfy({ $0.isFinite && $0 > 0 && $0 <= 500 }) else {
     fputs("ERROR: --probe-offsets-ms requires 1 to 8 positive finite offsets no greater than 500 ms.\n", stderr)
+    exit(2)
+}
+
+let witnessOffset = argVal("--probe-witness-ms").flatMap(Double.init)
+if argVal("--probe-witness-ms") != nil && !(witnessOffset.map { $0.isFinite && $0 < 0 && $0 >= -500 } ?? false) {
+    fputs("ERROR: --probe-witness-ms requires a negative offset of at most 500 ms in magnitude.\n", stderr)
     exit(2)
 }
 
@@ -301,7 +308,7 @@ let stopSema = DispatchSemaphore(value: 0)
 let routeCancellation = RouteSwitchCancellation()
 let sigQueue = DispatchQueue(label: "com.airsync.signals")
 let activeSignalSources = installSignalSources(
-    engine: engine, baseTrimMs: trimMs, probeOffsets: probeOffsets,
+    engine: engine, baseTrimMs: trimMs, probeOffsets: probeOffsets, witness: witnessOffset,
     stopFlag: stopFlag, stopSema: stopSema, queue: sigQueue, routeCancellation: routeCancellation
 )
 let receiverBrowser = AirPlayBonjourBrowser()
@@ -462,6 +469,7 @@ final class ProbeOffsetSequence: @unchecked Sendable {
     private let offsets: [Double]
     private var index = 0
     init(_ offsets: [Double]) { self.offsets = offsets }
+    func reset() { lock.withLock { index = 0 } }
     func next() -> Double {
         lock.lock(); defer { lock.unlock() }
         let value = offsets[index]
@@ -564,6 +572,7 @@ nonisolated func installSignalSources(
     engine: DualOutputEngine,
     baseTrimMs: Double,
     probeOffsets: [Double],
+    witness: Double?,
     stopFlag: AtomicStopFlag,
     stopSema: DispatchSemaphore,
     queue: DispatchQueue,
@@ -579,7 +588,7 @@ nonisolated func installSignalSources(
     let sigUsr1 = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: queue)
     let sigUsr2 = DispatchSource.makeSignalSource(signal: SIGUSR2, queue: queue)
 
-    let probeSequence = ProbeOffsetSequence(probeOffsets)
+    let probeSequence = ProbeOffsetSequence(probeOffsets + (witness.map { [$0] } ?? []))
     let shutdown: @Sendable () -> Void = {
         routeCancellation.cancel()
         if stopFlag.trigger() {
@@ -592,7 +601,18 @@ nonisolated func installSignalSources(
     sigTerm.setEventHandler(handler: shutdown)
     sigUsr1.setEventHandler {
         guard !stopFlag.isStopped else { return }
-        let offset = probeSequence.next()
+        var offset = probeSequence.next()
+        if offset < 0 {
+            let t = engine.telemetrySnapshot()
+            let minimum = t.mode == .p2MutedFanOut ? -3000 :
+                DualOutputEngine.minimumLocalDelayMs(mode: t.mode, sampleRate: t.sampleRate)
+            offset = max(offset, ceil(minimum - t.baseDelayMs - baseTrimMs), -500 - baseTrimMs)
+            guard offset < 0 else {
+                stopFlag.markFailed()
+                fputs("ERROR: This route has no delay available for a reverse probe.\n", stderr)
+                return
+            }
+        }
         let trim = baseTrimMs + offset
         guard (-500.0...500.0).contains(trim) else {
             stopFlag.markFailed()
@@ -611,6 +631,7 @@ nonisolated func installSignalSources(
     }
     sigUsr2.setEventHandler {
         guard !stopFlag.isStopped else { return }
+        if witness != nil { probeSequence.reset() }
         engine.setManualTrimMs(baseTrimMs) { actual in
             guard let actual, abs(actual - baseTrimMs) < 0.001 else {
                 stopFlag.markFailed()
@@ -674,7 +695,12 @@ nonisolated func makeRouteFailureCallback(engine: DualOutputEngine, stopFlag: At
 nonisolated func makeStateFailureCallback(engine: DualOutputEngine, stopFlag: AtomicStopFlag,
                                           stopSema: DispatchSemaphore) -> @Sendable (SyncState) -> Void {
     { [weak engine] state in
-        guard case .error(let message) = state else { return }
+        let message: String
+        switch state {
+        case .waitingForLocalOutput: message = "Local output disconnected"
+        case .error(let detail): message = detail
+        default: return
+        }
         fputs("ERROR: Audio pipeline failed: \(message)\n", stderr)
         stopFlag.markFailed()
         if stopFlag.trigger() { engine?.stopAsync(); stopSema.signal() }

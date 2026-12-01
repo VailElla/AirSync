@@ -5,6 +5,18 @@ import XCTest
 @testable import AirSyncCore
 
 final class AudioSafetyRegressionTests: XCTestCase {
+    func testHardwareUnmuteReopensLocalPlaybackUnlessSoftMuted() {
+        func snapshot(muted: Bool) -> VolumeSnapshot {
+            VolumeSnapshot(primaryAvailable: true, primaryVolume: 0.3, primaryMuted: false,
+                           localAvailable: true, localVolume: 0.3, localMuted: muted,
+                           masterVolume: 0.3, syncEnabled: true, balanceOffset: 0, shouldMirrorMuteToLocal: false)
+        }
+        let config = DualOutputConfig(homepodUID: "hp", localUID: "local")
+        XCTAssertTrue(snapshot(muted: true).mutesLocalPlayback(softwareMuted: config.localMuted))
+        XCTAssertFalse(snapshot(muted: false).mutesLocalPlayback(softwareMuted: config.localMuted))
+        XCTAssertTrue(snapshot(muted: false).mutesLocalPlayback(softwareMuted: true))
+    }
+
     func testMacOnlyMuteRestoresRawStateAndRetainsFailedRestore() {
         var override = PrimaryMuteOverride()
         var muted = false
