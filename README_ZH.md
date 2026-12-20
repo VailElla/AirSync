@@ -4,7 +4,7 @@
 
 [![macOS](https://img.shields.io/badge/macOS-15%2B%20%7C%2027.2%20%E5%AE%9E%E6%B5%8B%E9%AA%8C%E8%AF%81-blue.svg)](#运行要求)
 [![Swift](https://img.shields.io/badge/Swift-6.0%2B-orange.svg)](#编译与安装)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
 
 **AirSync** 是一款原生 macOS 菜单栏应用与命令行工具，可让 **Mac 内置扬声器** 与 **Apple HomePod** 同时播放并实现毫秒级声学时间对齐——同时完整保留 Apple 原生 HomePod AirPlay 音频链路、系统音量键以及断连自动回退能力。
 
@@ -135,6 +135,6 @@ soak 工具现在要求连续且新鲜的遥测、持续递增的输入/输出�
 
 ---
 
-## 开源许可
+## 许可
 
-本项目采用 [MIT License](LICENSE) 开源，`Sources/` 下所有代码均为独立编写的原生 Swift 代码。
+本项目按 [MITNC-1.0 许可证](LICENSE) 发布，`Sources/` 下所有代码均为独立编写的原生 Swift 代码。
