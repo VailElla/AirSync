@@ -4,7 +4,7 @@
 
 [![macOS](https://img.shields.io/badge/macOS-15%2B%20%7C%2027.2%20Verified-blue.svg)](#requirements)
 [![Swift](https://img.shields.io/badge/Swift-6.0%2B-orange.svg)](#build--installation)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
 
 **AirSync** is a lightweight, native macOS menu bar app and CLI that lets you play audio **simultaneously and in acoustic sync** on your **Mac built-in speakers** and **Apple HomePod** — while preserving Apple's native HomePod AirPlay audio engine, system volume keys, and clean disconnect fallback.
 
@@ -167,4 +167,4 @@ The soak tool now requires fresh continuous telemetry, advancing input/output ca
 
 ## License
 
-Released under the [MIT License](LICENSE). All source code in `Sources/` is clean-room Swift.
+Released under the [MITNC-1.0 License](LICENSE). All source code in `Sources/` is clean-room Swift.
