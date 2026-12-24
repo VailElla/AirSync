@@ -33,6 +33,8 @@ rm -rf "$APP_DIR"
 mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
 
 cp "$ROOT/.build/release/AirSyncMenuBar" "$APP_DIR/Contents/MacOS/AirSync"
+cp "$ROOT/LICENSE" "$APP_DIR/Contents/Resources/LICENSE"
+test -f "$APP_DIR/Contents/Resources/LICENSE"
 
 # Generate native macOS AppIcon.icns
 TMP_ICON_DIR="$(mktemp -d)"

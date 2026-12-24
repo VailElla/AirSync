@@ -10,7 +10,7 @@
 
 [![macOS](https://img.shields.io/badge/macOS-15%2B-blue.svg)](#运行要求)
 [![Swift](https://img.shields.io/badge/Swift-6.0%2B-orange.svg)](#编译与安装)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
 
 ## 第一次使用
 
@@ -153,6 +153,6 @@ soak 工具现在要求连续且新鲜的遥测、持续递增的输入/输出�
 
 ---
 
-## 开源许可
+## 许可
 
-本项目采用 [MIT License](LICENSE) 开源，`Sources/` 下所有代码均为独立编写的原生 Swift 代码。
+本项目按 [MITNC-1.0 许可证](LICENSE) 发布，`Sources/` 下所有代码均为独立编写的原生 Swift 代码。

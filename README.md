@@ -10,7 +10,7 @@ Play the same song through **your Mac speakers and HomePod together**. AirSync l
 
 [![macOS](https://img.shields.io/badge/macOS-15%2B-blue.svg)](#requirements)
 [![Swift](https://img.shields.io/badge/Swift-6.0%2B-orange.svg)](#build--installation)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
 
 ## First playback
 
@@ -185,4 +185,4 @@ The soak tool now requires fresh continuous telemetry, advancing input/output ca
 
 ## License
 
-Released under the [MIT License](LICENSE). All source code in `Sources/` is clean-room Swift.
+Released under the [MITNC-1.0 License](LICENSE). All source code in `Sources/` is clean-room Swift.
