@@ -19,7 +19,9 @@ concurrency:
 
 jobs:
   build-and-test:
-    runs-on: macos-15
+    # GitHub-hosted macOS arm64 (macos-15) runners hit acquisition timeouts under
+    # capacity constraints; use the Intel macOS 15 pool until arm64 stabilizes.
+    runs-on: macos-15-intel
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
