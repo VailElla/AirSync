@@ -12,6 +12,8 @@ struct LogEntry: Identifiable {
 
 private enum PrefKeys {
     static let autoStart = "airsync.autoStartAirPlay"
+    static let showVirtual = "airsync.showVirtualOutputs"
+    static let outputs = "airsync.outputs.v2"
     static let localOutput = "airsync.localOutput.v1"
     static let mode = "airsync.mode"
     static let localGain = "airsync.localGain"
@@ -44,13 +46,41 @@ final class AirSyncViewModel: ObservableObject {
     @Published var selectedHomePodUID: String = ""
     @Published private(set) var localOutput = LocalOutputSelection()
     @Published private(set) var autoStart = AirPlayAutoStart(enabled: true)
-    @Published private(set) var additionalVolume: VolumeSnapshot?
+    @Published private(set) var outputs = SyncOutputs([LocalOutputSelection()])
+    @Published private(set) var volumes: [String: VolumeSnapshot] = [:]
+    @Published private(set) var failedOutputs: Set<String> = []
+    var availableUIDs: Set<String> { Set(localDevices.map(\.uid)) }
+    @Published var showVirtual = UserDefaults.standard.bool(forKey: PrefKeys.showVirtual) {
+        didSet { defaults.set(showVirtual, forKey: PrefKeys.showVirtual) }
+    }
+    @Published private var bridgeDelays: [String: Double] = [:]
+
+    func compensationMs(for uid: String) -> Double? {
+        guard isRunning, !isMacOnlyPassthrough else { return nil }
+        if uid == selectedLocalUID {
+            guard let telemetry, telemetry.localUID == uid else { return nil }
+            return telemetry.targetLocalDelayMs
+        }
+        return bridgeDelays[uid]
+    }
+
+    var outputRows: [LocalOutputSelection] {
+        let connected = localDevices.filter {
+            outputs.isVisible(uid: $0.uid, transport: $0.transportRaw, showVirtual: showVirtual)
+        }.map { device in
+            let repeated = localDevices.filter { $0.name == device.name }.count > 1
+            return LocalOutputSelection(uid: device.uid, name: repeated ? "\(device.name) · \(device.objectID)" : device.name)
+        }
+        return connected + outputs.members.filter { !availableUIDs.contains($0.uid) }
+    }
     var selectedLocalUID: String { localOutput.uid }
     var localDevice: HALDeviceInfo? { localDevices.first { $0.uid == selectedLocalUID } }
     var usingMacSpeakers: Bool { selectedLocalUID == LocalOutputSelection.speakers }
     var localName: String { usingMacSpeakers ? tr(.volumeMacLabel) : localDevice?.name ?? localOutput.name }
-    var canIncludeSpeakers: Bool { !usingMacSpeakers && mode != .p2MutedFanOut }
-    var usesAdditionalSpeakers: Bool { localOutput.usesAdditionalSpeakers(mode: mode, listening: activeListeningMode) }
+    var multipleOutputs: Bool { outputs.members.count > 1 }
+    var additionalUIDs: Set<String> {
+        outputs.additional(available: availableUIDs, primary: selectedLocalUID, mode: mode, listening: activeListeningMode)
+    }
     var canChangeLocalOutput: Bool {
         !controlsBusy && !isCalibrating && !systemSleeping && !awaitingReceiverValidation
             && (!isRunning || engineState.canRequestAcousticCalibration || engineState == .waitingForLocalOutput)
@@ -112,9 +142,10 @@ final class AirSyncViewModel: ObservableObject {
     private let defaults = UserDefaults.standard
     private let calibrationProfiles = CalibrationProfileStore()
     private let engine = DualOutputEngine(role: .menuOutput)
-    private let speakers = DualOutputEngine(role: .additionalSpeakers)
-    private var speakerGeneration: UInt64 = 0
-    private var speakerSession = false
+    private var bridges: [String: DualOutputEngine] = [:]
+    private var stoppingBridges: Set<String> = []
+    private let bridgeStops = DispatchGroup()
+    private var cleanupFailed = false
     private var restartRevision: UInt64?
     private let bonjourBrowser = AirPlayBonjourBrowser()
     private let systemVolumeController = SystemVolumeController()
@@ -232,15 +263,14 @@ final class AirSyncViewModel: ObservableObject {
     }
 
     var isMasterMuted: Bool {
-        if homepodVolumeAvailable && macVolumeAvailable {
-            return homepodMuted && macMuted
-        }
-        if homepodVolumeAvailable { return homepodMuted }
-        return macMuted
+        (!homepodVolumeAvailable || homepodMuted) && (!macVolumeAvailable || macMuted)
+            && volumes.values.allSatisfy { $0.localMuted }
+            && (homepodVolumeAvailable || macVolumeAvailable || !volumes.isEmpty)
     }
 
     var hasVolumeImbalance: Bool {
-        homepodVolumeAvailable && macVolumeAvailable && abs(homepodVolume - macVolume) >= 0.015
+        homepodVolumeAvailable && ((macVolumeAvailable && abs(homepodVolume - macVolume) >= 0.015)
+            || volumes.values.contains { $0.localAvailable && abs(Double($0.localVolume) - homepodVolume) >= 0.015 })
     }
 
     var activeSystemOutputDescription: String {
@@ -372,12 +402,17 @@ final class AirSyncViewModel: ObservableObject {
             Task { @MainActor in
                 guard let self, self.operationGeneration == generation, !self.isQuitting else { return }
                 self.engineState = state
+                if state.canRequestAcousticCalibration && self.isRunning {
+                    self.reconcileBridges()
+                    if self.pollTimer == nil { self.startPolling() }
+                }
                 self.statusText = self.formatState(state)
                 if state != .calibrating && !state.canRequestAcousticCalibration { self.isCalibrating = false }
                 if state == .waitingForLocalOutput || state == .fallbackLocalOnly || state == .sleeping {
-                    self.stopAdditionalSpeakers()
+                    self.stopBridges()
                 }
                 if state == .waitingForLocalOutput {
+                    self.scheduleHALRefresh()
                     // The session still owns the requested mode while its local IOProc is stopped.
                     self.isStarting = false
                     self.isRunning = self.wantsDualOutput
@@ -386,7 +421,7 @@ final class AirSyncViewModel: ObservableObject {
                     self.telemetry = nil
                 }
                 if case .error(let message) = state {
-                    self.stopAdditionalSpeakers()
+                    self.stopBridges()
                     self.isStarting = false
                     self.isRunning = false
                     self.requestedListeningMode = .homePodOnly
@@ -401,14 +436,21 @@ final class AirSyncViewModel: ObservableObject {
                 }
             }
         }
-        engine.onBaseDelayChanged = { [weak self] _, reason in
+        engine.onBaseDelayChanged = { [weak self] _, _ in
             Task { @MainActor in
                 guard let self, self.operationGeneration == generation, self.wantsDualOutput else { return }
                 let applied = self.engine.telemetrySnapshot()
                 self.baseDelayMs = applied.baseDelayMs
                 self.manualTrimMs = applied.manualTrimMs
-                self.alignmentSummary = self.fmt(.baseDelayUpdatedSummaryFormat, reason,
+                self.alignmentSummary = self.fmt(.baseDelayUpdatedSummaryFormat, self.localName,
                                                 applied.baseDelayMs, applied.baseDelayMs + applied.manualTrimMs)
+            }
+        }
+        engine.onExternalVolumeChange = { [weak self] change in
+            Task { @MainActor in
+                guard let self, self.operationGeneration == generation else { return }
+                if case .external = change, !self.syncVolumes { return }
+                self.updateAdditionalVolumes(change)
             }
         }
         engine.onVolumeChanged = { [weak self] snapshot in
@@ -526,10 +568,15 @@ final class AirSyncViewModel: ObservableObject {
         if defaults.object(forKey: PrefKeys.localGain) != nil {
             localGain = max(0.0, min(1.5, defaults.double(forKey: PrefKeys.localGain)))
         }
-        if let data = defaults.data(forKey: PrefKeys.localOutput),
+        if let data = defaults.data(forKey: PrefKeys.outputs),
+           let saved = try? JSONDecoder().decode([LocalOutputSelection].self, from: data) {
+            outputs = SyncOutputs(saved)
+        } else if let data = defaults.data(forKey: PrefKeys.localOutput),
            let output = try? JSONDecoder().decode(LocalOutputSelection.self, from: data), !output.uid.isEmpty {
-            localOutput = output
+            outputs = SyncOutputs(migrating: output)
         }
+        if multipleOutputs && mode == .p2MutedFanOut { mode = .p1DecoupledRing }
+        localOutput = outputs.members.first ?? LocalOutputSelection(uid: "", name: "")
         loadLocalVolumePreferences()
         if defaults.object(forKey: PrefKeys.autoStart) != nil {
             autoStart.setEnabled(defaults.bool(forKey: PrefKeys.autoStart))
@@ -619,6 +666,7 @@ final class AirSyncViewModel: ObservableObject {
 
     func refreshReceiver() {
         lastIdleCheck = nil
+        failedOutputs.removeAll()
         refreshDevices()
     }
 
@@ -642,6 +690,7 @@ final class AirSyncViewModel: ObservableObject {
             appliedSnapshotSequence = sequence
             applyDevices(snap)
         }
+        guard generation == operationGeneration else { return false }
         if recomputeDelay ?? (!isRunning && !isStarting) { recomputeAutoDelay() }
         checkCurrentReceiver(userConfirmed: false)
         return true
@@ -649,15 +698,25 @@ final class AirSyncViewModel: ObservableObject {
 
     private func applyDevices(_ snap: HALSnapshot) {
         homepodDevices = snap.devices.filter { $0.transportRaw == kAudioDeviceTransportTypeAirPlay && $0.isAlive && $0.outputChannels > 0 }
+        var seen = Set<String>()
         localDevices = snap.devices.filter {
             $0.transportRaw != kAudioDeviceTransportTypeAirPlay && $0.isAlive && $0.outputChannels > 0
                 && $0.isHidden != true && !$0.uid.isEmpty && !$0.uid.hasPrefix("com.airsync.")
+                && seen.insert($0.uid).inserted
         }
 
         let output = snap.devices.first { $0.objectID == snap.defaultOutputDeviceID }
         defaultOutputUID = output?.uid ?? ""
         defaultOutputName = output?.name ?? ""
         updateRouteReadiness()
+        if !controlsBusy && !isCalibrating && !awaitingReceiverValidation {
+            failedOutputs.formIntersection(availableUIDs)
+            if updatePrimary(), isRunning {
+                restartPlayback(requestedListeningMode)
+                return
+            }
+            reconcileBridges()
+        }
         reconfigureVolumeController()
     }
 
@@ -747,6 +806,10 @@ final class AirSyncViewModel: ObservableObject {
 
     func selectTriMode(_ target: OutputListeningMode) {
         guard !controlsBusy, !systemSleeping, !isCalibrating else { return }
+        guard target == .homePodOnly || localDevice != nil else {
+            lastError = tr(.selectOutputs)
+            return
+        }
         guard isAirPlayRouteReady, confirmedRouteRevision == routeRevision.load(ordering: .acquiring) else {
             beginGracefulAutoTakeover(targetMode: target)
             return
@@ -762,7 +825,7 @@ final class AirSyncViewModel: ObservableObject {
         if target == .homePodOnly {
             suppressAutoStart()
             stop()
-        } else if isRunning && canIncludeSpeakers && localOutput.includeSpeakers {
+        } else if isRunning && multipleOutputs {
             restartPlayback(target)
         } else if isRunning {
             let generation = operationGeneration
@@ -1017,12 +1080,21 @@ final class AirSyncViewModel: ObservableObject {
 
     // MARK: - System Volume Controls (Synced & Independent)
 
+    private func updateAdditionalVolumes(_ change: GroupVolumeChange) {
+        guard isRunning, !isMacOnlyPassthrough, isAirPlayRouteReady,
+              confirmedRouteRevision == routeRevision.load(ordering: .acquiring) else { return }
+        for uid in additionalUIDs where volumes[uid] != nil {
+            bridges[uid]?.applyGroupChange(change)
+        }
+    }
+
     func setSyncVolumes(_ enabled: Bool) {
         guard !controlsBusy else { return }
         syncVolumes = enabled
         defaults.set(enabled, forKey: localOutput.preferenceKey(PrefKeys.followSystemVolume))
         if isRunning {
             engine.setFollowSystemVolume(enabled)
+            if enabled, homepodVolumeAvailable { updateAdditionalVolumes(.rebase(primary: Float(homepodVolume))) }
         }
         systemVolumeController.setSyncEnabled(enabled)
         appendLog(tr(enabled ? .volumeModeSyncedLog : .volumeModeIndependentLog))
@@ -1050,6 +1122,9 @@ final class AirSyncViewModel: ObservableObject {
 
         if isRunning {
             engine.setSyncedMasterVolume(Float(clamped))
+            if homepodVolumeAvailable {
+                updateAdditionalVolumes(.master(level: Float(clamped), primary: Float(homepodVolume)))
+            }
         } else {
             systemVolumeController.setMasterVolume(Float32(clamped))
         }
@@ -1062,6 +1137,7 @@ final class AirSyncViewModel: ObservableObject {
         if macVolumeAvailable { macMuted = nextMuted }
         if isRunning {
             engine.setSyncedMasterMuted(nextMuted)
+            updateAdditionalVolumes(.mute(nextMuted))
         } else {
             systemVolumeController.setMasterMute(nextMuted)
         }
@@ -1081,6 +1157,7 @@ final class AirSyncViewModel: ObservableObject {
 
         if isRunning {
             engine.setHomePodVolume(Float(clamped))
+            updateAdditionalVolumes(.rebase(primary: Float(clamped)))
         } else {
             systemVolumeController.setPrimaryVolume(Float32(clamped))
         }
@@ -1128,109 +1205,132 @@ final class AirSyncViewModel: ObservableObject {
     }
 
     func alignVolumesEqual() {
-        guard !controlsBusy, !isMacOnlyPassthrough, homepodVolumeAvailable && macVolumeAvailable else { return }
+        guard !controlsBusy, !isMacOnlyPassthrough, hasVolumeImbalance else { return }
         let target = homepodVolume
         macVolume = target
         masterVolume = target
         volumeBalanceOffset = 0.0
         defaults.set(0.0, forKey: localOutput.preferenceKey(PrefKeys.volumeBalanceOffset))
         if isRunning {
-            engine.alignVolumesEqual()
+            if macVolumeAvailable { engine.alignVolumesEqual() }
+            updateAdditionalVolumes(.match(primary: Float(target)))
         } else {
             systemVolumeController.alignEqual()
         }
         appendLog(fmt(.volumesAlignedLogFormat, target * 100))
     }
 
-    // MARK: - Optional built-in speaker alongside the selected local output
+    // MARK: - Independent device-scoped taps for the other selected clocks
 
-    private var enginesStoppedCleanly: Bool { engine.didCleanlyStop && speakers.didCleanlyStop }
+    private var enginesStoppedCleanly: Bool { engine.didCleanlyStop && !cleanupFailed }
 
     private func stopEngines(completion: @escaping @Sendable () -> Void) {
-        let group = DispatchGroup()
-        group.enter()
-        stopAdditionalSpeakers { group.leave() }
-        group.enter()
-        engine.stopAsync { group.leave() }
-        group.notify(queue: .main, execute: completion)
+        stopBridges()
+        bridgeStops.enter()
+        engine.stopAsync { [bridgeStops] in bridgeStops.leave() }
+        bridgeStops.notify(queue: .main, execute: completion)
     }
 
-    private func stopAdditionalSpeakers(completion: (@Sendable () -> Void)? = nil) {
-        guard speakerSession || completion != nil else { return }
-        speakerGeneration &+= 1
-        speakerSession = false
-        additionalVolume = nil
-        speakers.stopAsync(completion: completion)
+    private func stopBridges() {
+        for uid in Array(bridges.keys) { stopBridge(uid) }
+        failedOutputs.removeAll()
     }
 
-    private func startAdditionalSpeakersIfNeeded() {
-        guard usesAdditionalSpeakers, !speakerSession, isRunning, !systemSleeping,
-              isAirPlayRouteReady, confirmedRouteRevision == routeRevision.load(ordering: .acquiring),
-              let primary = activeAirPlayOutput, localDevice != nil else { return }
-        guard let mac = localDevices.first(where: { $0.uid == LocalOutputSelection.speakers }) else {
-            lastError = tr(.noLocalSpeakerError)
-            return
-        }
-        // A separate unmuted tap lets each local clock have its own ASRC and delay.
-        // This bridge never owns default-output fallback, receiver mute or calibration.
-        let delay = DualOutputEngine.computeAutoAlignment(mode: .p1DecoupledRing, homepod: primary, local: mac)
-        let config = DualOutputConfig(mode: .p1DecoupledRing, homepodUID: primary.uid,
-            localUID: mac.uid, initialDelayMs: delay.baseDelayMs, followSystemVolume: false,
-            restoreLocalHardwareOnStop: false)
-        speakerGeneration &+= 1
-        let generation = speakerGeneration
-        speakerSession = true
-        speakers.onVolumeChanged = { [weak self] volume in
+    private func stopBridge(_ uid: String) {
+        guard let bridge = bridges.removeValue(forKey: uid) else { return }
+        volumes[uid] = nil
+        bridgeDelays[uid] = nil
+        stoppingBridges.insert(uid)
+        bridgeStops.enter()
+        bridge.stopAsync { [weak self, bridgeStops, bridge] in
             Task { @MainActor in
-                guard let self, self.speakerGeneration == generation else { return }
-                self.additionalVolume = volume
+                defer { bridgeStops.leave() }
+                guard let self else { return }
+                self.stoppingBridges.remove(uid)
+                if !bridge.didCleanlyStop {
+                    self.cleanupFailed = true
+                    self.lastError = DualOutputError.cleanupFailed.description
+                } else if self.additionalUIDs.contains(uid) {
+                    self.scheduleHALRefresh()
+                }
             }
         }
-        speakers.onStateChanged = { [weak self] state in
+    }
+
+    private func reconcileBridges() {
+        guard isRunning, !systemSleeping, !controlsBusy, !isCalibrating,
+              engineState == .active, isAirPlayRouteReady,
+              confirmedRouteRevision == routeRevision.load(ordering: .acquiring),
+              let source = activeAirPlayOutput else { return }
+        let wanted = additionalUIDs
+        for uid in Set(bridges.keys).subtracting(wanted) { stopBridge(uid) }
+        guard !cleanupFailed else { return }
+        for device in localDevices where wanted.contains(device.uid) && bridges[device.uid] == nil
+            && !stoppingBridges.contains(device.uid) && !failedOutputs.contains(device.uid) {
+            startBridge(device, source: source)
+        }
+    }
+
+    private func startBridge(_ device: HALDeviceInfo, source: HALDeviceInfo) {
+        let uid = device.uid
+        let bridge = DualOutputEngine(role: .additionalSpeakers)
+        bridges[uid] = bridge
+        let delay = DualOutputEngine.computeAutoAlignment(mode: .p1DecoupledRing, homepod: source, local: device)
+        let config = DualOutputConfig(mode: .p1DecoupledRing, homepodUID: source.uid,
+            localUID: uid, initialDelayMs: delay.baseDelayMs, followSystemVolume: false,
+            restoreLocalHardwareOnStop: false)
+        bridge.onVolumeChanged = { [weak self, weak bridge] volume in
             Task { @MainActor in
-                guard let self, self.speakerGeneration == generation else { return }
+                guard let self, let bridge, self.bridges[uid] === bridge else { return }
+                self.volumes[uid] = volume
+            }
+        }
+        bridge.onStateChanged = { [weak self, weak bridge] state in
+            Task { @MainActor in
+                guard let self, let bridge, self.bridges[uid] === bridge else { return }
                 switch state {
-                case .error(let message):
-                    self.additionalSpeakerFailure(message)
+                case .error(let message): self.bridgeFailure(device, message)
                 case .waitingForLocalOutput, .fallbackLocalOnly, .idle:
-                    self.stopAdditionalSpeakers()
+                    self.stopBridge(uid)
+                    self.scheduleHALRefresh()
                 default: break
                 }
             }
         }
-        speakers.startAsync(config: config) { [weak self] result in
+        bridge.startAsync(config: config) { [weak self, weak bridge] result in
             Task { @MainActor in
-                guard let self, self.speakerGeneration == generation else { return }
+                guard let self, let bridge, self.bridges[uid] === bridge else { return }
                 switch result {
                 case .success:
                     guard self.confirmedRouteRevision == self.routeRevision.load(ordering: .acquiring),
-                          self.isRunning, self.usesAdditionalSpeakers else {
-                        self.stopAdditionalSpeakers()
+                          self.isRunning, self.additionalUIDs.contains(uid) else {
+                        self.stopBridge(uid)
                         return
                     }
-                    self.additionalVolume = self.speakers.currentVolumeSnapshot()
-                    self.appendLog(String(format: "Additional Mac speakers active, HAL delay %.2f ms", delay.baseDelayMs))
-                case .failure(let error):
-                    self.additionalSpeakerFailure(String(describing: error))
+                    self.volumes[uid] = bridge.currentVolumeSnapshot()
+                    self.bridgeDelays[uid] = bridge.telemetrySnapshot().targetLocalDelayMs
+                    self.appendLog(String(format: "Additional output active: %@, %.2f ms", device.name, delay.baseDelayMs))
+                case .failure(let error): self.bridgeFailure(device, String(describing: error))
                 }
             }
         }
     }
 
-    private func additionalSpeakerFailure(_ message: String) {
-        stopAdditionalSpeakers()
-        lastError = "Mac — " + message
-        appendLog("Additional Mac output failed: " + message)
+    private func bridgeFailure(_ device: HALDeviceInfo, _ message: String) {
+        failedOutputs.insert(device.uid)
+        stopBridge(device.uid)
+        lastError = device.name + " — " + message
+        appendLog("Additional output failed: " + device.name + " " + message)
     }
 
-    func setAdditionalVolume(_ value: Double) {
-        guard speakerSession, !controlsBusy, value.isFinite else { return }
-        speakers.setLocalHardwareVolume(Float(value))
+    func setAdditionalVolume(_ uid: String, _ value: Double) {
+        guard !controlsBusy, value.isFinite else { return }
+        bridges[uid]?.setLocalHardwareVolume(Float(value))
     }
 
-    func toggleAdditionalMute() {
-        guard speakerSession, !controlsBusy, let volume = additionalVolume else { return }
-        speakers.setLocalHardwareMuted(!volume.localMuted)
+    func toggleAdditionalMute(_ uid: String) {
+        guard !controlsBusy, let volume = volumes[uid] else { return }
+        bridges[uid]?.setLocalHardwareMuted(!volume.localMuted)
     }
 
     // MARK: - Mode, Delay & Calibration
@@ -1241,29 +1341,41 @@ final class AirSyncViewModel: ObservableObject {
         volumeBalanceOffset = max(-1, min(1, defaults.double(forKey: localOutput.preferenceKey(PrefKeys.volumeBalanceOffset))))
     }
 
-    func selectLocalOutput(_ uid: String) {
-        guard canChangeLocalOutput, uid != selectedLocalUID,
-              let device = localDevices.first(where: { $0.uid == uid }) else { return }
-        localOutput = LocalOutputSelection(uid: uid, name: device.name)
+    @discardableResult
+    private func updatePrimary() -> Bool {
+        let next = outputs.primary(available: availableUIDs, current: selectedLocalUID)
+            ?? LocalOutputSelection(uid: "", name: "")
+        guard next.uid != selectedLocalUID else { return false }
+        localOutput = next
         loadLocalVolumePreferences()
         hasSavedCalibration = false
         manualTrimMs = 0
-        applyLocalSelection()
+        calibrationStatus = nil
+        return true
     }
 
-    func setIncludeSpeakers(_ enabled: Bool) {
-        guard canChangeLocalOutput, canIncludeSpeakers else { return }
-        localOutput.includeSpeakers = enabled
-        applyLocalSelection()
-    }
-
-    private func applyLocalSelection() {
-        if let data = try? JSONEncoder().encode(localOutput) { defaults.set(data, forKey: PrefKeys.localOutput) }
-        if isRunning {
-            restartPlayback(requestedListeningMode)
+    func setOutput(_ device: LocalOutputSelection, enabled: Bool) {
+        guard canChangeLocalOutput, outputs.contains(device.uid) != enabled,
+              !enabled || (availableUIDs.contains(device.uid) && (mode != .p2MutedFanOut || outputs.members.isEmpty))
+              else { return }
+        outputs.set(device, enabled: enabled)
+        failedOutputs.remove(device.uid)
+        if let data = try? JSONEncoder().encode(outputs.members) { defaults.set(data, forKey: PrefKeys.outputs) }
+        let changed = updatePrimary()
+        lastError = nil
+        if outputs.members.isEmpty {
+            suppressAutoStart()
+            stop()
+        } else if isRunning {
+            if changed || isMacOnlyPassthrough { restartPlayback(.dualSync) }
+            else { reconcileBridges() }
         } else {
             if pendingAutoTakeoverMode == nil { advanceOperation() }
-            refreshDevices(recomputeDelay: true)
+            if enabled && activeAirPlayOutput != nil && pendingAutoTakeoverMode == nil {
+                beginGracefulAutoTakeover(targetMode: .dualSync)
+            } else {
+                refreshDevices(recomputeDelay: true)
+            }
         }
     }
 
@@ -1279,6 +1391,7 @@ final class AirSyncViewModel: ObservableObject {
 
     func onModeChanged() {
         guard !isRunning, !isStarting, !isStopping else { return }
+        if multipleOutputs && mode == .p2MutedFanOut { mode = .p1DecoupledRing }
         advanceOperation()
         defaults.set(mode.rawValue, forKey: PrefKeys.mode)
         refreshDevices(recomputeDelay: true)
@@ -1466,7 +1579,7 @@ final class AirSyncViewModel: ObservableObject {
                     self.appendLog(String(format: "Local output active: %@, %.1f ms",
                         self.localName, applied.baseDelayMs + applied.manualTrimMs))
                     self.startPolling()
-                    self.startAdditionalSpeakersIfNeeded()
+                    self.reconcileBridges()
                 case .failure(let err):
                     self.isStarting = false
                     self.isRunning = false
@@ -1522,7 +1635,7 @@ final class AirSyncViewModel: ObservableObject {
         }
         // Format changes need not publish a system device-list event. Read the actual pair at
         // both measurement boundaries instead of saving a new measurement under a stale UI key.
-        guard isRunning, !controlsBusy, !isMacOnlyPassthrough, !usesAdditionalSpeakers, engineState.canRequestAcousticCalibration else { return }
+        guard isRunning, !controlsBusy, !isMacOnlyPassthrough, !multipleOutputs, engineState.canRequestAcousticCalibration else { return }
         isCalibrating = true
         calibrationStatus = tr(.calibrationRunning)
         calibrationGeneration &+= 1
@@ -1682,8 +1795,9 @@ final class AirSyncViewModel: ObservableObject {
             Task { @MainActor in
                 guard let self, self.operationGeneration == generation, self.isRunning else { return }
                 self.telemetry = self.engine.telemetrySnapshot()
-                if self.speakerSession, case .error(let reason) = self.speakers.currentState {
-                    self.additionalSpeakerFailure(reason)
+                for (uid, bridge) in self.bridges {
+                    let t = bridge.telemetrySnapshot()
+                    self.bridgeDelays[uid] = t.localUID == uid ? t.targetLocalDelayMs : nil
                 }
             }
         }
@@ -1707,7 +1821,7 @@ final class AirSyncViewModel: ObservableObject {
                 self.calibrationGeneration &+= 1
                 self.isCalibrating = false
                 self.appendLog(self.tr(.sleepPauseLog))
-                self.stopAdditionalSpeakers()
+                self.stopBridges()
                 self.engine.handleSystemWillSleep()
             }
         }
@@ -1738,6 +1852,17 @@ final class AirSyncViewModel: ObservableObject {
 
 struct AirSyncMenuView: View {
     @ObservedObject var vm: AirSyncViewModel
+    @State private var showingDiagnostics = false
+
+    private var outputHelp: String {
+        if !vm.isAirPlayRouteReady { return vm.tr(.selectOutputs) }
+        if vm.followsCurrentAirPlay { return vm.tr(.followingSystemAirPlay) }
+        switch vm.activeListeningMode {
+        case .macOnlyPassthrough: return vm.tr(.triModeMacOnlyHint)
+        case .dualSync: return vm.tr(.triModeDualHint)
+        case .homePodOnly: return vm.tr(.triModeHomePodHint)
+        }
+    }
 
     private var statusColor: Color {
         if vm.isSwitchingOutput { return .blue }
@@ -1797,6 +1922,7 @@ struct AirSyncMenuView: View {
                         .frame(width: 7, height: 7)
                     Text(vm.fmt(.systemOutputPrefix, vm.activeSystemOutputDescription))
                         .font(.caption)
+                        .help(outputHelp)
                         .lineLimit(1)
                     Spacer()
                     if vm.bonjourHomePods.count > 1 {
@@ -1839,15 +1965,6 @@ struct AirSyncMenuView: View {
                     .labelsHidden()
                     .controlSize(.small)
                     .disabled(vm.controlsBusy || vm.isCalibrating)
-
-                    Text(vm.tr(
-                        vm.followsCurrentAirPlay ? .followingSystemAirPlay : vm.activeListeningMode == .macOnlyPassthrough
-                            ? .triModeMacOnlyHint
-                            : (vm.activeListeningMode == .dualSync ? .triModeDualHint : .triModeHomePodHint)
-                    ))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
                 } else if vm.pendingAutoTakeoverMode != nil {
                     Text(vm.fmt(vm.activeAirPlayOutput != nil
                         ? .checkingCurrentReceiverFormat : .waitingForHomePodTakeoverFormat, vm.preferredHomePodDisplayName))
@@ -1879,20 +1996,20 @@ struct AirSyncMenuView: View {
             .padding(8)
             .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
 
-            // 2. System Volume Mixer Card (Synced Master + Independent HomePod & Mac)
-            VStack(alignment: .leading, spacing: 6) {
-                Text(vm.tr(.systemVolumeTitle))
-                    .font(.caption.weight(.semibold))
-                if !vm.isMacOnlyPassthrough {
+            if !vm.isMacOnlyPassthrough {
+                VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
-                        Spacer()
-                        if vm.hasVolumeImbalance {
-                            Button(vm.tr(.alignVolumesButton)) {
-                                vm.alignVolumesEqual()
-                            }
-                            .controlSize(.mini)
-                            .help(vm.tr(.alignVolumesHelp))
+                        Text(vm.tr(.systemVolumeTitle))
+                            .font(.caption.weight(.semibold))
+                            .fixedSize()
+                            .help(vm.tr(vm.syncVolumes ? .volumeSyncedHint : .volumeIndependentHint))
+                        Spacer(minLength: 0)
+                        Button(vm.tr(.alignVolumesButton)) {
+                            vm.alignVolumesEqual()
                         }
+                        .controlSize(.mini)
+                        .disabled(vm.controlsBusy || !vm.hasVolumeImbalance)
+                        .help(vm.tr(.alignVolumesHelp))
                         Picker("", selection: Binding(
                             get: { vm.syncVolumes },
                             set: { vm.setSyncVolumes($0) }
@@ -1903,7 +2020,7 @@ struct AirSyncMenuView: View {
                         .pickerStyle(.segmented)
                         .labelsHidden()
                         .controlSize(.mini)
-                        .frame(width: 152)
+                        .fixedSize()
                         .disabled(vm.controlsBusy)
                     }
 
@@ -1935,46 +2052,11 @@ struct AirSyncMenuView: View {
                         onToggleMute: { vm.toggleHomePodMute() }
                     )
                 }
-
-                volumeSliderRow(
-                    icon: vm.macMuted ? "speaker.slash.fill" : (vm.usingMacSpeakers ? "laptopcomputer" : "headphones"),
-                    isMuted: vm.macMuted,
-                    label: vm.localName,
-                    value: Binding(
-                        get: { vm.macVolume },
-                        set: { vm.setMacVolume($0) }
-                    ),
-                    enabled: !vm.controlsBusy && vm.macVolumeAvailable,
-                    unavailableText: vm.tr(.volumeDisconnectedLabel),
-                    onEditingChanged: { vm.setSliderDragging("mac", isEditing: $0) },
-                    onToggleMute: { vm.toggleMacMute() }
-                )
-
-                if let volume = vm.additionalVolume {
-                    volumeSliderRow(
-                        icon: volume.localMuted ? "speaker.slash.fill" : "laptopcomputer",
-                        isMuted: volume.localMuted,
-                        label: vm.tr(.volumeMacLabel),
-                        value: Binding(get: { Double(volume.localVolume) }, set: { vm.setAdditionalVolume($0) }),
-                        enabled: !vm.controlsBusy && volume.localAvailable,
-                        unavailableText: vm.tr(.volumeDisconnectedLabel),
-                        onEditingChanged: { _ in },
-                        onToggleMute: { vm.toggleAdditionalMute() }
-                    )
-                }
-
-                if !vm.isMacOnlyPassthrough {
-                    Text(vm.tr(vm.syncVolumes ? .volumeSyncedHint : .volumeIndependentHint))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                }
+                .padding(8)
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
             }
-            .padding(8)
-            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
 
-            // 3. Devices & Routing Mode
-            VStack(alignment: .leading, spacing: 6) {
+            if !vm.isRunning {
                 HStack {
                     Text(vm.tr(.homepodLabel))
                         .font(.caption)
@@ -1999,68 +2081,22 @@ struct AirSyncMenuView: View {
                     }
                     .labelsHidden()
                     .controlSize(.small)
-                    .disabled(vm.isRunning || vm.controlsBusy)
-                }
-
-                HStack {
-                    Text(vm.tr(.localOutputLabel))
-                        .font(.caption)
-                        .frame(width: 72, alignment: .leading)
-                    Picker(vm.tr(.localOutputLabel), selection: Binding(
-                        get: { vm.selectedLocalUID }, set: { vm.selectLocalOutput($0) }
-                    )) {
-                        if vm.localDevice == nil {
-                            Text("\(vm.localName) · \(vm.tr(.volumeDisconnectedLabel))").tag(vm.selectedLocalUID)
-                        }
-                        ForEach(vm.localDevices, id: \.uid) { device in
-                            let repeated = vm.localDevices.filter { $0.name == device.name }.count > 1
-                            Text(repeated ? "\(device.name) · \(device.objectID)" : device.name).tag(device.uid)
-                        }
-                    }
-                    .labelsHidden()
-                    .controlSize(.small)
-                    .disabled(!vm.canChangeLocalOutput)
-                }
-
-                if vm.localDevice == nil {
-                    Text(vm.fmt(.localUnavailableFormat, vm.localName))
-                        .font(.caption2)
-                        .foregroundStyle(.orange)
-                }
-                if vm.canIncludeSpeakers {
-                    Toggle(vm.tr(.includeMacSpeakers), isOn: Binding(
-                        get: { vm.localOutput.includeSpeakers }, set: { vm.setIncludeSpeakers($0) }
-                    ))
-                    .controlSize(.small)
-                    .disabled(!vm.canChangeLocalOutput)
-                    if vm.localOutput.includeSpeakers {
-                        Text(vm.tr(.additionalSpeakerHint))
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                HStack {
-                    Text(vm.tr(.syncRouteLabel))
-                        .font(.caption)
-                        .frame(width: 72, alignment: .leading)
-                    Picker("", selection: $vm.mode) {
-                        Text(vm.tr(.routeP1Ring)).tag(RoutingMode.p1DecoupledRing)
-                        Text(vm.tr(.routeP1Single)).tag(RoutingMode.p1SingleAggregate)
-                        Text(vm.tr(.routeP2Muted)).tag(RoutingMode.p2MutedFanOut)
-                    }
-                    .labelsHidden()
-                    .controlSize(.small)
-                    .disabled(vm.isRunning || vm.controlsBusy)
-                    .onChange(of: vm.mode) { _, _ in vm.onModeChanged() }
+                    .disabled(vm.controlsBusy)
                 }
             }
+
+            outputChecklist
 
             // 4. Delay Alignment & Acoustic Calibration
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Text(vm.fmt(.localDelayFormat, vm.baseDelayMs + vm.manualTrimMs, vm.manualTrimMs))
+                    Text(vm.multipleOutputs
+                         ? vm.fmt(.deviceTrimFormat, vm.localName, vm.manualTrimMs)
+                         : vm.fmt(.localDelayFormat, vm.baseDelayMs + vm.manualTrimMs, vm.manualTrimMs))
                         .font(.caption.monospacedDigit())
+                        .lineLimit(1)
+                        .help(vm.isRunning ? vm.fmt(.baseDelayUpdatedSummaryFormat, vm.localName,
+                            vm.baseDelayMs, vm.baseDelayMs + vm.manualTrimMs) : vm.alignmentSummary)
                     Spacer()
                     Button(vm.tr(vm.hasSavedCalibration ? .resetHALButton : .autoHALButton)) {
                         Task { await vm.reapplyAutoHALDelay() }
@@ -2073,18 +2109,15 @@ struct AirSyncMenuView: View {
                         Task { await vm.runAcousticCalibration() }
                     }
                     .controlSize(.mini)
-                    .disabled(!vm.isCalibrating && (!vm.isRunning || vm.controlsBusy || !vm.engineState.canRequestAcousticCalibration || vm.usesAdditionalSpeakers || vm.isMacOnlyPassthrough))
-                    .help(vm.isCalibrating ? vm.tr(.cancelCalibrateButton) : vm.tr(.calibrationPreparationHint))
+                    .disabled(!vm.isCalibrating && (!vm.isRunning || vm.controlsBusy || !vm.engineState.canRequestAcousticCalibration || vm.multipleOutputs || vm.isMacOnlyPassthrough))
+                    .help(vm.tr(vm.isCalibrating ? .cancelCalibrateButton
+                                 : vm.multipleOutputs ? .additionalSpeakerHint : .calibrationPreparationHint))
                 }
                 Slider(value: Binding(
                     get: { vm.manualTrimMs },
                     set: { vm.applyTrim($0) }
                 ), in: vm.manualTrimRange, step: 0.5)
                 .disabled(!vm.canAdjustDelay)
-                Text(vm.alignmentSummary)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
                 if vm.canManuallyConfirmReceiver {
                     Button(vm.fmt(.confirmReceiverProfileFormat, vm.preferredHomePodDisplayName)) {
                         vm.checkCurrentReceiver(userConfirmed: true)
@@ -2114,33 +2147,14 @@ struct AirSyncMenuView: View {
                 .padding(.top, 2)
             }
 
-            // 5. Real-Time Telemetry
-            if let t = vm.telemetry {
-                Divider()
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(vm.fmt(.telemetryEngineFormat, t.homepodStreamLatencyFrames, t.homepodSampleRate, t.peakDBFS))
-                        .font(.caption2.monospacedDigit())
-                    Text(vm.fmt(.telemetryDelayFormat, t.activeLocalDelayMs, t.activeHomePodDelayMs, t.ringFillMs, t.driftCorrectionPPM))
-                        .font(.caption2.monospacedDigit())
-                    Text(vm.fmt(
-                        .telemetryStatsFormat,
-                        t.underruns,
-                        t.overruns,
-                        t.primaryVolume * 100,
-                        t.primaryMuted ? vm.tr(.telemetryMutedSuffix) : "",
-                        t.localVolume * 100,
-                        t.localMuted ? vm.tr(.telemetryMutedSuffix) : ""
-                    ))
-                    .font(.caption2.monospacedDigit())
-                    if t.suspectedTCCDenied {
-                        HStack {
-                            Text(vm.tr(.tccSilenceWarning))
-                                .font(.caption2)
-                                .foregroundStyle(.orange)
-                            Button(vm.tr(.openSettingsButton)) { vm.openTCCAudioCaptureSettings() }
-                                .controlSize(.mini)
-                        }
-                    }
+
+            if vm.telemetry?.suspectedTCCDenied == true {
+                HStack {
+                    Text(vm.tr(.tccSilenceWarning))
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                    Button(vm.tr(.openSettingsButton)) { vm.openTCCAudioCaptureSettings() }
+                        .controlSize(.mini)
                 }
             }
 
@@ -2174,30 +2188,153 @@ struct AirSyncMenuView: View {
                     vm.toggleStartStop()
                 }
                 .buttonStyle(.borderedProminent)
+                .disabled(!vm.canStop && vm.localDevice == nil)
 
                 Button(vm.tr(.refreshButton)) { vm.refreshReceiver() }
                 Spacer()
                 Button(vm.tr(.safeQuitButton)) { vm.safeQuit() }
             }
 
-            if !vm.logs.isEmpty {
-                DisclosureGroup(vm.fmt(.diagnosticLogsFormat, vm.logs.count)) {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 2) {
-                            ForEach(vm.logs) { entry in
-                                Text(entry.text)
-                                    .font(.system(size: 9, design: .monospaced))
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                        }
-                    }
-                    .frame(height: 85)
-                }
-                .font(.caption)
+            DisclosureGroup(vm.tr(.diagnostics), isExpanded: $showingDiagnostics) {
+                diagnostics
             }
+            .font(.caption)
         }
         .padding(12)
         .frame(width: 400)
+    }
+
+    private var diagnostics: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(vm.tr(.syncRouteLabel))
+                    .font(.caption)
+                    .frame(width: 72, alignment: .leading)
+                Picker("", selection: $vm.mode) {
+                    Text(vm.tr(.routeP1Ring)).tag(RoutingMode.p1DecoupledRing)
+                    Text(vm.tr(.routeP1Single)).tag(RoutingMode.p1SingleAggregate)
+                    Text(vm.tr(.routeP2Muted)).tag(RoutingMode.p2MutedFanOut).disabled(vm.multipleOutputs)
+                }
+                .labelsHidden()
+                .controlSize(.small)
+                .disabled(vm.isRunning || vm.controlsBusy)
+                .onChange(of: vm.mode) { _, _ in vm.onModeChanged() }
+            }
+            if let t = vm.telemetry {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(vm.fmt(.telemetryEngineFormat, t.homepodStreamLatencyFrames, t.homepodSampleRate, t.peakDBFS))
+                        .font(.caption2.monospacedDigit())
+                    Text(vm.fmt(.telemetryDelayFormat, t.activeLocalDelayMs, t.activeHomePodDelayMs, t.ringFillMs, t.driftCorrectionPPM))
+                        .font(.caption2.monospacedDigit())
+                    Text(vm.fmt(
+                        .telemetryStatsFormat,
+                        t.underruns,
+                        t.overruns,
+                        t.primaryVolume * 100,
+                        t.primaryMuted ? vm.tr(.telemetryMutedSuffix) : "",
+                        t.localVolume * 100,
+                        t.localMuted ? vm.tr(.telemetryMutedSuffix) : ""
+                    ))
+                    .font(.caption2.monospacedDigit())
+                }
+            }
+            if !vm.logs.isEmpty {
+                Text(vm.fmt(.diagnosticLogsFormat, vm.logs.count)).foregroundStyle(.secondary)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(vm.logs) { entry in
+                            Text(entry.text)
+                                .font(.system(size: 9, design: .monospaced))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .textSelection(.enabled)
+                }
+                .frame(height: 80)
+            }
+        }
+        .padding(.top, 4)
+    }
+
+    private var outputChecklist: some View {
+        let rows = vm.outputRows
+        let count = vm.outputs.members.count
+        let height = rows.count * 24 + (vm.volumes.count + (vm.localDevice == nil ? 0 : 1)) * 24
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text(vm.tr(.localOutputLabel)).fontWeight(.semibold)
+                    .help(vm.tr(vm.mode == .p2MutedFanOut ? .singleOutputHint
+                                : count == 0 ? .selectOutputs : .additionalSpeakerHint))
+                Spacer()
+                Text(vm.fmt(.selectedCount, count)).foregroundStyle(.secondary)
+                Menu {
+                    Toggle(vm.tr(.showVirtualOutputs), isOn: $vm.showVirtual)
+                } label: {
+                    Image(systemName: vm.showVirtual ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .accessibilityLabel(vm.tr(.showVirtualOutputs))
+                .help(vm.tr(.showVirtualOutputs))
+                Button { vm.refreshReceiver() } label: { Image(systemName: "arrow.clockwise") }
+                    .buttonStyle(.borderless).help(vm.tr(.refreshButton))
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(rows, id: \.uid) { row in
+                        outputRow(row)
+                    }
+                }
+            }
+            .frame(height: CGFloat(min(168, height)))
+        }
+        .font(.caption)
+        .padding(8)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    @ViewBuilder
+    private func outputRow(_ row: LocalOutputSelection) -> some View {
+        let uid = row.uid
+        let online = vm.availableUIDs.contains(uid)
+        let selected = vm.outputs.contains(uid)
+        let icon = uid == LocalOutputSelection.speakers ? "laptopcomputer"
+            : uid.localizedCaseInsensitiveContains("headphone") ? "headphones" : "speaker.wave.2"
+        Toggle(isOn: Binding(get: { vm.outputs.contains(uid) }, set: { vm.setOutput(row, enabled: $0) })) {
+            HStack(spacing: 5) {
+                Image(systemName: icon).frame(width: 18)
+                Text(row.name).lineLimit(1).help(row.name)
+                Spacer()
+                if !online {
+                    Text(vm.tr(.volumeDisconnectedLabel)).foregroundStyle(.secondary)
+                } else if selected, let ms = vm.compensationMs(for: uid) {
+                    Text(vm.fmt(.compensationFormat, ms))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                }
+                if vm.failedOutputs.contains(uid) { Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange) }
+            }
+            .contentShape(Rectangle())
+        }
+        .toggleStyle(.checkbox)
+        .disabled(!vm.canChangeLocalOutput || (!selected && vm.mode == .p2MutedFanOut && !vm.outputs.members.isEmpty))
+        .frame(height: 24)
+        if selected && online && uid == vm.selectedLocalUID {
+            volumeSliderRow(icon: vm.macMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                isMuted: vm.macMuted, label: "", value: Binding(get: { vm.macVolume }, set: { vm.setMacVolume($0) }),
+                enabled: !vm.controlsBusy && vm.macVolumeAvailable, unavailableText: "—",
+                onEditingChanged: { vm.setSliderDragging("mac", isEditing: $0) }, onToggleMute: { vm.toggleMacMute() })
+                .padding(.leading, 20).frame(height: 24)
+        } else if selected, let volume = vm.volumes[uid] {
+            volumeSliderRow(icon: volume.localMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                isMuted: volume.localMuted, label: "",
+                value: Binding(get: { Double(volume.localVolume) }, set: { vm.setAdditionalVolume(uid, $0) }),
+                enabled: !vm.controlsBusy && volume.localAvailable, unavailableText: "—",
+                onEditingChanged: { _ in }, onToggleMute: { vm.toggleAdditionalMute(uid) })
+                .padding(.leading, 20).frame(height: 24)
+        }
     }
 
     @ViewBuilder
@@ -2221,13 +2358,15 @@ struct AirSyncMenuView: View {
             .disabled(!enabled)
             .help(vm.tr(isMuted ? .volumeUnmuteTooltip : .volumeMuteTooltip))
 
-            Text(label)
-                .help(label)
-                .font(.caption)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(width: 58, alignment: .leading)
-                .foregroundStyle(enabled ? .primary : .secondary)
+            if !label.isEmpty {
+                Text(label)
+                    .help(label)
+                    .font(.caption)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(width: 58, alignment: .leading)
+                    .foregroundStyle(enabled ? .primary : .secondary)
+            }
 
             Slider(value: value, in: 0...1, onEditingChanged: onEditingChanged)
                 .controlSize(.small)

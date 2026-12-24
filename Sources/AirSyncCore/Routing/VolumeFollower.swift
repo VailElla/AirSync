@@ -109,6 +109,29 @@ public struct VolumeSnapshot: Equatable, Sendable {
     }
 }
 
+/// Only the main follower classifies system changes. Other taps share AirPlay but
+/// must never write to it, or treat an independent AirPlay slider edit as a key press.
+public enum GroupVolumeChange: Sendable, Equatable {
+    case external(volume: Float?, mute: Bool?)
+    case master(level: Float, primary: Float)
+    case rebase(primary: Float)
+    case mute(Bool)
+    case match(primary: Float)
+
+    func targets(offset: Float) -> (volume: Float?, mute: Bool?) {
+        switch self {
+        case let .external(volume, mute):
+            return (volume.map { VolumeSyncMath.mirroredLocalVolume(fromPrimary: $0, balanceOffset: offset) }, mute)
+        case let .master(level, primary):
+            let value: Float = level <= 0.001 ? 0 : level >= 0.999 ? 1 : VolumeSyncMath.clampUnit(primary + offset)
+            return (value, level > 0.001 ? false : nil)
+        case let .mute(muted): return (nil, muted)
+        case .match(let primary): return (VolumeSyncMath.clampUnit(primary), nil)
+        case .rebase: return (nil, nil)
+        }
+    }
+}
+
 struct EchoGuardState {
     var expectedVolume: Float32?
     var volumeUntil: Double = 0
@@ -231,6 +254,7 @@ public final class VolumeFollower: @unchecked Sendable {
     public var onVolumeStateChanged: (@Sendable (Float32, Bool) -> Void)?
     /// Detailed bidirectional callback fired on every hardware or user-initiated volume/mute update.
     public var onDetailedVolumeChanged: (@Sendable (VolumeSnapshot) -> Void)?
+    var onExternalVolumeChange: (@Sendable (GroupVolumeChange) -> Void)?
     var onLocalOnlyMuteLost: (@Sendable () -> Void)?
     var onPrimaryMuteRestoreSkipped: (@Sendable () -> Void)?
 
@@ -794,6 +818,39 @@ public final class VolumeFollower: @unchecked Sendable {
     }
 
     /// Resets balance offset to 0 and aligns Mac hardware volume equal to HomePod volume.
+    /// A group command changes only this follower's local endpoint. Preserve the
+    /// offset across clipping and silence. Never synthesize a missing volume reading.
+    func applyGroupChange(_ change: GroupVolumeChange) {
+        ioLock.lock()
+        guard isPrimaryRouteCurrent(), lock.withLock({ active && !primaryMuteOverride.isActive }) else {
+            ioLock.unlock()
+            return
+        }
+        let snapshot = currentSnapshot()
+        if case .rebase(let primary) = change {
+            if snapshot.localAvailable && primary.isFinite {
+                lock.withLock { balanceOffset = VolumeSyncMath.balanceOffset(primary: primary, local: snapshot.localVolume) }
+            }
+            ioLock.unlock()
+            return
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        let target = change.targets(offset: snapshot.balanceOffset)
+        if case .match = change, snapshot.localAvailable {
+            lock.withLock { balanceOffset = 0 }
+        }
+        if let value = target.volume, snapshot.localAvailable {
+            lock.withLock { localEcho.recordVolumeWrite(value, now: now) }
+            writeLocalVolume(value)
+        }
+        if let muted = target.mute {
+            lock.withLock { localEcho.recordMuteWrite(muted, now: now) }
+            writeLocalMute(muted)
+        }
+        ioLock.unlock()
+        onDetailedVolumeChanged?(currentSnapshot())
+    }
+
     public func alignEqualToPrimary() {
         ioLock.lock()
         lock.lock()
@@ -981,6 +1038,9 @@ public final class VolumeFollower: @unchecked Sendable {
 
                 }
                 ioLock.unlock()
+                if mirror && decision.mute && !initialSync {
+                    onExternalVolumeChange?(.external(volume: nil, mute: muted))
+                }
                 let snap = currentSnapshot()
                 legacyCb?(snap.primaryVolume, snap.shouldMirrorMuteToLocal)
                 detailCb?(snap)
@@ -1032,6 +1092,12 @@ public final class VolumeFollower: @unchecked Sendable {
             }
         }
         ioLock.unlock()
+        if !initialSync && (shouldMirrorVol || shouldMirrorMute) {
+            onExternalVolumeChange?(.external(volume: shouldMirrorVol ? vol : nil,
+                                             mute: shouldMirrorMute ? effectiveMuted : nil))
+        } else if !initialSync && !mirror && decision.volume {
+            onExternalVolumeChange?(.rebase(primary: vol))
+        }
 
         let snap = currentSnapshot()
         legacyCb?(snap.primaryVolume, snap.shouldMirrorMuteToLocal)

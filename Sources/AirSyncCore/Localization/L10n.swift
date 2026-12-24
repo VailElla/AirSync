@@ -144,7 +144,9 @@ public enum L10nKey: Sendable {
     // Devices & Route Pickers
     case homepodLabel
     case autoStartAirPlay
-    case includeMacSpeakers
+    case selectedCount
+    case selectOutputs
+    case singleOutputHint
     case additionalSpeakerHint
     case modeLocalOnly
     case localUnavailableFormat
@@ -219,6 +221,10 @@ public enum L10nKey: Sendable {
     case cancelStart
     case refreshButton
     case safeQuitButton
+    case diagnostics
+    case showVirtualOutputs
+    case deviceTrimFormat
+    case compensationFormat
     case diagnosticLogsFormat
 
     // Route Switcher & Core Errors / Logs
@@ -295,11 +301,11 @@ public enum L10n {
         switch key {
         case .appTitle:
             switch lang {
-            case .en: return "AirSync Dual-Speaker Sync"
-            case .zhHans: return "AirSync 双扬声器同步"
-            case .zhHant: return "AirSync 雙揚聲器同步"
-            case .ja: return "AirSync デュアルスピーカー同期"
-            case .ko: return "AirSync 듀얼 스피커 동기화"
+            case .en: return "AirSync Multi-Device Sync"
+            case .zhHans: return "AirSync 多设备同步"
+            case .zhHant: return "AirSync 多裝置同步"
+            case .ja: return "AirSync マルチデバイス同期"
+            case .ko: return "AirSync 다중 기기 동기화"
             }
         case .stateIdle:
             switch lang {
@@ -572,8 +578,8 @@ public enum L10n {
         case .followingSystemAirPlay:
             switch lang {
             case .en: return "Following the current system AirPlay output. This session starts with automatic HAL delay."
-            case .zhHans: return "已识别系统当前的 AirPlay 输出。本次使用 HAL 自动延迟，不载入专属校准。"
-            case .zhHant: return "已辨識系統目前的 AirPlay 輸出。本次使用 HAL 自動延遲，不載入專屬校準。"
+            case .zhHans: return "使用系统当前的 AirPlay 输出，自动计算延迟。本次连接不加载设备专属校准。"
+            case .zhHant: return "使用系統目前的 AirPlay 輸出，自動計算延遲。本次連線不載入裝置專屬校準。"
             case .ja: return "システムの現在のAirPlay出力を使用します。開始時の遅延はHALで自動調整します。"
             case .ko: return "시스템의 현재 AirPlay 출력을 사용합니다. 시작 시 HAL 자동 지연을 적용합니다."
             }
@@ -595,7 +601,7 @@ public enum L10n {
             }
         case .waitingForHomePodTakeoverFormat:
             switch lang {
-            case .en: return "Select %@ in Control Center → Sound. Dual output starts when AirPlay becomes the system output."
+            case .en: return "Select %@ in Control Center → Sound. Sync starts when AirPlay becomes the system output."
             case .zhHans: return "在控制中心 → 声音中选择 %@。系统输出切到 AirPlay 后会自动接入。"
             case .zhHant: return "在控制中心 → 聲音中選擇 %@。系統輸出切到 AirPlay 後會自動接入。"
             case .ja: return "コントロールセンターのサウンドで %@ を選択してください。AirPlay接続後に自動で引き継ぎます。"
@@ -861,11 +867,11 @@ public enum L10n {
             }
         case .volumeSyncedHint:
             switch lang {
-            case .en: return "Synced: volume keys and Master adjust both speakers while preserving individual balance offset."
-            case .zhHans: return "同步联动中：系统音量键与总滑块会同步调节两侧，拖动单项滑块可独立微调音量差。"
-            case .zhHant: return "同步聯動中：系統音量鍵與總滑桿會同步調節兩側，拖曳單項滑桿可獨立微調音量差。"
-            case .ja: return "連動中：音量キーと全体スライダーで両方を同時調整（個別バランス差を維持）。"
-            case .ko: return "동기화 중: 음량 키와 전체 슬라이더로 양쪽을 함께 조절하며 개별 밸런스 차이를 유지합니다."
+            case .en: return "Volume keys and Master adjust all active outputs together. Use each slider to fine-tune its level."
+            case .zhHans: return "音量键和总音量一起调节所有正在同步的设备。拖动单台设备的滑块可单独微调。"
+            case .zhHant: return "音量鍵和總音量一起調整所有同步中的裝置。拖曳個別滑桿可單獨微調。"
+            case .ja: return "音量キーと全体スライダーで同期中の機器をまとめて調整します。各機器のスライダーで個別に微調整できます。"
+            case .ko: return "음량 키와 전체 슬라이더로 동기화 중인 기기를 함께 조절합니다. 각 기기의 슬라이더로 따로 조절할 수 있습니다."
             }
         case .volumeIndependentHint:
             switch lang {
@@ -885,27 +891,43 @@ public enum L10n {
             }
         case .autoStartAirPlay:
             switch lang {
-            case .en: return "Start dual output when AirPlay is the default"
-            case .zhHans: return "默认输出为 AirPlay 时自动启动双输出"
-            case .zhHant: return "預設輸出為 AirPlay 時自動啟動雙輸出"
+            case .en: return "Sync automatically when AirPlay is the default"
+            case .zhHans: return "默认输出为 AirPlay 时自动开启多设备同步"
+            case .zhHant: return "預設輸出為 AirPlay 時自動開啟多裝置同步"
             case .ja: return "AirPlay が既定出力のときに自動で同期"
             case .ko: return "AirPlay가 기본 출력이면 자동으로 동기화"
             }
-        case .includeMacSpeakers:
+        case .selectedCount:
             switch lang {
-            case .en: return "Also play on Mac speakers"
-            case .zhHans: return "同时播放到 Mac 扬声器"
-            case .zhHant: return "同時播放到 Mac 揚聲器"
-            case .ja: return "Mac のスピーカーでも再生"
-            case .ko: return "Mac 스피커에서도 재생"
+            case .en: return "%d selected"
+            case .zhHans: return "已选 %d 台"
+            case .zhHant: return "已選 %d 台"
+            case .ja: return "%d 台を選択中"
+            case .ko: return "%d개 선택"
+            }
+        case .selectOutputs:
+            switch lang {
+            case .en: return "Select an output to sync with AirPlay."
+            case .zhHans: return "勾选设备即可与 AirPlay 同步播放。"
+            case .zhHant: return "勾選裝置即可與 AirPlay 同步播放。"
+            case .ja: return "AirPlay と同期する出力を選択してください。"
+            case .ko: return "AirPlay와 동기화할 출력을 선택하세요."
+            }
+        case .singleOutputHint:
+            switch lang {
+            case .en: return "P2 supports one output. Choose P1 to select more."
+            case .zhHans: return "P2 仅支持一台设备，切换到 P1 可多选。"
+            case .zhHant: return "P2 僅支援一台裝置，切換到 P1 可多選。"
+            case .ja: return "P2 は 1 台のみです。複数選択には P1 を使用してください。"
+            case .ko: return "P2는 한 대만 지원합니다. 여러 대는 P1을 선택하세요."
             }
         case .additionalSpeakerHint:
             switch lang {
-            case .en: return "Mac speakers use their own volume and HAL delay. Turn this off for mic calibration."
-            case .zhHans: return "Mac 扬声器单独调节音量，使用 HAL 自动延迟。麦克风校准前请关闭此项。"
-            case .zhHant: return "Mac 揚聲器獨立調整音量，使用 HAL 自動延遲。麥克風校準前請關閉此項。"
-            case .ja: return "Mac は独立音量と HAL 遅延を使用します。マイク校正時はオフにしてください。"
-            case .ko: return "Mac에 별도 음량과 HAL 지연을 적용합니다. 마이크 보정 전에는 꺼 주세요."
+            case .en: return "Each output uses its own delay. Select one for mic calibration."
+            case .zhHans: return "各设备独立补偿延迟。使用麦克风校准时请只选一台。"
+            case .zhHant: return "各裝置獨立補償延遲。麥克風校準時請只選一台。"
+            case .ja: return "遅延は出力ごとに補正します。マイク校正時は 1 台を選択してください。"
+            case .ko: return "출력별로 지연을 보정합니다. 마이크 보정은 한 대만 선택하세요."
             }
         case .modeLocalOnly:
             switch lang {
@@ -991,24 +1013,24 @@ public enum L10n {
             }
         case .autoHALButton:
             switch lang {
-            case .en: return "Auto HAL"
-            case .zhHans: return "自动 HAL"
-            case .zhHant: return "自動 HAL"
-            case .ja: return "自動 HAL"
-            case .ko: return "자동 HAL"
+            case .en: return "Auto Delay"
+            case .zhHans: return "自动延迟"
+            case .zhHant: return "自動延遲"
+            case .ja: return "自動遅延"
+            case .ko: return "자동 지연"
             }
         case .resetHALButton:
             switch lang {
-            case .en: return "Reset HAL"
-            case .zhHans: return "重置 HAL"
-            case .zhHant: return "重設 HAL"
-            case .ja: return "HAL リセット"
-            case .ko: return "HAL 초기화"
+            case .en: return "Reset Delay"
+            case .zhHans: return "重置延迟"
+            case .zhHant: return "重設延遲"
+            case .ja: return "遅延をリセット"
+            case .ko: return "지연 초기화"
             }
         case .autoHALTooltip:
             switch lang {
             case .en: return "Re-probe live CoreAudio HAL latency, reset trim & saved calibration, and apply auto delay"
-            case .zhHans: return "重新读取实时 CoreAudio HAL 延迟，重置微调与历史校准，并自动重设本地延迟"
+            case .zhHans: return "重新计算延迟，同时清除当前设备的微调和已保存的校准。"
             case .zhHant: return "重新讀取即時 CoreAudio HAL 延遲，重設微調與歷史校準，並自動重設本機延遲"
             case .ja: return "CoreAudio HAL の最新遅延を再取得し、微調整・保存済み校正をリセットして自動設定します"
             case .ko: return "실시간 CoreAudio HAL 지연을 다시 조회하고 미세 조정 및 저장된 보정을 초기화하여 자동 설정합니다"
@@ -1048,8 +1070,8 @@ public enum L10n {
         case .bonjourDiscoveredSummaryFormat:
             switch lang {
             case .en: return "Discovered %@ on LAN — click Switch above or Start to connect."
-            case .zhHans: return "局域网已发现 %@ — 点击上方切换按钮或“开始双输出”即可自动连接。"
-            case .zhHant: return "區域網路已發現 %@ — 點擊上方切換按鈕或「開始雙輸出」即可自動連線。"
+            case .zhHans: return "局域网已发现 %@ — 点击上方切换按钮或“开始多设备同步”即可自动连接。"
+            case .zhHant: return "區域網路已發現 %@ — 點擊上方切換按鈕或「開始多裝置同步」即可自動連線。"
             case .ja: return "LAN 上で %@ を検出しました。上の切替または開始ボタンで接続できます。"
             case .ko: return "네트워크에서 %@ 발견 — 위 전환 버튼 또는 시작 버튼으로 연결하세요."
             }
@@ -1087,11 +1109,11 @@ public enum L10n {
             }
         case .calibrationRequiresRunning:
             switch lang {
-            case .en: return "Start dual output before running microphone acoustic calibration."
-            case .zhHans: return "请先开启双输出，再进行麦克风声学校准。"
-            case .zhHant: return "請先開啟雙輸出，再進行麥克風聲學校準。"
-            case .ja: return "マイク音響校正を行う前にデュアル出力を開始してください。"
-            case .ko: return "마이크 음향 보정 전에 먼저 듀얼 출력을 시작하세요."
+            case .en: return "Start sync before running microphone acoustic calibration."
+            case .zhHans: return "请先开启多设备同步，再进行麦克风声学校准。"
+            case .zhHant: return "請先開啟多裝置同步，再進行麥克風聲學校準。"
+            case .ja: return "マイク音響校正を行う前に同期を開始してください。"
+            case .ko: return "마이크 음향 보정 전에 먼저 동기화을 시작하세요."
             }
         case .calibrationReverseProgress:
             switch lang {
@@ -1128,8 +1150,8 @@ public enum L10n {
         case .calibrationProbeNotApplied:
             switch lang {
             case .en: return "The test delay did not take effect reliably. Wait for steady playback and retry."
-            case .zhHans: return "测试用的延迟未能稳定生效。请等双输出播放平稳后重试。"
-            case .zhHant: return "測試用的延遲未能穩定生效。請等雙輸出播放平穩後再試。"
+            case .zhHans: return "测试用的延迟未能稳定生效。请等多设备同步播放平稳后重试。"
+            case .zhHant: return "測試用的延遲未能穩定生效。請等多裝置同步播放平穩後再試。"
             case .ja: return "テスト用の遅延が安定しませんでした。再生が安定してから再試行してください。"
             case .ko: return "테스트 지연이 안정적으로 적용되지 않았습니다. 재생이 안정되면 다시 시도하세요."
             }
@@ -1183,9 +1205,9 @@ public enum L10n {
             }
         case .calibrationPipelineNotReady:
             switch lang {
-            case .en: return "AirSync received audio, but the Mac output did not stabilize. Restart dual output and retry calibration."
-            case .zhHans: return "AirSync 已收到音频，但 Mac 输出缓冲未稳定，尚未开始测量。请重新开启双输出，再点“麦克风校准”。"
-            case .zhHant: return "AirSync 已收到音訊，但 Mac 輸出緩衝未穩定。請重新開啟雙輸出，再點「麥克風校準」。"
+            case .en: return "AirSync received audio, but the Mac output did not stabilize. Restart sync and retry calibration."
+            case .zhHans: return "AirSync 已收到音频，但 Mac 输出缓冲未稳定，尚未开始测量。请重新开启多设备同步，再点“麦克风校准”。"
+            case .zhHant: return "AirSync 已收到音訊，但 Mac 輸出緩衝未穩定。請重新開啟多裝置同步，再點「麥克風校準」。"
             case .ja: return "音声の準備中です。両方のスピーカーで再生が安定してから、もう一度校正してください。"
             case .ko: return "오디오를 버퍼링하고 있습니다. 두 스피커의 재생이 안정되면 다시 보정하세요."
             }
@@ -1417,27 +1439,27 @@ public enum L10n {
             }
         case .startDualOutput:
             switch lang {
-            case .en: return "Start Dual Output"
-            case .zhHans: return "开始双输出"
-            case .zhHant: return "開始雙輸出"
-            case .ja: return "デュアル出力を開始"
-            case .ko: return "듀얼 출력 시작"
+            case .en: return "Start Sync"
+            case .zhHans: return "开始多设备同步"
+            case .zhHant: return "開始多裝置同步"
+            case .ja: return "同期を開始"
+            case .ko: return "동기화 시작"
             }
         case .switchAndStartDualOutput:
             switch lang {
             case .en: return "Switch to HomePod & Start"
-            case .zhHans: return "切到 HomePod 并双输出"
-            case .zhHant: return "切至 HomePod 並雙輸出"
+            case .zhHans: return "切到 HomePod 并同步"
+            case .zhHant: return "切至 HomePod 並同步"
             case .ja: return "HomePod に切替して開始"
             case .ko: return "HomePod 전환 후 시작"
             }
         case .stopDualOutput:
             switch lang {
-            case .en: return "Stop Dual Output"
-            case .zhHans: return "停止双输出"
-            case .zhHant: return "停止雙輸出"
-            case .ja: return "デュアル出力を停止"
-            case .ko: return "듀얼 출력 중지"
+            case .en: return "Stop Sync"
+            case .zhHans: return "停止多设备同步"
+            case .zhHant: return "停止多裝置同步"
+            case .ja: return "同期を停止"
+            case .ko: return "동기화 중지"
             }
         case .cancelStart:
             switch lang {
@@ -1462,6 +1484,38 @@ public enum L10n {
             case .zhHant: return "安全結束"
             case .ja: return "安全に終了"
             case .ko: return "안전 종료"
+            }
+        case .diagnostics:
+            switch lang {
+            case .en: return "Diagnostics"
+            case .zhHans: return "诊断信息"
+            case .zhHant: return "診斷資訊"
+            case .ja: return "診断情報"
+            case .ko: return "진단 정보"
+            }
+        case .showVirtualOutputs:
+            switch lang {
+            case .en: return "Show virtual and aggregate devices"
+            case .zhHans: return "显示虚拟和聚合设备"
+            case .zhHant: return "顯示虛擬和聚合裝置"
+            case .ja: return "仮想・機器セットを表示"
+            case .ko: return "가상 및 통합 기기 표시"
+            }
+        case .deviceTrimFormat:
+            switch lang {
+            case .en: return "%@ trim %+.1f ms"
+            case .zhHans: return "%@ 微调 %+.1f ms"
+            case .zhHant: return "%@ 微調 %+.1f ms"
+            case .ja: return "%@ 微調整 %+.1f ms"
+            case .ko: return "%@ 미세 조정 %+.1f ms"
+            }
+        case .compensationFormat:
+            switch lang {
+            case .en: return "Delay %.1f ms"
+            case .zhHans: return "补偿 %.1f ms"
+            case .zhHant: return "補償 %.1f ms"
+            case .ja: return "遅延 %.1f ms"
+            case .ko: return "지연 %.1f ms"
             }
         case .diagnosticLogsFormat:
             switch lang {
@@ -1547,11 +1601,11 @@ public enum L10n {
             }
         case .volumesAlignedLogFormat:
             switch lang {
-            case .en: return "Matched Mac and HomePod volumes to %.0f%%"
-            case .zhHans: return "已将 Mac 与 HomePod 音量对齐至 %.0f%%"
-            case .zhHant: return "已將 Mac 與 HomePod 音量對齊至 %.0f%%"
-            case .ja: return "Mac と HomePod の音量を %.0f%% に揃えました"
-            case .ko: return "Mac과 HomePod 음량을 %.0f%%로 맞췄습니다"
+            case .en: return "Matched active outputs to %.0f%%"
+            case .zhHans: return "已将同步设备的音量对齐至 %.0f%%"
+            case .zhHant: return "已將同步裝置的音量對齊至 %.0f%%"
+            case .ja: return "同期中の音量を %.0f%% に揃えました"
+            case .ko: return "동기화 중인 기기 음량을 %.0f%%로 맞췄습니다"
             }
         case .switchingSpeakerLogFormat:
             switch lang {
@@ -1571,19 +1625,19 @@ public enum L10n {
             }
         case .stopBeforeSwitchLocalLog:
             switch lang {
-            case .en: return "Stopping dual-output sync before switching back to Mac speaker"
-            case .zhHans: return "切换回本机扬声器前先停止双输出同步"
-            case .zhHant: return "切換回本機揚聲器前先停止雙輸出同步"
-            case .ja: return "本体スピーカーへ戻す前にデュアル出力を停止"
-            case .ko: return "로컬 스피커로 전환하기 전에 듀얼 출력을 중지합니다"
+            case .en: return "Stopping sync before switching back to Mac speaker"
+            case .zhHans: return "切换回本机扬声器前先停止多设备同步"
+            case .zhHant: return "切換回本機揚聲器前先停止多裝置同步"
+            case .ja: return "本体スピーカーへ戻す前に同期を停止"
+            case .ko: return "로컬 스피커로 전환하기 전에 동기화을 중지합니다"
             }
         case .sleepPauseLog:
             switch lang {
-            case .en: return "System entering sleep; pausing dual output smoothly"
-            case .zhHans: return "系统即将休眠，正在平滑暂停双输出"
-            case .zhHant: return "系統即將休眠，正在平滑暫停雙輸出"
-            case .ja: return "スリープに入るためデュアル出力を一時停止します"
-            case .ko: return "시스템 잠자기로 인해 듀얼 출력을 일시 중지합니다"
+            case .en: return "System entering sleep; pausing sync smoothly"
+            case .zhHans: return "系统即将休眠，正在平滑暂停多设备同步"
+            case .zhHant: return "系統即將休眠，正在平滑暫停多裝置同步"
+            case .ja: return "スリープに入るため同期を一時停止します"
+            case .ko: return "시스템 잠자기로 인해 동기화을 일시 중지합니다"
             }
         case .wakeReconnectLog:
             switch lang {

@@ -850,6 +850,12 @@ public final class DualOutputEngine: @unchecked Sendable {
         set { callbackLock.lock(); stored_onBaseDelayChanged = newValue; callbackLock.unlock() }
     }
     /// Fired whenever hardware or user-driven HomePod/Mac volume or mute state changes during an active session.
+    private var externalVolumeHandler: (@Sendable (GroupVolumeChange) -> Void)?
+    public var onExternalVolumeChange: (@Sendable (GroupVolumeChange) -> Void)? {
+        get { callbackLock.withLock { externalVolumeHandler } }
+        set { callbackLock.withLock { externalVolumeHandler = newValue } }
+    }
+
     private var stored_onVolumeChanged: (@Sendable (VolumeSnapshot) -> Void)?
     public var onVolumeChanged: (@Sendable (VolumeSnapshot) -> Void)? {
         get { callbackLock.lock(); defer { callbackLock.unlock() }; return stored_onVolumeChanged }
@@ -1208,6 +1214,15 @@ public final class DualOutputEngine: @unchecked Sendable {
             let vf = self.volumeFollower
             self.stateLock.unlock()
             vf?.setMirrorEnabled(enabled)
+        }
+    }
+
+    public func applyGroupChange(_ change: GroupVolumeChange) {
+        guard role == .additionalSpeakers else { return }
+        let pipeline = pipelineEpoch.current
+        controlQueue.async { [weak self] in
+            guard let self, self.pipelineEpoch.matches(pipeline), self.sessionCanContinue else { return }
+            self.stateLock.withLock { self.volumeFollower }?.applyGroupChange(change)
         }
     }
 
@@ -2252,6 +2267,11 @@ public final class DualOutputEngine: @unchecked Sendable {
             initialBalanceOffset: config.initialLocalVolumeOffset,
             isPrimaryRouteCurrent: { [weak self] in self?.routeEpoch.matches(volumeRoute) == true }
         )
+        vf.onExternalVolumeChange = { [weak self] change in
+            guard let self, self.role == .menuOutput, self.pipelineEpoch.matches(pipeline),
+                  self.routeEpoch.matches(volumeRoute) else { return }
+            self.onExternalVolumeChange?(change)
+        }
         vf.onLocalOnlyMuteLost = { [weak self] in
             guard let self else { return }
             self.controlQueue.async {
@@ -2359,7 +2379,10 @@ public final class DualOutputEngine: @unchecked Sendable {
         try follower.start(silencingPrimary: config.zeroDelayLocalPassthrough == true).get()
         // Capture the live balance before following subsequent volume keys. Starting a
         // bridge must never copy a speaker's volume or unmute newly selected headphones.
-        if role.preserveLocalVolumeOnStart && config.followSystemVolume {
+        if role == .additionalSpeakers {
+            let snapshot = follower.currentSnapshot()
+            if snapshot.primaryAvailable { follower.applyGroupChange(.rebase(primary: snapshot.primaryVolume)) }
+        } else if role.preserveLocalVolumeOnStart && config.followSystemVolume {
             follower.setMirrorEnabled(true)
         }
     }

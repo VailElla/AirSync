@@ -24,10 +24,11 @@ If the beats sound slightly apart, pause music and video, then choose **Mic Cali
 
 ## Key Features
 
-- **Automatic playback and headphones (menu bar)**
-  - **Start dual output when AirPlay is the default** is enabled by default. AirSync checks the default media output at launch and when it changes. Stopping manually suppresses automatic restart for that connection. Select AirPlay again or cycle the toggle to rearm it. Enable launch at login to keep the listener available.
-  - Choose a connected wired, USB or Bluetooth headset in **Sync to**, including during playback. AirSync remembers the device and waits for it if disconnected. New headsets start with separate volume controls and keep their existing volume and mute. The output must support compatible Core Audio formats. Bluetooth latency may vary with the audio profile.
-  - In either P1 mode, select headphones and enable **Also play on Mac speakers** for three outputs. The built-in speakers use their own HAL delay and volume and follow AirPlay mute. Turn this option off before two-speaker microphone calibration. P2 supports two outputs only.
+- **Automatic playback and multiple outputs (menu bar)**
+  - **Sync automatically when AirPlay is the default** is enabled by default. AirSync checks the default media output at launch and when it changes. Stopping manually suppresses automatic restart for that connection. Select AirPlay again or cycle the toggle to rearm it. Enable launch at login to keep the listener available.
+  - In **Sync to**, check any combination of compatible speakers and wired, USB or Bluetooth outputs. Clear all to leave only AirPlay. Choices are remembered by device UID. Disconnected devices stay checked until you remove them. Bluetooth latency may vary by profile.
+  - Both P1 modes support multiple outputs. Each active device shows its delay compensation. The trim slider names the output it adjusts. Select only one local output for microphone calibration or P2.
+  - The filter next to **Sync to** reveals virtual and aggregate devices. Selected devices stay visible. Hover over section titles for help. Expand **Diagnostics** for routing options, live statistics and logs.
   - Other AirPlay receivers also trigger automatic playback. Unidentified routes use session-only delay settings and leave named HomePod profiles untouched.
 
 - **Acoustically Time-Aligned Dual Playback (`P1-B` / `P1-A` / `P2`)**
@@ -36,12 +37,11 @@ If the beats sound slightly apart, pause music and video, then choose **Mic Cali
   - A nonblocking SPSC ring buffer, protected callback reservations, slow PI control and cubic Hermite ASRC compensate independent clock drift. Current simulated and physical evidence have separate acceptance gates.
   - Tracks macOS 27.2 adaptive `kAudioStreamPropertyLatency` shifts (`15,600f ↔ 17,760f`) automatically with click-free raised-cosine crossfades.
 - **Synchronized & Independent System Volume Control**
-  - Live **Master (Synced)**, **HomePod**, and **Mac** hardware volume sliders and independent mute controls (works both while syncing and while idle).
-  - Switch live between **Synced** (volume keys & Master move both speakers while preserving individual balance offset) and **Separate** (control Mac and HomePod completely independently — because Process Tap is pre-mute, muting HomePod alone lets Mac continue playing cleanly).
-  - One-click **Match** button aligns Mac and HomePod volumes instantly.
+  - During sync, Master and master mute control AirPlay and all active local outputs. Each output also has individual controls. **Match** sets adjustable outputs to the AirPlay volume.
+  - In **Synced** mode, system volume keys adjust active outputs together while preserving their relative levels. In **Separate** mode, volume keys adjust the default output only.
 - **Three listening modes on one AirPlay connection**
   - After connecting a HomePod, choose **Mac Only**, **Sync**, or **HomePod**. Mac Only confirms hardware mute on HomePod and bypasses the alignment delay. P1-B retains its approximately 25 ms ring buffer plus normal device latency. HomePod mode stops the local bridge and restores the previous mute while the same route is still active.
-  - Start Dual Output follows an already-connected system AirPlay output in one click. AirSync optionally reads the undocumented AVFoundation system audio context to match a physical receiver ID with Bonjour. When that query is unavailable and HAL reports only “AirPlay”, it starts with automatic HAL delay. Acoustic calibration and trim on an unidentified connection apply to that session only. Named device profiles are kept separately.
+  - Start Sync follows an already-connected system AirPlay output in one click. AirSync optionally reads the undocumented AVFoundation system audio context to match a physical receiver ID with Bonjour. When that query is unavailable and HAL reports only “AirPlay”, it starts with automatic HAL delay. Acoustic calibration and trim on an unidentified connection apply to that session only. Named device profiles are kept separately.
   - **Disconnect HomePod** returns system output to the selected local speakers.
 - **Optional One-Click Acoustic Mic Calibration**
   - Pause music and video before calibrating. AirSync checks the selected output for playback before opening the microphone. If either speaker reports a volume below 10%, it names the speaker to adjust. During measurement it checks for extra playback between chirps and for more signal than a chirp can account for. Repeatedly faint microphone measurements prompt you to raise the quieter speaker slightly or move the microphone closer. A rejected measurement keeps your previous delay.

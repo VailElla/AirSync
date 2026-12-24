@@ -1,3 +1,4 @@
+import CoreAudio
 import Foundation
 
 /// One automatic attempt per default-output selection, even if HAL reuses the AirPlay UID.
@@ -52,5 +53,48 @@ public struct LocalOutputSelection: Codable, Equatable, Sendable {
     /// Keep the original Mac preferences. A newly selected headset starts at its own volume.
     public func preferenceKey(_ key: String) -> String {
         uid == Self.speakers ? key : key + "." + uid
+    }
+}
+
+/// Ordered by selection, independent of HAL enumeration. An empty list means AirPlay only.
+public struct SyncOutputs: Equatable, Sendable {
+    public private(set) var members: [LocalOutputSelection] = []
+
+    public init(_ saved: [LocalOutputSelection]) {
+        for device in saved where !device.uid.isEmpty && !contains(device.uid) {
+            members.append(LocalOutputSelection(uid: device.uid, name: device.name))
+        }
+    }
+
+    public init(migrating legacy: LocalOutputSelection) {
+        self.init(legacy.includeSpeakers ? [legacy, LocalOutputSelection()] : [legacy])
+    }
+
+    /// Filtering only changes presentation. A selected output must always be removable.
+    public func isVisible(uid: String, transport: UInt32, showVirtual: Bool) -> Bool {
+        showVirtual || contains(uid) || (transport != kAudioDeviceTransportTypeVirtual
+            && transport != kAudioDeviceTransportTypeAggregate)
+    }
+
+    public func contains(_ uid: String) -> Bool { members.contains { $0.uid == uid } }
+
+    public mutating func set(_ device: LocalOutputSelection, enabled: Bool) {
+        if !enabled { members.removeAll { $0.uid == device.uid } }
+        else if !device.uid.isEmpty && !contains(device.uid) { members.append(device) }
+    }
+
+    /// Retain the running clock when a previously disconnected member returns.
+    public func primary(available: Set<String>, current: String?) -> LocalOutputSelection? {
+        if let current, available.contains(current), let live = members.first(where: { $0.uid == current }) {
+            return live
+        }
+        return members.first { available.contains($0.uid) } ?? members.first
+    }
+
+    public func additional(available: Set<String>, primary: String, mode: RoutingMode,
+                           listening: OutputListeningMode) -> Set<String> {
+        guard mode != .p2MutedFanOut, listening == .dualSync, contains(primary),
+              available.contains(primary) else { return [] }
+        return Set(members.map(\.uid)).intersection(available).subtracting([primary])
     }
 }
