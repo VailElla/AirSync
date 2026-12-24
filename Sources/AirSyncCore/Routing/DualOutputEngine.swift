@@ -866,7 +866,24 @@ public final class DualOutputEngine: @unchecked Sendable {
         set { callbackLock.lock(); stored_onRouteRevalidationRequired = newValue; callbackLock.unlock() }
     }
 
-    public init() {
+    public enum Role: Sendable {
+        case standalone
+        case menuOutput
+        case additionalSpeakers
+
+        var allowsLocalFallback: Bool { self != .additionalSpeakers }
+        var preserveLocalVolumeOnStart: Bool { self != .standalone }
+
+        func mutesLocal(_ snapshot: VolumeSnapshot, softwareMuted: Bool) -> Bool {
+            (self == .additionalSpeakers && snapshot.primaryMuted)
+                || snapshot.mutesLocalPlayback(softwareMuted: softwareMuted)
+        }
+    }
+
+    private let role: Role
+
+    public init(role: Role = .standalone) {
+        self.role = role
         controlQueue.setSpecific(key: controlQueueKey, value: 1)
         calibrationQueue.setSpecific(key: calibrationQueueKey, value: 1)
     }
@@ -1178,7 +1195,7 @@ public final class DualOutputEngine: @unchecked Sendable {
             let ctx = self.rtContext
             let vf = self.volumeFollower
             self.stateLock.unlock()
-            ctx?.localGainSmoother.setMuted(vf?.currentSnapshot().mutesLocalPlayback(softwareMuted: muted) ?? muted)
+            ctx?.localGainSmoother.setMuted(vf.map { self.role.mutesLocal($0.currentSnapshot(), softwareMuted: muted) } ?? muted)
         }
     }
 
@@ -2231,7 +2248,7 @@ public final class DualOutputEngine: @unchecked Sendable {
         let vf = VolumeFollower(
             primaryDeviceID: hpID,
             localDeviceID: locID,
-            mirrorHardwareVolumeToLocal: config.followSystemVolume,
+            mirrorHardwareVolumeToLocal: config.followSystemVolume && !role.preserveLocalVolumeOnStart,
             initialBalanceOffset: config.initialLocalVolumeOffset,
             isPrimaryRouteCurrent: { [weak self] in self?.routeEpoch.matches(volumeRoute) == true }
         )
@@ -2260,7 +2277,7 @@ public final class DualOutputEngine: @unchecked Sendable {
             let liveCtx = self.rtContext
             self.stateLock.unlock()
             if wasCalibrating { self.cancelAcousticCalibration() }
-            liveCtx?.localGainSmoother.setMuted(snap.mutesLocalPlayback(softwareMuted: userMuted))
+            liveCtx?.localGainSmoother.setMuted(self.role.mutesLocal(snap, softwareMuted: userMuted))
             liveCtx?.homepodGainSmoother?.setMuted(snap.primaryMuted || snap.primarySilencedForLocalOnly)
             self.onVolumeChanged?(snap)
         }
@@ -2340,6 +2357,11 @@ public final class DualOutputEngine: @unchecked Sendable {
 
     private func startVolumeFollower(_ follower: VolumeFollower, config: DualOutputConfig) throws {
         try follower.start(silencingPrimary: config.zeroDelayLocalPassthrough == true).get()
+        // Capture the live balance before following subsequent volume keys. Starting a
+        // bridge must never copy a speaker's volume or unmute newly selected headphones.
+        if role.preserveLocalVolumeOnStart && config.followSystemVolume {
+            follower.setMirrorEnabled(true)
+        }
     }
 
     private func reconcileAdaptiveHomePodStreamLatencyIfActive() {
@@ -2565,7 +2587,7 @@ public final class DualOutputEngine: @unchecked Sendable {
     }
 
     private func switchToLocalFallbackIfOwned(localUID: String) {
-        guard sessionCanContinue else { return }
+        guard role.allowsLocalFallback, sessionCanContinue else { return }
         stateLock.lock()
         let selectedUID = config?.homepodUID
         stateLock.unlock()

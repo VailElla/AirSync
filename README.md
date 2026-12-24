@@ -1,24 +1,38 @@
-# AirSync — Native Mac + HomePod Dual-Output Audio Synchronizer
+**English** · [简体中文](README_ZH.md)
 
-[English](README.md) | [简体中文](README_ZH.md)
+[![AirSync for Mac and HomePod](docs/images/airsync.jpg)](https://github.com/VailElla/AirSync/releases/tag/v1.3.0)
 
-[![macOS](https://img.shields.io/badge/macOS-15%2B%20%7C%2027.2%20Verified-blue.svg)](#requirements)
+# AirSync
+
+Play the same song through **your Mac speakers and HomePod together**. AirSync lives in the macOS menu bar and uses your existing AirPlay connection. Adjust both speakers with the volume keys or turn down just the one closest to you.
+
+**[Download for Mac](https://github.com/VailElla/AirSync/releases/download/v1.3.0/AirSync-1.3.0-macOS-universal.zip)** · [24-second demo in Chinese (MP4)](https://github.com/VailElla/AirSync/releases/download/v1.3.0/AirSync-24s-zh-CN.mp4) · [Release notes and checksums](https://github.com/VailElla/AirSync/releases/tag/v1.3.0) · [Build from source](#build--installation)
+
+[![macOS](https://img.shields.io/badge/macOS-15%2B-blue.svg)](#requirements)
 [![Swift](https://img.shields.io/badge/Swift-6.0%2B-orange.svg)](#build--installation)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-**AirSync** is a lightweight, native macOS menu bar app and CLI that lets you play audio **simultaneously and in acoustic sync** on your **Mac built-in speakers** and **Apple HomePod** — while preserving Apple's native HomePod AirPlay audio engine, system volume keys, and clean disconnect fallback.
+## First playback
 
-> **Purely Native Design:** No custom AirPlay sender, no kernel/HAL audio driver installation, no SIP disabling, and no private AirPlay preference tampering. Audio uses public Apple frameworks (`CoreAudio`, Core Audio Process Tap `CATapDescription`, `Network`, `SwiftUI`, `ServiceManagement`).
+1. Unzip the download, move **AirSync** to Applications and open it. Look for the laptop and speaker icon in your Mac’s menu bar.
+2. Select your HomePod in **Control Center → Sound**. By default, AirSync starts when you switch to AirPlay. You can also choose **Sync** in the menu bar. Allow System Audio Recording when prompted.
+3. Choose **Synced** to control both speakers with the volume keys or **Separate** to adjust each speaker independently.
 
-> **PR #1 verification status:** The current identity, cancellation, calibration, HAL and DSP changes are documented in [the review report](docs/PR1_AUDIT.md). macOS CI and simulated results are reported separately from physical HomePod measurements. Existing `real-*.json` files describe the historical revision; the repaired revision still needs current-device acceptance. The old single-offset soak method cannot by itself establish signed alignment and has been replaced with three-offset checks.
+If the beats sound slightly apart, pause music and video, then choose **Mic Calibrate**. Normal playback leaves the microphone off. AirSync delays local playback to match AirPlay, so AirPlay’s own latency remains.
 
----
+> The universal download supports Apple silicon and Intel Macs. It is ad hoc signed and has not been notarized by Apple. macOS may block it. You can also build from source below. The demo uses animated controls and waveforms. See the [validation summary](#validation-summary) for the status of physical device testing.
 
 ## Key Features
 
+- **Automatic playback and headphones (menu bar)**
+  - **Start dual output when AirPlay is the default** is enabled by default. AirSync checks the default media output at launch and when it changes. Stopping manually suppresses automatic restart for that connection. Select AirPlay again or cycle the toggle to rearm it. Enable launch at login to keep the listener available.
+  - Choose a connected wired, USB or Bluetooth headset in **Sync to**, including during playback. AirSync remembers the device and waits for it if disconnected. New headsets start with separate volume controls and keep their existing volume and mute. The output must support compatible Core Audio formats. Bluetooth latency may vary with the audio profile.
+  - In either P1 mode, select headphones and enable **Also play on Mac speakers** for three outputs. The built-in speakers use their own HAL delay and volume and follow AirPlay mute. Turn this option off before two-speaker microphone calibration. P2 supports two outputs only.
+  - Other AirPlay receivers also trigger automatic playback. Unidentified routes use session-only delay settings and leave named HomePod profiles untouched.
+
 - **Acoustically Time-Aligned Dual Playback (`P1-B` / `P1-A` / `P2`)**
   - Keeps HomePod on Apple's native output path; the historical macOS 27.2 setup reported a 48 kHz buffered realtime engine (`128f` / `2.67 ms`).
-  - Bridges audio to Mac speakers via a **HomePod device-scoped Core Audio Process Tap** (`stream = 0`, excluding own PID) so macOS system alert sounds play once with **zero delayed echo**.
+  - Bridges audio to Mac speakers via a **HomePod device-scoped Core Audio Process Tap** (`stream = 0`, excluding own PID) to avoid duplicating system alerts from other outputs.
   - A nonblocking SPSC ring buffer, protected callback reservations, slow PI control and cubic Hermite ASRC compensate independent clock drift. Current simulated and physical evidence have separate acceptance gates.
   - Tracks macOS 27.2 adaptive `kAudioStreamPropertyLatency` shifts (`15,600f ↔ 17,760f`) automatically with click-free raised-cosine crossfades.
 - **Synchronized & Independent System Volume Control**
@@ -26,7 +40,7 @@
   - Switch live between **Synced** (volume keys & Master move both speakers while preserving individual balance offset) and **Separate** (control Mac and HomePod completely independently — because Process Tap is pre-mute, muting HomePod alone lets Mac continue playing cleanly).
   - One-click **Match** button aligns Mac and HomePod volumes instantly.
 - **Three listening modes on one AirPlay connection**
-  - After connecting a HomePod, choose **Mac Only**, **Dual Sync**, or **HomePod**. Mac Only confirms hardware mute on HomePod and bypasses the alignment delay. P1-B retains its approximately 25 ms ring buffer plus normal device latency. HomePod mode stops the local bridge and restores the previous mute while the same route is still active.
+  - After connecting a HomePod, choose **Mac Only**, **Sync**, or **HomePod**. Mac Only confirms hardware mute on HomePod and bypasses the alignment delay. P1-B retains its approximately 25 ms ring buffer plus normal device latency. HomePod mode stops the local bridge and restores the previous mute while the same route is still active.
   - Start Dual Output follows an already-connected system AirPlay output in one click. AirSync optionally reads the undocumented AVFoundation system audio context to match a physical receiver ID with Bonjour. When that query is unavailable and HAL reports only “AirPlay”, it starts with automatic HAL delay. Acoustic calibration and trim on an unidentified connection apply to that session only. Named device profiles are kept separately.
   - **Disconnect HomePod** returns system output to the selected local speakers.
 - **Optional One-Click Acoustic Mic Calibration**
@@ -40,6 +54,8 @@
 ---
 
 ## Architecture Overview
+
+AirSync uses a Core Audio Process Tap for local playback. macOS handles AirPlay. There is no virtual audio driver to install, and System Integrity Protection stays enabled.
 
 ```text
                         macOS System Audio
@@ -65,8 +81,8 @@ Fallback route **P2** (`--mode p2`, muted tap + non-stacked `BuiltIn + AirPlay` 
 
 ## Requirements
 
-- **macOS 15.0+** (historical device measurements used macOS 27.2 Build `26B118`, Apple Silicon M4 Pro; see the revision-specific verification status above)
-- **Xcode 16+ / Swift 6.0+**
+- **macOS 15.0+** (historical device measurements used macOS 27.2 Build `26B118`, Apple Silicon M4 Pro; see the validation summary below)
+- **Xcode 16+ / Swift 6.0+** for source builds only
 - **HomePod / HomePod mini** on the same Wi-Fi network
 - **macOS Permissions** (requested transparently via standard macOS prompts — AirSync never bypasses TCC):
   - **System Audio Recording** *(required for dual-output sync)*: captures local system audio for the Mac bridge.
@@ -144,6 +160,8 @@ caffeinate -i python3 tools/soak-driver.py --homepod-device-id "$AIRSYNC_HOMEPOD
 ---
 
 ## Validation Summary
+
+[GitHub Actions](https://github.com/VailElla/AirSync/actions/workflows/ci.yml) reports builds and regression tests by commit. Historical single-offset measurements cannot establish the sign of the arrival error. The current tooling checks three offsets.
 
 Revision-specific evidence and reproduction steps are maintained in [docs/PR1_AUDIT.md](docs/PR1_AUDIT.md). Historical device measurements and architecture research remain in [docs/VALIDATION.md](docs/VALIDATION.md) and [docs/RESEARCH.md](docs/RESEARCH.md).
 

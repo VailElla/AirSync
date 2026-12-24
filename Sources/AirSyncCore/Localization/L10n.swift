@@ -143,6 +143,11 @@ public enum L10nKey: Sendable {
 
     // Devices & Route Pickers
     case homepodLabel
+    case autoStartAirPlay
+    case includeMacSpeakers
+    case additionalSpeakerHint
+    case modeLocalOnly
+    case localUnavailableFormat
     case localOutputLabel
     case syncRouteLabel
     case notConnected
@@ -486,11 +491,11 @@ public enum L10n {
             }
         case .modeDualSync:
             switch lang {
-            case .en: return "Dual Sync"
-            case .zhHans: return "双扬声器"
-            case .zhHant: return "雙揚聲器"
-            case .ja: return "デュアル同期"
-            case .ko: return "듀얼 동기화"
+            case .en: return "Sync"
+            case .zhHans: return "同步播放"
+            case .zhHant: return "同步播放"
+            case .ja: return "同期再生"
+            case .ko: return "동기 재생"
             }
         case .modeHomePodOnly:
             switch lang {
@@ -502,19 +507,19 @@ public enum L10n {
             }
         case .triModeMacOnlyHint:
             switch lang {
-            case .en: return "HomePod stays connected and muted. The Mac plays without the added alignment delay."
-            case .zhHans: return "HomePod 保持连接并静音，Mac 播放时旁路额外的同步延迟。"
-            case .zhHant: return "HomePod 保持連線並靜音，Mac 播放時略過額外的同步延遲。"
-            case .ja: return "HomePod は接続したまま消音します。Mac は追加の同期遅延なしで再生します。"
-            case .ko: return "HomePod는 연결된 채로 음소거됩니다. Mac은 추가 동기화 지연 없이 재생합니다."
+            case .en: return "HomePod stays connected and muted. The selected output plays without extra alignment delay."
+            case .zhHans: return "HomePod 保持连接并静音，所选本机设备无需额外同步延迟。"
+            case .zhHant: return "HomePod 保持連線並靜音，所選本機裝置無需額外同步延遲。"
+            case .ja: return "HomePod は接続したまま消音し、選択した出力で同期遅延なしに再生します。"
+            case .ko: return "HomePod의 연결을 유지하고 음소거한 채 선택한 출력에서 동기화 지연 없이 재생합니다."
             }
         case .triModeDualHint:
             switch lang {
-            case .en: return "Mac playback is delayed to align with HomePod."
-            case .zhHans: return "Mac 按同步延迟播放，与 HomePod 对齐。"
-            case .zhHant: return "Mac 按同步延遲播放，與 HomePod 對齊。"
-            case .ja: return "Mac の再生に遅延を加えて HomePod と同期します。"
-            case .ko: return "Mac 재생에 지연을 적용해 HomePod와 동기화합니다."
+            case .en: return "The selected output is delayed to align with HomePod."
+            case .zhHans: return "根据所选设备的延迟与 HomePod 同步播放。"
+            case .zhHant: return "根據所選裝置的延遲與 HomePod 同步播放。"
+            case .ja: return "選択した出力の遅延を調整し、HomePod と同期します。"
+            case .ko: return "선택한 출력의 지연을 조절하여 HomePod와 동기화합니다."
             }
         case .triModeHomePodHint:
             switch lang {
@@ -534,11 +539,11 @@ public enum L10n {
             }
         case .disconnectHomePodHelp:
             switch lang {
-            case .en: return "Switch macOS Default Output completely back to Mac speakers (for gaming or leaving HomePod)"
-            case .zhHans: return "彻底将 macOS 系统默认输出切回 Mac 扬声器（适合打游戏或离开 HomePod 时使用）"
-            case .zhHant: return "徹底將 macOS 系統預設輸出切回 Mac 揚聲器（適合玩遊戲或離開 HomePod 時使用）"
-            case .ja: return "macOS の既定出力を完全に Mac スピーカーへ戻します（ゲーム時などに推奨）"
-            case .ko: return "macOS 기본 출력을 완전히 Mac 스피커로 되돌립니다 (저지연 게임 등에 권장)"
+            case .en: return "Switch the system output to the selected local device"
+            case .zhHans: return "将系统默认输出切到所选本机设备"
+            case .zhHant: return "將系統預設輸出切到所選本機裝置"
+            case .ja: return "選択したローカル機器にシステム出力を切り替えます"
+            case .ko: return "시스템 출력을 선택한 로컬 기기로 전환합니다"
             }
         case .connectHomePodAutoTakeoverFormat:
             switch lang {
@@ -734,11 +739,11 @@ public enum L10n {
             }
         case .routeSwitchedToMacFormat:
             switch lang {
-            case .en: return "Switched back to Mac speaker (%@)"
-            case .zhHans: return "已切回 Mac 本机扬声器（%@）"
-            case .zhHant: return "已切回 Mac 本機揚聲器（%@）"
-            case .ja: return "Mac 内蔵スピーカー（%@）に戻しました"
-            case .ko: return "Mac 내장 스피커(%@)로 전환했습니다"
+            case .en: return "Switched to %@"
+            case .zhHans: return "已切换到 %@"
+            case .zhHant: return "已切換到 %@"
+            case .ja: return "%@ に切り替えました"
+            case .ko: return "%@ 출력으로 전환했습니다"
             }
         case .noLocalSpeakerError:
             switch lang {
@@ -776,11 +781,11 @@ public enum L10n {
             }
         case .alignVolumesHelp:
             switch lang {
-            case .en: return "Match Mac volume to HomePod level"
-            case .zhHans: return "将 Mac 音量对齐至与 HomePod 一致"
-            case .zhHant: return "將 Mac 音量對齊至與 HomePod 一致"
-            case .ja: return "Mac の音量を HomePod と同じレベルに揃えます"
-            case .ko: return "Mac 음량을 HomePod와 동일하게 맞춥니다"
+            case .en: return "Match the selected output to the AirPlay volume"
+            case .zhHans: return "将所选设备的音量调至与 AirPlay 一致"
+            case .zhHant: return "將所選裝置的音量調至與 AirPlay 一致"
+            case .ja: return "選択した出力の音量を AirPlay に合わせます"
+            case .ko: return "선택한 출력 음량을 AirPlay와 일치시킵니다"
             }
         case .volumeModeSynced:
             switch lang {
@@ -864,14 +869,12 @@ public enum L10n {
             }
         case .volumeIndependentHint:
             switch lang {
-            case .en: return "Separate: volume keys affect only the default device; adjust Mac and HomePod volume or mute independently."
-            case .zhHans: return "独立控制中：系统音量键仅调节当前默认设备，可分别设置 Mac 与 HomePod 的音量和静音。"
-            case .zhHant: return "獨立控制中：系統音量鍵僅調節目前預設裝置，可分別設定 Mac 與 HomePod 的音量與靜音。"
-            case .ja: return "個別制御中：音量キーは既定デバイスのみ操作し、Mac と HomePod を個別に音量・消音できます。"
-            case .ko: return "개별 제어 중: 음량 키는 기본 장치만 조절하며, Mac과 HomePod의 음량·음소거를 따로 설정할 수 있습니다."
+            case .en: return "Volume keys control the default output. Adjust each device separately."
+            case .zhHans: return "系统音量键只调节默认输出，各设备可单独调节音量和静音。"
+            case .zhHant: return "系統音量鍵只調整預設輸出，各裝置可單獨調整音量和靜音。"
+            case .ja: return "音量キーは既定の出力を調整します。各機器の音量と消音を個別に設定できます。"
+            case .ko: return "음량 키는 기본 출력을 조절합니다. 각 기기의 음량과 음소거를 따로 설정할 수 있습니다."
             }
-
-        // Devices & Route Pickers
         case .homepodLabel:
             switch lang {
             case .en: return "HomePod:"
@@ -880,13 +883,53 @@ public enum L10n {
             case .ja: return "HomePod:"
             case .ko: return "HomePod:"
             }
+        case .autoStartAirPlay:
+            switch lang {
+            case .en: return "Start dual output when AirPlay is the default"
+            case .zhHans: return "默认输出为 AirPlay 时自动启动双输出"
+            case .zhHant: return "預設輸出為 AirPlay 時自動啟動雙輸出"
+            case .ja: return "AirPlay が既定出力のときに自動で同期"
+            case .ko: return "AirPlay가 기본 출력이면 자동으로 동기화"
+            }
+        case .includeMacSpeakers:
+            switch lang {
+            case .en: return "Also play on Mac speakers"
+            case .zhHans: return "同时播放到 Mac 扬声器"
+            case .zhHant: return "同時播放到 Mac 揚聲器"
+            case .ja: return "Mac のスピーカーでも再生"
+            case .ko: return "Mac 스피커에서도 재생"
+            }
+        case .additionalSpeakerHint:
+            switch lang {
+            case .en: return "Mac speakers use their own volume and HAL delay. Turn this off for mic calibration."
+            case .zhHans: return "Mac 扬声器单独调节音量，使用 HAL 自动延迟。麦克风校准前请关闭此项。"
+            case .zhHant: return "Mac 揚聲器獨立調整音量，使用 HAL 自動延遲。麥克風校準前請關閉此項。"
+            case .ja: return "Mac は独立音量と HAL 遅延を使用します。マイク校正時はオフにしてください。"
+            case .ko: return "Mac에 별도 음량과 HAL 지연을 적용합니다. 마이크 보정 전에는 꺼 주세요."
+            }
+        case .modeLocalOnly:
+            switch lang {
+            case .en: return "Local Only"
+            case .zhHans: return "仅本机输出"
+            case .zhHant: return "僅本機輸出"
+            case .ja: return "ローカルのみ"
+            case .ko: return "로컬 전용"
+            }
+        case .localUnavailableFormat:
+            switch lang {
+            case .en: return "Waiting for %@. Reconnect it or select another output."
+            case .zhHans: return "正在等待 %@，请重新连接或选择其他输出。"
+            case .zhHant: return "正在等待 %@，請重新連接或選擇其他輸出。"
+            case .ja: return "%@ の再接続を待っています。別の出力も選択できます。"
+            case .ko: return "%@ 재연결을 기다리는 중입니다. 다른 출력도 선택할 수 있습니다."
+            }
         case .localOutputLabel:
             switch lang {
-            case .en: return "Local:"
-            case .zhHans: return "本机输出:"
-            case .zhHant: return "本機輸出:"
-            case .ja: return "本体出力:"
-            case .ko: return "로컬 출력:"
+            case .en: return "Sync to"
+            case .zhHans: return "同步到"
+            case .zhHant: return "同步至"
+            case .ja: return "同期先"
+            case .ko: return "동기화 대상"
             }
         case .syncRouteLabel:
             switch lang {
@@ -1334,11 +1377,11 @@ public enum L10n {
             }
         case .telemetryStatsFormat:
             switch lang {
-            case .en: return "UR/OR: %llu/%llu | HP: %.0f%%%@ | Mac: %.0f%%%@"
-            case .zhHans: return "UR/OR: %llu/%llu | HP: %.0f%%%@ | Mac: %.0f%%%@"
-            case .zhHant: return "UR/OR: %llu/%llu | HP: %.0f%%%@ | Mac: %.0f%%%@"
-            case .ja: return "UR/OR: %llu/%llu | HP: %.0f%%%@ | Mac: %.0f%%%@"
-            case .ko: return "UR/OR: %llu/%llu | HP: %.0f%%%@ | Mac: %.0f%%%@"
+            case .en: return "UR/OR: %llu/%llu | HP: %.0f%%%@ | Local: %.0f%%%@"
+            case .zhHans: return "UR/OR: %llu/%llu | HP: %.0f%%%@ | Local: %.0f%%%@"
+            case .zhHant: return "UR/OR: %llu/%llu | HP: %.0f%%%@ | Local: %.0f%%%@"
+            case .ja: return "UR/OR: %llu/%llu | HP: %.0f%%%@ | Local: %.0f%%%@"
+            case .ko: return "UR/OR: %llu/%llu | HP: %.0f%%%@ | Local: %.0f%%%@"
             }
         case .telemetryMutedSuffix:
             switch lang {
