@@ -53,15 +53,27 @@ final class AirSyncViewModel: ObservableObject {
     @Published var showVirtual = UserDefaults.standard.bool(forKey: PrefKeys.showVirtual) {
         didSet { defaults.set(showVirtual, forKey: PrefKeys.showVirtual) }
     }
-    @Published private var bridgeDelays: [String: Double] = [:]
+    @Published private var bridgeDelays: [String: OutputDelay] = [:]
 
-    func compensationMs(for uid: String) -> Double? {
-        guard isRunning, !isMacOnlyPassthrough else { return nil }
-        if uid == selectedLocalUID {
-            guard let telemetry, telemetry.localUID == uid else { return nil }
-            return telemetry.targetLocalDelayMs
-        }
-        return bridgeDelays[uid]
+    func delay(for uid: String) -> OutputDelay? {
+        guard !isMacOnlyPassthrough, outputs.contains(uid), availableUIDs.contains(uid) else { return nil }
+        if uid != selectedLocalUID { return bridgeDelays[uid] }
+        if isRunning && telemetry?.localUID != uid { return nil }
+        let rate = telemetry?.sampleRate ?? activeAirPlayOutput?.nominalSampleRate ?? 48000
+        return OutputDelay(baseMs: baseDelayMs, trimMs: manualTrimMs, mode: mode, sampleRate: rate)
+    }
+
+    private func outputEngine(for uid: String) -> DualOutputEngine? {
+        uid == selectedLocalUID ? engine : bridges[uid]
+    }
+
+    func canAdjustDelay(for uid: String) -> Bool {
+        guard !controlsBusy, !systemSleeping, !isCalibrating, !isMacOnlyPassthrough,
+              isAirPlayRouteReady, confirmedRouteRevision == routeRevision.load(ordering: .acquiring),
+              delay(for: uid)?.trimRange != nil else { return false }
+        if !isRunning { return uid == selectedLocalUID && calibrationContext() != nil }
+        guard let output = outputEngine(for: uid), output.currentState.canRequestAcousticCalibration else { return false }
+        return followsCurrentAirPlay || calibrationContext(for: uid) != nil
     }
 
     var outputRows: [LocalOutputSelection] {
@@ -171,7 +183,7 @@ final class AirSyncViewModel: ObservableObject {
     private var operationGeneration: UInt64 = 0
     private var halRefreshGeneration: UInt64 = 0
     private var calibrationGeneration: UInt64 = 0
-    private var delayEditGeneration: UInt64 = 0
+    private var delayEdits = OutputDelayEdits()
     private var selectedTargetHomePod: BonjourAirPlayDevice?
     private var confirmedTargetID: String?
     private let routeRevision = Atomic<UInt64>(0)
@@ -193,22 +205,6 @@ final class AirSyncViewModel: ObservableObject {
 
     var controlsBusy: Bool { isStarting || isStopping || isSwitchingOutput || isChangingListeningMode || isResettingAlignment || isQuitting }
     var canStop: Bool { wantsDualOutput || awaitingReceiverValidation || pendingAutoTakeoverMode != nil || isRunning || controlsBusy }
-    private var realizableTrimRange: ClosedRange<Double>? {
-        let rate = telemetry?.sampleRate
-            ?? homepodDevices.first(where: { $0.uid == selectedHomePodUID })?.nominalSampleRate ?? 48000
-        guard baseDelayMs.isFinite, rate.isFinite, rate > 0 else { return nil }
-        let minimum = mode == .p2MutedFanOut ? -3000
-            : DualOutputEngine.minimumLocalDelayMs(mode: mode, sampleRate: rate)
-        let lower = max(-50, minimum - baseDelayMs)
-        let upper = min(50, 3000 - baseDelayMs)
-        guard lower < upper else { return nil }
-        return lower...upper
-    }
-    var manualTrimRange: ClosedRange<Double> { realizableTrimRange ?? (-50...50) }
-    var canAdjustDelay: Bool {
-        !controlsBusy && !systemSleeping && !isCalibrating && !isMacOnlyPassthrough && (!isRunning || engineState == .active)
-            && (calibrationContext() != nil || (followsCurrentAirPlay && isRunning)) && realizableTrimRange != nil
-    }
 
     private enum DraggingVolumeSlider {
         case master, homepod, mac
@@ -469,7 +465,7 @@ final class AirSyncViewModel: ObservableObject {
                 guard let self, self.operationGeneration == generation else { return }
                 self.activeCalibrationContext = nil
                 self.hasSavedCalibration = false
-                self.delayEditGeneration &+= 1
+                self.delayEdits.cancel(for: self.selectedLocalUID)
                 self.manualTrimMs = 0
                 self.engine.setManualTrimMs(0)
                 self.calibrationGeneration &+= 1
@@ -522,7 +518,7 @@ final class AirSyncViewModel: ObservableObject {
         isResettingAlignment = false
         awaitingReceiverValidation = false
         calibrationGeneration &+= 1
-        delayEditGeneration &+= 1
+        delayEdits.cancelAll()
         routeCancellation?.cancel()
         routeTask?.cancel()
         routeTask = nil
@@ -601,12 +597,14 @@ final class AirSyncViewModel: ObservableObject {
         }
     }
 
-    private func calibrationContext() -> CalibrationProfileContext? {
+    private func calibrationContext(for outputUID: String? = nil) -> CalibrationProfileContext? {
+        let uid = outputUID ?? selectedLocalUID
         guard isAirPlayRouteReady, let target = selectedTargetHomePod, target.id == confirmedTargetID,
               bonjourBrowser.currentDevices.contains(where: { $0.id == target.id && $0.isHomePod }),
               let hp = homepodDevices.first(where: { $0.uid == selectedHomePodUID && $0.isAlive }),
-              let local = localDevices.first(where: { $0.uid == selectedLocalUID && $0.isAlive }) else { return nil }
-        return CalibrationProfileContext(receiverIdentity: target.id, mode: mode, homepod: hp, local: local)
+              let local = localDevices.first(where: { $0.uid == uid && $0.isAlive }) else { return nil }
+        return CalibrationProfileContext(receiverIdentity: target.id,
+            mode: uid == selectedLocalUID ? mode : .p1DecoupledRing, homepod: hp, local: local)
     }
 
     private func savedCalibratedOffset() -> Double? {
@@ -1240,6 +1238,7 @@ final class AirSyncViewModel: ObservableObject {
         guard let bridge = bridges.removeValue(forKey: uid) else { return }
         volumes[uid] = nil
         bridgeDelays[uid] = nil
+        delayEdits.cancel(for: uid)
         stoppingBridges.insert(uid)
         bridgeStops.enter()
         bridge.stopAsync { [weak self, bridgeStops, bridge] in
@@ -1276,9 +1275,28 @@ final class AirSyncViewModel: ObservableObject {
         let bridge = DualOutputEngine(role: .additionalSpeakers)
         bridges[uid] = bridge
         let delay = DualOutputEngine.computeAutoAlignment(mode: .p1DecoupledRing, homepod: source, local: device)
+        let context = calibrationContext(for: uid)
+        var offset = context.flatMap { calibrationProfiles.offset(for: $0) }
+        var trim = context.flatMap { calibrationProfiles.manualTrim(for: $0) } ?? 0
+        let proposed = OutputDelay(baseMs: delay.baseDelayMs + (offset ?? 0), trimMs: trim,
+                                   mode: .p1DecoupledRing, sampleRate: source.nominalSampleRate)
+        if !proposed.isRealizable {
+            if let context { calibrationProfiles.invalidate(context) }
+            offset = nil
+            trim = 0
+        }
         let config = DualOutputConfig(mode: .p1DecoupledRing, homepodUID: source.uid,
-            localUID: uid, initialDelayMs: delay.baseDelayMs, followSystemVolume: false,
-            restoreLocalHardwareOnStop: false)
+            localUID: uid, initialDelayMs: delay.baseDelayMs + (offset ?? 0), manualTrimMs: trim,
+            initialCalibratedHALOffsetMs: offset, initialCalibrationContext: context,
+            followSystemVolume: false, restoreLocalHardwareOnStop: false)
+        bridge.onCalibrationInvalidated = { [weak self, weak bridge, store = calibrationProfiles] _ in
+            if let context { store.invalidate(context) }
+            Task { @MainActor in
+                guard let self, let bridge, self.bridges[uid] === bridge else { return }
+                self.delayEdits.cancel(for: uid)
+                self.bridgeDelays[uid] = nil
+            }
+        }
         bridge.onVolumeChanged = { [weak self, weak bridge] volume in
             Task { @MainActor in
                 guard let self, let bridge, self.bridges[uid] === bridge else { return }
@@ -1308,8 +1326,9 @@ final class AirSyncViewModel: ObservableObject {
                         return
                     }
                     self.volumes[uid] = bridge.currentVolumeSnapshot()
-                    self.bridgeDelays[uid] = bridge.telemetrySnapshot().targetLocalDelayMs
-                    self.appendLog(String(format: "Additional output active: %@, %.2f ms", device.name, delay.baseDelayMs))
+                    let applied = bridge.telemetrySnapshot()
+                    self.bridgeDelays[uid] = OutputDelay(applied)
+                    self.appendLog(String(format: "Additional output active: %@, %.2f ms", device.name, applied.targetLocalDelayMs))
                 case .failure(let error): self.bridgeFailure(device, String(describing: error))
                 }
             }
@@ -1438,15 +1457,15 @@ final class AirSyncViewModel: ObservableObject {
         alignmentSummary = summary
     }
 
-    func reapplyAutoHALDelay() async {
-        guard !controlsBusy, !systemSleeping, !isCalibrating, !isMacOnlyPassthrough else { return }
+    func reapplyAutoHALDelay(for uid: String) async {
+        guard canAdjustDelay(for: uid), let output = outputEngine(for: uid) else { return }
         let generation = operationGeneration
         isResettingAlignment = true
         let refreshed = await refreshDevicesNow(recomputeDelay: false)
         guard generation == operationGeneration else { return }
         isResettingAlignment = false
-        guard refreshed, !controlsBusy, !isCalibrating, !systemSleeping, !isMacOnlyPassthrough else { return }
-        let context = calibrationContext()
+        guard refreshed, canAdjustDelay(for: uid), outputEngine(for: uid) === output else { return }
+        let context = calibrationContext(for: uid)
         guard context != nil || followsCurrentAirPlay else { return }
         lastError = nil
         if !isRunning {
@@ -1464,14 +1483,23 @@ final class AirSyncViewModel: ObservableObject {
             return
         }
         isResettingAlignment = true
-        delayEditGeneration &+= 1
-        engine.applyAutoHALDelay { [weak self, store = calibrationProfiles] applied in
+        delayEdits.cancel(for: uid)
+        let revision = confirmedRouteRevision
+        output.applyAutoHALDelay { [weak self, store = calibrationProfiles] applied in
             // Revoke older persistence receipts before the UI can start another measurement.
             if applied != nil, let context { store.invalidate(context) }
             Task { @MainActor in
                 guard let self, self.operationGeneration == generation else { return }
                 self.isResettingAlignment = false
-                guard let applied else { self.lastError = self.tr(.autoHALUnavailable); return }
+                guard self.outputEngine(for: uid) === output, self.isRunning,
+                      self.confirmedRouteRevision == revision,
+                      revision == self.routeRevision.load(ordering: .acquiring) else { return }
+                guard let applied, applied.localUID == uid else { self.lastError = self.tr(.autoHALUnavailable); return }
+                if uid != self.selectedLocalUID {
+                    self.bridgeDelays[uid] = OutputDelay(applied)
+                    self.appendLog(String(format: "Reset output delay: %@, %.2f ms", uid, applied.baseDelayMs))
+                    return
+                }
                 self.telemetry = applied
                 self.baseDelayMs = applied.baseDelayMs
                 self.manualTrimMs = applied.manualTrimMs
@@ -1485,7 +1513,7 @@ final class AirSyncViewModel: ObservableObject {
     private func showAutoHALReset(base: Double, frames: UInt32, sampleRate: Double) {
         let latencyMs = sampleRate > 0 ? Double(frames) / sampleRate * 1000 : 0
         let status = fmt(.autoHALAppliedFormat, base, frames, latencyMs, shortTimeFormatter.string(from: Date()))
-        calibrationStatus = status
+        calibrationStatus = nil
         appendLog(status)
     }
 
@@ -1717,30 +1745,39 @@ final class AirSyncViewModel: ObservableObject {
         }
     }
 
-    func applyTrim(_ value: Double) {
-        guard value.isFinite, canAdjustDelay, let range = realizableTrimRange else { return }
-        let context = calibrationContext()
+    func applyTrim(_ value: Double, for uid: String) {
+        guard value.isFinite, canAdjustDelay(for: uid), let range = delay(for: uid)?.trimRange,
+              let output = outputEngine(for: uid) else { return }
+        let context = calibrationContext(for: uid)
         let bounded = max(range.lowerBound, min(range.upperBound, value))
-        delayEditGeneration &+= 1
-        let editID = delayEditGeneration
-        let generation = operationGeneration
         let profileRevision = context.map { calibrationProfiles.revision(for: $0) }
-        let routeAtStart = confirmedRouteRevision
-        if isRunning {
-            engine.setManualTrimMs(bounded) { [weak self] applied in
-                Task { @MainActor in
-                    guard let self, let applied, self.operationGeneration == generation,
-                          self.delayEditGeneration == editID, self.isRunning,
-                          self.isAirPlayRouteReady, self.confirmedRouteRevision == routeAtStart,
-                          self.calibrationContext() == context else { return }
-                    if let context, let profileRevision, !self.calibrationProfiles.saveManualTrim(applied, for: context,
-                                                                  expectedRevision: profileRevision) { return }
-                    self.manualTrimMs = applied
-                }
-            }
-        } else {
-            if let context, let profileRevision, calibrationProfiles.saveManualTrim(bounded, for: context, expectedRevision: profileRevision) {
+        if !isRunning {
+            if let context, let profileRevision,
+               calibrationProfiles.saveManualTrim(bounded, for: context, expectedRevision: profileRevision) {
                 manualTrimMs = bounded
+            }
+            return
+        }
+        let editID = delayEdits.begin(for: uid)
+        let generation = operationGeneration
+        let routeAtStart = confirmedRouteRevision
+        output.setManualTrimMs(bounded) { [weak self, weak output] applied in
+            Task { @MainActor in
+                guard let self, let output, let applied, self.operationGeneration == generation,
+                      self.outputEngine(for: uid) === output, self.delayEdits.accept(editID, for: uid),
+                      self.isRunning, self.isAirPlayRouteReady, self.confirmedRouteRevision == routeAtStart,
+                      routeAtStart == self.routeRevision.load(ordering: .acquiring),
+                      self.calibrationContext(for: uid) == context else { return }
+                let snapshot = output.telemetrySnapshot()
+                guard snapshot.localUID == uid, snapshot.manualTrimMs == applied else { return }
+                if let context, let profileRevision,
+                   !self.calibrationProfiles.saveManualTrim(applied, for: context, expectedRevision: profileRevision) { return }
+                if uid == self.selectedLocalUID {
+                    self.telemetry = snapshot
+                    self.manualTrimMs = applied
+                } else {
+                    self.bridgeDelays[uid] = OutputDelay(snapshot)
+                }
             }
         }
     }
@@ -1797,7 +1834,7 @@ final class AirSyncViewModel: ObservableObject {
                 self.telemetry = self.engine.telemetrySnapshot()
                 for (uid, bridge) in self.bridges {
                     let t = bridge.telemetrySnapshot()
-                    self.bridgeDelays[uid] = t.localUID == uid ? t.targetLocalDelayMs : nil
+                    self.bridgeDelays[uid] = t.localUID == uid && t.sampleRate > 0 ? OutputDelay(t) : nil
                 }
             }
         }
@@ -2087,37 +2124,7 @@ struct AirSyncMenuView: View {
 
             outputChecklist
 
-            // 4. Delay Alignment & Acoustic Calibration
             VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text(vm.multipleOutputs
-                         ? vm.fmt(.deviceTrimFormat, vm.localName, vm.manualTrimMs)
-                         : vm.fmt(.localDelayFormat, vm.baseDelayMs + vm.manualTrimMs, vm.manualTrimMs))
-                        .font(.caption.monospacedDigit())
-                        .lineLimit(1)
-                        .help(vm.isRunning ? vm.fmt(.baseDelayUpdatedSummaryFormat, vm.localName,
-                            vm.baseDelayMs, vm.baseDelayMs + vm.manualTrimMs) : vm.alignmentSummary)
-                    Spacer()
-                    Button(vm.tr(vm.hasSavedCalibration ? .resetHALButton : .autoHALButton)) {
-                        Task { await vm.reapplyAutoHALDelay() }
-                    }
-                    .controlSize(.mini)
-                    .disabled(vm.isCalibrating || vm.controlsBusy || !vm.isAirPlayRouteReady
-                              || vm.isMacOnlyPassthrough || (vm.isRunning && vm.engineState != .active))
-                    .help(vm.tr(.autoHALTooltip))
-                    Button(vm.tr(vm.isCalibrating ? .cancelCalibrateButton : .micCalibrateButton)) {
-                        Task { await vm.runAcousticCalibration() }
-                    }
-                    .controlSize(.mini)
-                    .disabled(!vm.isCalibrating && (!vm.isRunning || vm.controlsBusy || !vm.engineState.canRequestAcousticCalibration || vm.multipleOutputs || vm.isMacOnlyPassthrough))
-                    .help(vm.tr(vm.isCalibrating ? .cancelCalibrateButton
-                                 : vm.multipleOutputs ? .additionalSpeakerHint : .calibrationPreparationHint))
-                }
-                Slider(value: Binding(
-                    get: { vm.manualTrimMs },
-                    set: { vm.applyTrim($0) }
-                ), in: vm.manualTrimRange, step: 0.5)
-                .disabled(!vm.canAdjustDelay)
                 if vm.canManuallyConfirmReceiver {
                     Button(vm.fmt(.confirmReceiverProfileFormat, vm.preferredHomePodDisplayName)) {
                         vm.checkCurrentReceiver(userConfirmed: true)
@@ -2259,13 +2266,23 @@ struct AirSyncMenuView: View {
     private var outputChecklist: some View {
         let rows = vm.outputRows
         let count = vm.outputs.members.count
-        let height = rows.count * 24 + (vm.volumes.count + (vm.localDevice == nil ? 0 : 1)) * 24
+        let volumeRows = vm.volumes.count + (vm.localDevice == nil ? 0 : 1)
+        let delayRows = rows.filter { vm.delay(for: $0.uid) != nil }.count
+        let height = (rows.count + volumeRows + delayRows) * 24
         return VStack(alignment: .leading, spacing: 5) {
             HStack {
                 Text(vm.tr(.localOutputLabel)).fontWeight(.semibold)
                     .help(vm.tr(vm.mode == .p2MutedFanOut ? .singleOutputHint
                                 : count == 0 ? .selectOutputs : .additionalSpeakerHint))
                 Spacer()
+                if !vm.multipleOutputs && count == 1 && !vm.isMacOnlyPassthrough {
+                    Button(vm.tr(vm.isCalibrating ? .cancelCalibrateButton : .micCalibrateButton)) {
+                        Task { await vm.runAcousticCalibration() }
+                    }
+                    .controlSize(.mini)
+                    .disabled(!vm.isCalibrating && (!vm.isRunning || vm.controlsBusy || !vm.engineState.canRequestAcousticCalibration))
+                    .help(vm.tr(vm.isCalibrating ? .cancelCalibrateButton : .calibrationPreparationHint))
+                }
                 Text(vm.fmt(.selectedCount, count)).foregroundStyle(.secondary)
                 Menu {
                     Toggle(vm.tr(.showVirtualOutputs), isOn: $vm.showVirtual)
@@ -2287,7 +2304,7 @@ struct AirSyncMenuView: View {
                     }
                 }
             }
-            .frame(height: CGFloat(min(168, height)))
+            .frame(height: CGFloat(min(216, height)))
         }
         .font(.caption)
         .padding(8)
@@ -2308,8 +2325,8 @@ struct AirSyncMenuView: View {
                 Spacer()
                 if !online {
                     Text(vm.tr(.volumeDisconnectedLabel)).foregroundStyle(.secondary)
-                } else if selected, let ms = vm.compensationMs(for: uid) {
-                    Text(vm.fmt(.compensationFormat, ms))
+                } else if selected, vm.isRunning, let delay = vm.delay(for: uid) {
+                    Text(vm.fmt(.compensationFormat, delay.baseMs + delay.trimMs))
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
                         .fixedSize()
@@ -2335,6 +2352,40 @@ struct AirSyncMenuView: View {
                 onEditingChanged: { _ in }, onToggleMute: { vm.toggleAdditionalMute(uid) })
                 .padding(.leading, 20).frame(height: 24)
         }
+        if selected && online, let delay = vm.delay(for: uid) {
+            delayRow(row, delay: delay)
+                .padding(.leading, 20).frame(height: 24)
+        }
+    }
+
+    private func delayRow(_ row: LocalOutputSelection, delay: OutputDelay) -> some View {
+        let uid = row.uid
+        let label = vm.fmt(.deviceTrimFormat, row.name)
+        let resetTitle = vm.tr(uid == vm.selectedLocalUID && vm.hasSavedCalibration ? .resetHALButton : .autoHALButton)
+        return HStack(spacing: 6) {
+            Text(vm.tr(.trimLabel))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .help(vm.isRunning ? vm.fmt(.baseDelayUpdatedSummaryFormat, row.name,
+                    delay.baseMs, delay.baseMs + delay.trimMs) : vm.alignmentSummary)
+            Slider(value: Binding(
+                get: { vm.delay(for: uid)?.trimMs ?? delay.trimMs },
+                set: { vm.applyTrim($0, for: uid) }
+            ), in: delay.trimRange ?? (-50...50), step: 0.5)
+            .controlSize(.small)
+            .accessibilityLabel(label)
+            .accessibilityValue(String(format: "%+.1f ms", delay.trimMs))
+            Text(String(format: "%+.1f ms", delay.trimMs))
+                .font(.caption.monospacedDigit())
+                .frame(width: 60, alignment: .trailing)
+            Button(resetTitle) {
+                Task { await vm.reapplyAutoHALDelay(for: uid) }
+            }
+            .controlSize(.mini)
+            .accessibilityLabel(row.name + " " + resetTitle)
+            .help(row.name + " · " + vm.tr(.autoHALTooltip))
+        }
+        .disabled(!vm.canAdjustDelay(for: uid))
     }
 
     @ViewBuilder

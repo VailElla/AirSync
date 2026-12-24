@@ -167,3 +167,40 @@ extension PlaybackPreferencesTests {
         XCTAssertEqual(unmute.mute, false)
     }
 }
+
+extension PlaybackPreferencesTests {
+    func testDelayAcknowledgementsAreIsolatedAcrossSimultaneousSliders() {
+        var edits = OutputDelayEdits()
+        let headphone = edits.begin(for: "phones")
+        let firstMac = edits.begin(for: "mac")
+        let latestMac = edits.begin(for: "mac")
+        XCTAssertFalse(edits.accept(firstMac, for: "mac"))
+        XCTAssertFalse(edits.accept(latestMac, for: "phones"))
+        XCTAssertTrue(edits.accept(headphone, for: "phones"))
+        XCTAssertTrue(edits.accept(latestMac, for: "mac"))
+        XCTAssertFalse(edits.accept(latestMac, for: "mac"))
+    }
+
+    func testResetOrReconnectRejectsOldAcknowledgements() {
+        var edits = OutputDelayEdits()
+        let phones = edits.begin(for: "phones")
+        let mac = edits.begin(for: "mac")
+        edits.cancel(for: "mac")
+        let reconnected = edits.begin(for: "mac")
+        XCTAssertFalse(edits.accept(mac, for: "mac"))
+        XCTAssertTrue(edits.accept(phones, for: "phones"))
+        edits.cancelAll()
+        XCTAssertFalse(edits.accept(reconnected, for: "mac"))
+    }
+
+    func testOutputDelayRangeUsesOwnModeRateAndHalfMillisecondGrid() {
+        let ring = OutputDelay(baseMs: 51.21, trimMs: 0, mode: .p1DecoupledRing, sampleRate: 48_000)
+        XCTAssertEqual(ring.trimRange, -26...50)
+        XCTAssertTrue(ring.isRealizable)
+        XCTAssertFalse(OutputDelay(baseMs: 51.21, trimMs: -26.5, mode: .p1DecoupledRing, sampleRate: 48_000).isRealizable)
+        XCTAssertEqual(OutputDelay(baseMs: 51.21, trimMs: 0, mode: .p1SingleAggregate, sampleRate: 48_000).trimRange, -50...50)
+        XCTAssertEqual(OutputDelay(baseMs: 51.21, trimMs: 0, mode: .p1DecoupledRing, sampleRate: 16_000).trimRange, -19...50)
+        XCTAssertEqual(OutputDelay(baseMs: 2999.2, trimMs: 0, mode: .p2MutedFanOut, sampleRate: 48_000).trimRange, -50...0.5)
+        XCTAssertNil(OutputDelay(baseMs: .nan, trimMs: 0, mode: .p1DecoupledRing, sampleRate: 48_000).trimRange)
+    }
+}

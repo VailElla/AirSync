@@ -68,6 +68,24 @@ final class CalibrationProfileTests: XCTestCase {
         }
     }
 
+    func testResetOneOutputLeavesOtherOutputTrimAndCalibrationIntact() {
+        withStore { store, _ in
+            let phones = context(local: "phones")
+            let mac = context(local: "mac")
+            let revision = store.revision(for: mac)
+            store.save(offsetMs: 3, for: phones)
+            store.saveManualTrim(2.5, for: phones)
+            store.save(offsetMs: -4, for: mac)
+            store.saveManualTrim(-1.5, for: mac)
+            store.invalidate(mac)
+            XCTAssertNil(store.offset(for: mac))
+            XCTAssertNil(store.manualTrim(for: mac))
+            XCTAssertFalse(store.saveManualTrim(4, for: mac, expectedRevision: revision))
+            XCTAssertEqual(store.offset(for: phones), 3)
+            XCTAssertEqual(store.manualTrim(for: phones), 2.5)
+        }
+    }
+
     func testManualTrimIsScopedAndInvalidatedWithCalibration() {
         withStore { store, defaults in
             defaults.set(49, forKey: "airsync.manualTrimMs")

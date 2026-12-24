@@ -1096,7 +1096,7 @@ public final class DualOutputEngine: @unchecked Sendable {
         let pipeline = pipelineEpoch.current
         controlQueue.async { [weak self] in
             guard let self, self.sessionEpoch.matches(session), self.pipelineEpoch.matches(pipeline),
-                  self.sessionCanContinue, self.currentState == .active,
+                  self.sessionCanContinue, self.currentState.canRequestAcousticCalibration,
                   self.refreshAlignmentFromHAL(preserveAcousticOffset: false, resetManualTrim: true) else {
                 completion(nil)
                 return

@@ -160,6 +160,7 @@ public enum L10nKey: Sendable {
 
     // Delay & Calibration
     case localDelayFormat
+    case trimLabel
     case autoHALButton
     case resetHALButton
     case autoHALTooltip
@@ -923,11 +924,11 @@ public enum L10n {
             }
         case .additionalSpeakerHint:
             switch lang {
-            case .en: return "Each output uses its own delay. Select one for mic calibration."
-            case .zhHans: return "各设备独立补偿延迟。使用麦克风校准时请只选一台。"
-            case .zhHant: return "各裝置獨立補償延遲。麥克風校準時請只選一台。"
-            case .ja: return "遅延は出力ごとに補正します。マイク校正時は 1 台を選択してください。"
-            case .ko: return "출력별로 지연을 보정합니다. 마이크 보정은 한 대만 선택하세요."
+            case .en: return "Adjust each output independently. Select one for microphone calibration."
+            case .zhHans: return "每台设备可单独调节音量和延迟。只选一台时可用麦克风校准。"
+            case .zhHant: return "每台裝置可單獨調整音量和延遲。只選一台時可用麥克風校準。"
+            case .ja: return "音量と遅延は個別に調整できます。マイク校正は 1 台を選択してください。"
+            case .ko: return "음량과 지연을 개별 조절할 수 있습니다. 마이크 보정은 한 대만 선택하세요."
             }
         case .modeLocalOnly:
             switch lang {
@@ -1011,13 +1012,21 @@ public enum L10n {
             case .ja: return "ローカル遅延: %.1f ms（微調整 %+.1f）"
             case .ko: return "로컬 지연: %.1f ms (미세 조정 %+.1f)"
             }
+        case .trimLabel:
+            switch lang {
+            case .en: return "Delay"
+            case .zhHans: return "延迟"
+            case .zhHant: return "延遲"
+            case .ja: return "遅延"
+            case .ko: return "지연"
+            }
         case .autoHALButton:
             switch lang {
-            case .en: return "Auto Delay"
-            case .zhHans: return "自动延迟"
-            case .zhHant: return "自動延遲"
-            case .ja: return "自動遅延"
-            case .ko: return "자동 지연"
+            case .en: return "Auto"
+            case .zhHans: return "自动"
+            case .zhHant: return "自動"
+            case .ja: return "自動"
+            case .ko: return "자동"
             }
         case .resetHALButton:
             switch lang {
@@ -1503,11 +1512,11 @@ public enum L10n {
             }
         case .deviceTrimFormat:
             switch lang {
-            case .en: return "%@ trim %+.1f ms"
-            case .zhHans: return "%@ 微调 %+.1f ms"
-            case .zhHant: return "%@ 微調 %+.1f ms"
-            case .ja: return "%@ 微調整 %+.1f ms"
-            case .ko: return "%@ 미세 조정 %+.1f ms"
+            case .en: return "%@ delay adjustment"
+            case .zhHans: return "%@ 延迟微调"
+            case .zhHant: return "%@ 延遲微調"
+            case .ja: return "%@ の遅延調整"
+            case .ko: return "%@ 지연 조정"
             }
         case .compensationFormat:
             switch lang {

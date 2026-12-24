@@ -27,7 +27,7 @@ If the beats sound slightly apart, pause music and video, then choose **Mic Cali
 - **Automatic playback and multiple outputs (menu bar)**
   - **Sync automatically when AirPlay is the default** is enabled by default. AirSync checks the default media output at launch and when it changes. Stopping manually suppresses automatic restart for that connection. Select AirPlay again or cycle the toggle to rearm it. Enable launch at login to keep the listener available.
   - In **Sync to**, check any combination of compatible speakers and wired, USB or Bluetooth outputs. Clear all to leave only AirPlay. Choices are remembered by device UID. Disconnected devices stay checked until you remove them. Bluetooth latency may vary by profile.
-  - Both P1 modes support multiple outputs. Each active device shows its delay compensation. The trim slider names the output it adjusts. Select only one local output for microphone calibration or P2.
+  - Both P1 modes support multiple outputs. Each active output has its own volume and delay sliders. Adjust delay in 0.5 ms steps. **Auto** recalculates only that device’s delay and clears its trim and saved calibration. Select only one local output for microphone calibration or P2.
   - The filter next to **Sync to** reveals virtual and aggregate devices. Selected devices stay visible. Hover over section titles for help. Expand **Diagnostics** for routing options, live statistics and logs.
   - Other AirPlay receivers also trigger automatic playback. Unidentified routes use session-only delay settings and leave named HomePod profiles untouched.
 

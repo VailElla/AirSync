@@ -98,3 +98,62 @@ public struct SyncOutputs: Equatable, Sendable {
         return Set(members.map(\.uid)).intersection(available).subtracting([primary])
     }
 }
+
+/// One local clock's signed alignment. The ring floor and trim bounds depend on
+/// this output's actual engine mode and rate, not on the first selected device.
+public struct OutputDelay: Equatable, Sendable {
+    public let baseMs: Double
+    public let trimMs: Double
+    public let mode: RoutingMode
+    public let sampleRate: Double
+
+    public init(baseMs: Double, trimMs: Double, mode: RoutingMode, sampleRate: Double) {
+        self.baseMs = baseMs
+        self.trimMs = trimMs
+        self.mode = mode
+        self.sampleRate = sampleRate
+    }
+
+    public init(_ snapshot: DualOutputTelemetry) {
+        self.init(baseMs: snapshot.baseDelayMs, trimMs: snapshot.manualTrimMs,
+                  mode: snapshot.mode, sampleRate: snapshot.sampleRate)
+    }
+
+    public var trimRange: ClosedRange<Double>? {
+        guard baseMs.isFinite, trimMs.isFinite, sampleRate.isFinite, sampleRate > 0 else { return nil }
+        let minimum = mode == .p2MutedFanOut ? -3000
+            : DualOutputEngine.minimumLocalDelayMs(mode: mode, sampleRate: sampleRate)
+        // Keep the half-ms grid anchored at zero even near the ring buffer floor.
+        let lower = max(-50, ceil((minimum - baseMs) * 2) / 2)
+        let upper = min(50, floor((3000 - baseMs) * 2) / 2)
+        return lower < upper ? lower...upper : nil
+    }
+
+    public var isRealizable: Bool {
+        abs(trimMs) <= 50 && DualOutputEngine.isDelayRealizable(
+            mode: mode, sampleRate: sampleRate, signedDelayMs: baseMs + trimMs)
+    }
+}
+
+/// Concurrent drags on different devices must not supersede one another.
+public struct OutputDelayEdits {
+    private var next: UInt64 = 0
+    private var pending: [String: UInt64] = [:]
+
+    public init() {}
+
+    public mutating func begin(for uid: String) -> UInt64 {
+        next &+= 1
+        pending[uid] = next
+        return next
+    }
+
+    public mutating func accept(_ token: UInt64, for uid: String) -> Bool {
+        guard pending[uid] == token else { return false }
+        pending[uid] = nil
+        return true
+    }
+
+    public mutating func cancel(for uid: String) { pending[uid] = nil }
+    public mutating func cancelAll() { pending.removeAll() }
+}
