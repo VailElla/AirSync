@@ -164,13 +164,13 @@ caffeinate -i python3 tools/soak-driver.py --homepod-device-id "$AIRSYNC_HOMEPOD
 
 ## Resumen de validación
 
-[GitHub Actions](https://github.com/VailElla/AirSync/actions/workflows/ci.yml) informa sobre compilaciones y pruebas de regresión por commit. Las mediciones históricas de desplazamiento individual no pueden determinar el signo del error de llegada. La herramienta actual comprueba tres desplazamientos.
+[`./tools/check-macos.sh`](docs/VALIDATION.md) · Las mediciones históricas de desplazamiento individual no pueden determinar el signo del error de llegada. La herramienta actual comprueba tres desplazamientos.
 
 La evidencia específica de la revisión y los pasos de reproducción se mantienen en [docs/PR1_AUDIT.md](docs/PR1_AUDIT.md). Las mediciones históricas del dispositivo y la investigación sobre arquitectura permanecen en [docs/VALIDATION.md](docs/VALIDATION.md) y [docs/RESEARCH.md](docs/RESEARCH.md).
 
 | Clase de evidencia | Alcance |
 |---|---|
-| `MACOS_CI` | Construcción de lanzamiento/pruebas, Thread Sanitizer, firma del paquete, temporización de simulación intercalada; véase el commit exacto y las Acciones ejecutadas en el informe de revisión. |
+| `LOCAL_MACOS` | Construcción de lanzamiento/pruebas, Thread Sanitizer, firma del paquete, temporización de simulación intercalada |
 | `SIMULATED` | Modelos de identidad/cancelación de enrutamiento, pruebas de regresión de DSP de ciclo de vida y concurrente, cargas de trabajo de deriva/ritmo determinista, casos negativos de puerta de evidencia. |
 | `REAL_DEVICE` | Solo grabaciones históricas; enrutamiento de revisión actual, alineación acústica, CPU/RSS, reconexión y sueño/despertar siguen siendo `NOT_VERIFIED`. |
 

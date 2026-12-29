@@ -1,10 +1,14 @@
 # AGENTS.md — AirSync Handoff & Experimental Reproduction Guide
 
+## Local Mac checks only
+
+Run all macOS builds and checks on the local Mac. Never enable hosted macOS jobs or dispatch remote checks. From a clean committed checkout run `./tools/check-macos.sh` before merge. See [local validation](docs/VALIDATION.md) for prerequisites and evidence. Keep logs and HAL device identifiers local. Reserve `MACOS_CI` for historical results.
+
 ## PR #1 review handoff (2026-11-28)
 
 Read [docs/PR1_AUDIT.md](docs/PR1_AUDIT.md) for the current identity, lifecycle, calibration and DSP changes and revision-specific evidence. The hardware milestones below were already recorded at `f04cb8cb53035995ec64c7791c2d2a0699d41c4a`; they are historical, not proof for the repaired revision. The original single-offset soak acceptance is insufficient to disambiguate signed arrival error, so its acoustic conclusions require revalidation using the current three-offset tool. Preserve the original raw files.
 
-Current-review physical HomePod routing, audio quality, acoustic synchronization, CPU/RSS, physical reconnect and sleep/wake remain `NOT_VERIFIED` until executed on a real Mac and HomePod. Report `MACOS_CI`, `SIMULATED` and `REAL_DEVICE` separately. Never substitute the first AirPlay device or a generic UID for confirmation of the selected physical receiver. Unknown pending AX actions block further automatic route writes until native-picker confirmation.
+Current-review physical HomePod routing, audio quality, acoustic synchronization, CPU/RSS, physical reconnect and sleep/wake remain `NOT_VERIFIED` until executed on a real Mac and HomePod. Report `LOCAL_MACOS`, `SIMULATED` and `REAL_DEVICE` separately. Never substitute the first AirPlay device or a generic UID for confirmation of the selected physical receiver. Unknown pending AX actions block further automatic route writes until native-picker confirmation.
 
 ## Historical R&D Status (2026-11-28)
 

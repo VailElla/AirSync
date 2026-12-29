@@ -164,13 +164,13 @@ caffeinate -i python3 tools/soak-driver.py --homepod-device-id "$AIRSYNC_HOMEPOD
 
 ## Validation Summary
 
-[GitHub Actions](https://github.com/VailElla/AirSync/actions/workflows/ci.yml) reports builds and regression tests by commit. Historical single-offset measurements cannot establish the sign of the arrival error. The current tooling checks three offsets.
+[`./tools/check-macos.sh`](docs/VALIDATION.md) · Historical single-offset measurements cannot establish the sign of the arrival error. The current tooling checks three offsets.
 
 Revision-specific evidence and reproduction steps are maintained in [docs/PR1_AUDIT.md](docs/PR1_AUDIT.md). Historical device measurements and architecture research remain in [docs/VALIDATION.md](docs/VALIDATION.md) and [docs/RESEARCH.md](docs/RESEARCH.md).
 
 | Evidence class | Scope |
 |---|---|
-| `MACOS_CI` | Release build/tests, Thread Sanitizer, bundle signature, interleaved simulation timing; see the exact commit and Actions run in the review report. |
+| `LOCAL_MACOS` | Release build/tests, Thread Sanitizer, bundle signature, interleaved simulation timing |
 | `SIMULATED` | Routing identity/cancellation models, lifecycle and concurrent DSP regression tests, deterministic drift/jitter workloads, evidence-gate negative cases. |
 | `REAL_DEVICE` | Historical recordings only; current-revision routing, acoustic alignment, CPU/RSS, reconnect and sleep/wake remain `NOT_VERIFIED`. |
 

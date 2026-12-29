@@ -164,13 +164,13 @@ caffeinate -i python3 tools/soak-driver.py --homepod-device-id "$AIRSYNC_HOMEPOD
 
 ## 검증 요약
 
-[GitHub Actions](https://github.com/VailElla/AirSync/actions/workflows/ci.yml)는 커밋별로 빌드와 회귀 테스트를 보고합니다. 과거 단일 오프셋 측정값은 도착 오차의 부호를 확인할 수 없습니다. 현재 도구는 세 가지 오프셋을 확인합니다.
+[`./tools/check-macos.sh`](docs/VALIDATION.md) · 과거 단일 오프셋 측정값은 도착 오차의 부호를 확인할 수 없습니다. 현재 도구는 세 가지 오프셋을 확인합니다.
 
 Revision별 증거와 재현 단계는 [docs/PR1_AUDIT.md](docs/PR1_AUDIT.md)에 유지되어 있습니다. 역사적 장치 측정값과 아키텍처 연구는 [docs/VALIDATION.md](docs/VALIDATION.md) 및 [docs/RESEARCH.md](docs/RESEARCH.md)에 남아 있습니다.
 
 | 증거 등급 | 범위 |
 |---|---|
-| `MACOS_CI` | 릴리스 빌드/테스트, Thread Sanitizer, 번들 서명, 인터리브된 시뮬레이션 타이밍; 정확한 커밋과 리뷰 보고서에서 실행되는 Actions을 참조하십시오. |
+| `LOCAL_MACOS` | 릴리스 빌드/테스트, Thread Sanitizer, 번들 서명, 인터리브된 시뮬레이션 타이밍 |
 | `SIMULATED` | 라우팅 정체/취소 모델, 라이프사이클 및 동시 DSP 회귀 테스트, 결정론적 드리프트/지터 워크로드, 증거 게이트 부정 사례. |
 | `REAL_DEVICE` | 역사적 녹음 데이터만; 현재 리비전 라우팅, 음향 정렬, CPU/RSS, 재연결 및 수면/깨어남은 `NOT_VERIFIED` 상태로 유지됩니다. |
 
