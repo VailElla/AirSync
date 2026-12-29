@@ -154,13 +154,13 @@ caffeinate -i python3 tools/soak-driver.py --homepod-device-id "$AIRSYNC_HOMEPOD
 
 ## 验证摘要
 
-[GitHub Actions](https://github.com/VailElla/AirSync/actions/workflows/ci.yml) 提供每次提交的构建和回归结果。硬件测试须按版本核对。旧版的单偏移数据无法确定有符号的到达时间误差，当前验证工具会交叉检查三个偏移。
+[`./tools/check-macos.sh`](docs/VALIDATION.md) · 硬件测试须按版本核对。旧版的单偏移数据无法确定有符号的到达时间误差，当前验证工具会交叉检查三个偏移。
 
 当前版本的证据与复现步骤见 [docs/PR1_AUDIT.md](docs/PR1_AUDIT.md)。历史测量与架构调研保留在 [docs/VALIDATION.md](docs/VALIDATION.md) 和 [docs/RESEARCH.md](docs/RESEARCH.md)。
 
 | 证据分类 | 适用范围 |
 |---|---|
-| `MACOS_CI` | Release 构建/测试、Thread Sanitizer、应用签名、交错模拟性能比较；以审查报告中的提交和 Actions 运行记录为准。 |
+| `LOCAL_MACOS` | Release 构建/测试、Thread Sanitizer、应用签名、交错模拟性能比较 |
 | `SIMULATED` | 路由身份/取消模型、生命周期、并发 DSP、漂移/抖动模拟，以及验证工具的失败检测。 |
 | `REAL_DEVICE` | 仅已有历史记录；本次版本的路由、声学同步、CPU/RSS、物理重连及睡眠唤醒均为 `NOT_VERIFIED`。 |
 

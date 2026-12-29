@@ -164,13 +164,13 @@ caffeinate -i python3 tools/soak-driver.py --homepod-device-id "$AIRSYNC_HOMEPOD
 
 ## Résumé de validation
 
-[GitHub Actions](https://github.com/VailElla/AirSync/actions/workflows/ci.yml) enregistre les builds et les tests de régression par commit. Les mesures historiques à un seul décalage ne permettent pas d’établir le signe de l’erreur d’arrivée. L’outil actuel vérifie trois décalages.
+[`./tools/check-macos.sh`](docs/VALIDATION.md) · Les mesures historiques à un seul décalage ne permettent pas d’établir le signe de l’erreur d’arrivée. L’outil actuel vérifie trois décalages.
 
 Les preuves spécifiques à la révision et les étapes de reproduction sont conservées dans [docs/PR1_AUDIT.md](docs/PR1_AUDIT.md). Les mesures historiques du dispositif et les recherches sur l’architecture restent dans [docs/VALIDATION.md](docs/VALIDATION.md) et [docs/RESEARCH.md](docs/RESEARCH.md).
 
 | Catégorie de preuves | Portée |
 |---|---|
-| `MACOS_CI` | Builds de sortie/tests, Thread Sanitizer, signature du bundle, timing de simulation interlignée ; voir le commit exact et les Actions exécutées dans le rapport de revue. |
+| `LOCAL_MACOS` | Builds de sortie/tests, Thread Sanitizer, signature du bundle, timing de simulation interlignée  |
 | `SIMULATED` | Modèles d’identité/révocation de routage, tests de régression DSP sur cycle de vie et en concurrence, charges de travail de drift/jitter déterministes, cas négatifs de la porte preuve. |
 | `REAL_DEVICE` | Seulement enregistrements historiques ; routage de la révision actuelle, alignement acoustique, CPU/RSS, reconnexion et sommeil/éveil restent `NOT_VERIFIED`. |
 

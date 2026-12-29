@@ -1,5 +1,17 @@
 # Validation Report (`docs/VALIDATION.md`)
 
+## Local Mac checks
+
+Run macOS verification only on the local Mac. Do not trigger GitHub Actions or other remote runners. Use a clean checkout with the full Git history, Xcode and Swift 6, Python 3 and codesign. From the repository root run
+
+```sh
+./tools/check-macos.sh
+```
+
+The command exports HEAD and baseline `f04cb8c` into temporary directories and removes them on exit. It checks the Release build and tests, Python tooling, nine CLI rejection paths, help output and read-only HAL enumeration. Thread Sanitizer skips the long single-threaded drift test covered by Release. Seven interleaved performance runs compare the same benchmark harness on both revisions. The final step builds and verifies a signed bundle without installing it.
+
+A nonzero exit stops validation. Inspect the printed `build/local-macos.*` directory for logs and JSON. Only a complete run writes `PASS` with the tested commit. Keep raw evidence local because HAL output can identify devices. Report the SHA and summarize `LOCAL_MACOS`, `SIMULATED` and `REAL_DEVICE` separately. Physical HomePod behavior needs separate hardware testing.
+
 ## PR #1 revision boundary
 
 The measurements below belong to baseline `f04cb8cb53035995ec64c7791c2d2a0699d41c4a`. The PR #1 review ran on Linux and GitHub macOS CI without a physical Mac/HomePod execution channel. [PR1_AUDIT.md](PR1_AUDIT.md) records the changes and revision-specific CI evidence.
