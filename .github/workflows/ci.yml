@@ -1,6 +1,16 @@
 name: CI
 
 on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: macOS runner for this manual verification
+        type: choice
+        required: true
+        default: macos-15
+        options:
+          - macos-15
+          - macos-15-intel
   push:
     branches: [ main ]
   pull_request:
@@ -14,14 +24,13 @@ defaults:
     shell: bash
 
 concurrency:
-  group: airsync-ci-${{ github.ref }}
+  group: airsync-ci-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
   build-and-test:
-    # GitHub-hosted macOS arm64 (macos-15) runners hit acquisition timeouts under
-    # capacity constraints; use the Intel macOS 15 pool until arm64 stabilizes.
-    runs-on: macos-15-intel
+    # Keep automatic checks on Apple Silicon. Intel is a manual capacity fallback.
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner == 'macos-15-intel' && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
