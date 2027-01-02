@@ -1,13 +1,12 @@
 import Foundation
+import Darwin
 import Synchronization
 
-/// One immutable list node per reader. Nodes live until the ring is released, so the producer
-/// can inspect reservations without retaining, allocating, or taking a lock on its audio thread.
-fileprivate final class RingReadReservation {
+/// One stable list node per live reader. Control-plane registration mutations
+/// wait for the producer's current traversal before changing or reclaiming nodes.
+fileprivate struct RingReadReservation: ~Copyable {
     let firstProtectedFrame = Atomic<UInt64>(UInt64.max)
-    let next: UnsafeMutableRawPointer?
-
-    init(next: UnsafeMutableRawPointer?) { self.next = next }
+    var next: UnsafeMutablePointer<RingReadReservation>?
 }
 
 /// Lock-free Single-Producer, Multi-Independent-Reader stereo planar Float32 ring buffer.
@@ -24,9 +23,18 @@ public final class SPSCRingBuffer: @unchecked Sendable {
     private let right: UnsafeMutablePointer<Float>
     private let writePos = Atomic<UInt64>(0)
     private let writeReservationEnd = Atomic<UInt64>(0)
-    private let reservationHead = Atomic<UnsafeMutableRawPointer?>(nil)
+    private let reservationHead = Atomic<UnsafeMutablePointer<RingReadReservation>?>(nil)
     private let registrationLock = NSLock()
-    private var reservations: [RingReadReservation] = []
+    // The producer never takes registrationLock. An odd epoch excludes a new
+    // reservation walk while control-plane removal waits for the current walk
+    // to finish, which makes unlinking a retired node safe without a leak.
+    // Order the gate and walker count together so removal and entry cannot
+    // both miss each other on different atomics.
+    private let reservationEpoch = Atomic<UInt64>(0)
+    private let reservationWalkers = Atomic<UInt64>(0)
+    private let readerNodeAllocations = Atomic<UInt64>(0)
+    private let readerNodeReclaims = Atomic<UInt64>(0)
+    private let liveReaderNodes = Atomic<UInt64>(0)
     private let producerOverruns = Atomic<UInt64>(0)
     private let producerDrops = Atomic<UInt64>(0)
     // Lock-free seqlock for consistent (writePos, writeTimeSeconds) pair for sawtooth-free continuous fill.
@@ -37,7 +45,7 @@ public final class SPSCRingBuffer: @unchecked Sendable {
     /// Independent reader state — one per output consumer path (each has its own cursor & counters).
     public final class ReaderCursor: @unchecked Sendable {
         fileprivate let ring: SPSCRingBuffer
-        private let reservation: RingReadReservation
+        private let reservation: UnsafeMutablePointer<RingReadReservation>
         fileprivate let readPos = Atomic<UInt64>(0)
         fileprivate var fracPos: Double = 0.0
         private let fracPosBits = Atomic<UInt64>(0)
@@ -45,10 +53,14 @@ public final class SPSCRingBuffer: @unchecked Sendable {
         private let _overrunCount = Atomic<UInt64>(0)
         private let _droppedFrames = Atomic<UInt64>(0)
 
-        fileprivate init(ring: SPSCRingBuffer, initialReadPos: UInt64, reservation: RingReadReservation) {
+        fileprivate init(ring: SPSCRingBuffer, initialReadPos: UInt64, reservation: UnsafeMutablePointer<RingReadReservation>) {
             self.ring = ring
             self.reservation = reservation
             self.readPos.store(initialReadPos, ordering: .relaxed)
+        }
+
+        deinit {
+            ring.unregisterReader(reservation)
         }
 
         public var underrunCount: UInt64 { _underrunCount.load(ordering: .relaxed) }
@@ -63,13 +75,13 @@ public final class SPSCRingBuffer: @unchecked Sendable {
         /// or this reader sees its in-flight overwrite. A timing margin alone cannot guarantee
         /// safety if an audio callback is descheduled while copying samples.
         private func beginRead(at position: UInt64) -> Bool {
-            reservation.firstProtectedFrame.store(position, ordering: .sequentiallyConsistent)
+            reservation.pointee.firstProtectedFrame.store(position, ordering: .sequentiallyConsistent)
             let end = ring.writeReservationEnd.load(ordering: .sequentiallyConsistent)
             return end <= position || end - position <= UInt64(ring.capacityFrames)
         }
 
         private func endRead() {
-            reservation.firstProtectedFrame.store(UInt64.max, ordering: .sequentiallyConsistent)
+            reservation.pointee.firstProtectedFrame.store(UInt64.max, ordering: .sequentiallyConsistent)
         }
 
         /// Current buffered frame count available to this reader (fractional part included).
@@ -213,7 +225,12 @@ public final class SPSCRingBuffer: @unchecked Sendable {
             if w > r && (w - r) > maxSafeSpan {
                 let maxKeep = max(8, ring.capacityFrames - safetyMargin - 16)
                 let defaultKeep = max(frameCount * 2, ring.capacityFrames / 4)
-                let keep = UInt64(max(8, min(targetRecoverFill ?? defaultKeep, maxKeep)))
+                // Recovery starts at an integer position. A small target must
+                // still leave the final output's input window intact, otherwise
+                // the very same block reports both an overrun and an underrun.
+                let required = ratio == 1 ? frameCount : Int(Double(frameCount - 1) * ratio) + 3
+                let preferred = max(8, min(targetRecoverFill ?? defaultKeep, maxKeep))
+                let keep = min(maxSafeSpan, UInt64(max(required, preferred)))
                 let newR = w >= keep ? (w - keep) : 0
                 let dropped = newR > r ? (newR - r) : 0
                 r = newR
@@ -232,33 +249,32 @@ public final class SPSCRingBuffer: @unchecked Sendable {
                 _overrunCount.wrappingAdd(1, ordering: .relaxed)
                 return 0
             }
-            if avail < 4 {
-                memset(dst, 0, frameCount * 2 * MemoryLayout<Float>.size)
-                _underrunCount.wrappingAdd(1, ordering: .relaxed)
-                readPos.store(r, ordering: .releasing)
-                return 0
-            }
-
             let m = ring.mask
             let lBuf = ring.left
             let rBuf = ring.right
             var pos = fracPos
             var produced = 0
-            let maxUsableOffset = Double(avail - 3)
+            // The kernel reads floor(pos) + 2. Fractional positions in the last
+            // complete window are valid too. Exact copies need no lookahead.
+            let endOffset = Double(avail - 2)
 
-            // Fast exact path when ratio == 1.0 and fracPos == 0.0 and sufficient frames
-            if ratio == 1.0 && pos == 0.0 && avail >= frameCount {
-                for i in 0..<frameCount {
+            if ratio == 1.0 && pos == 0.0 {
+                let count = min(frameCount, avail)
+                for i in 0..<count {
                     let idx = Int((r &+ UInt64(i)) & m)
                     dst[i * 2] = lBuf[idx]
                     dst[i * 2 + 1] = rBuf[idx]
                 }
-                readPos.store(r &+ UInt64(frameCount), ordering: .releasing)
-                return frameCount
+                if count < frameCount {
+                    memset(dst + count * 2, 0, (frameCount - count) * 2 * MemoryLayout<Float>.size)
+                    _underrunCount.wrappingAdd(1, ordering: .relaxed)
+                }
+                readPos.store(r &+ UInt64(count), ordering: .releasing)
+                return count
             }
 
             for i in 0..<frameCount {
-                if pos > maxUsableOffset {
+                if pos >= endOffset {
                     // Underrun mid-callback: zero rest
                     for j in i..<frameCount {
                         dst[j * 2] = 0
@@ -306,10 +322,12 @@ public final class SPSCRingBuffer: @unchecked Sendable {
         }
     }
 
-    /// Creates a pre-allocated stereo ring buffer. Capacity is rounded up to a power of two (minimum 1024).
+    /// Round up to a power of two, bounded to 32 MiB of stereo Float32 storage.
+    /// The upper bound covers three seconds even at 768 kHz.
     public init(minimumCapacityFrames: Int = 262_144) {
+        let requested = min(minimumCapacityFrames, 1 << 22)
         var cap = 1024
-        while cap < minimumCapacityFrames {
+        while cap < requested {
             cap <<= 1
         }
         self.capacityFrames = cap
@@ -321,6 +339,13 @@ public final class SPSCRingBuffer: @unchecked Sendable {
     }
 
     deinit {
+        // Each cursor owns the ring. Only the last owner can reclaim the list.
+        var node = reservationHead.load(ordering: .relaxed)
+        while let current = node {
+            node = current.pointee.next
+            current.deinitialize(count: 1)
+            current.deallocate()
+        }
         left.deinitialize(count: capacityFrames)
         right.deinitialize(count: capacityFrames)
         left.deallocate()
@@ -332,35 +357,122 @@ public final class SPSCRingBuffer: @unchecked Sendable {
         writePos.load(ordering: .acquiring)
     }
 
+    // Test-only lifecycle ledger. These counters are control-plane diagnostics
+    // and are never touched by an audio callback.
+    var readerNodeAllocationCount: UInt64 {
+        readerNodeAllocations.load(ordering: .relaxed)
+    }
+
+    var readerNodeReclaimCount: UInt64 {
+        readerNodeReclaims.load(ordering: .relaxed)
+    }
+
+    var liveReaderNodeCount: UInt64 {
+        liveReaderNodes.load(ordering: .relaxed)
+    }
+
     /// Creates an independent reader cursor starting `initialPreFillFrames` behind current writePos.
     public func makeReader(initialPreFillFrames: Int = 0) -> ReaderCursor {
         registrationLock.lock()
         defer { registrationLock.unlock() }
+
         let w = writePos.load(ordering: .acquiring)
         let pre = UInt64(max(0, min(initialPreFillFrames, capacityFrames - 8)))
         let startR = w >= pre ? (w - pre) : 0
-        let reservation = RingReadReservation(next: reservationHead.load(ordering: .sequentiallyConsistent))
-        reservations.append(reservation)
-        reservationHead.store(Unmanaged.passUnretained(reservation).toOpaque(), ordering: .sequentiallyConsistent)
+        // Allocate off the audio thread. Typed nodes avoid ARC on each producer traversal.
+        let reservation = UnsafeMutablePointer<RingReadReservation>.allocate(capacity: 1)
+        reservation.initialize(to: RingReadReservation(next: reservationHead.load(ordering: .sequentiallyConsistent)))
+        // Protect the prefill window before publishing the node. A producer
+        // already walking the old head may miss this node, so do not return the
+        // cursor until that walk has drained.
+        reservation.pointee.firstProtectedFrame.store(startR, ordering: .sequentiallyConsistent)
+        reservationHead.store(reservation, ordering: .sequentiallyConsistent)
+        readerNodeAllocations.wrappingAdd(1, ordering: .relaxed)
+        liveReaderNodes.wrappingAdd(1, ordering: .relaxed)
+        while reservationWalkers.load(ordering: .sequentiallyConsistent) != 0 {
+            sched_yield()
+        }
+        // Registration is complete. An idle cursor must not pin the producer
+        // until its first callback. beginRead protects actual copies and the
+        // normal overrun path recovers history lost before that first read.
+        reservation.pointee.firstProtectedFrame.store(UInt64.max, ordering: .sequentiallyConsistent)
         return ReaderCursor(ring: self, initialReadPos: startR, reservation: reservation)
+    }
+
+    /// Retires and reclaims one reader node after the producer has left any
+    /// traversal that could still hold its address. This runs from ReaderCursor
+    /// deinit on the control side, never from an audio callback.
+    private func unregisterReader(_ target: UnsafeMutablePointer<RingReadReservation>) {
+        registrationLock.lock()
+        target.pointee.firstProtectedFrame.store(UInt64.max, ordering: .sequentiallyConsistent)
+
+        let previousEpoch = reservationEpoch.load(ordering: .sequentiallyConsistent)
+        precondition((previousEpoch & 1) == 0, "reader registration mutation must be serialized")
+        reservationEpoch.wrappingAdd(1, ordering: .sequentiallyConsistent)
+        while reservationWalkers.load(ordering: .sequentiallyConsistent) != 0 {
+            sched_yield()
+        }
+
+        var previous: UnsafeMutablePointer<RingReadReservation>?
+        var current = reservationHead.load(ordering: .sequentiallyConsistent)
+        while let node = current {
+            if node == target {
+                let next = node.pointee.next
+                if let previous {
+                    previous.pointee.next = next
+                } else {
+                    reservationHead.store(next, ordering: .sequentiallyConsistent)
+                }
+                node.deinitialize(count: 1)
+                node.deallocate()
+                readerNodeReclaims.wrappingAdd(1, ordering: .relaxed)
+                liveReaderNodes.wrappingAdd(UInt64.max, ordering: .relaxed)
+                break
+            }
+            previous = node
+            current = node.pointee.next
+        }
+        reservationEpoch.wrappingAdd(1, ordering: .sequentiallyConsistent)
+        registrationLock.unlock()
+    }
+
+    @inline(__always)
+    private func beginReservationWalk() -> Bool {
+        let epoch = reservationEpoch.load(ordering: .sequentiallyConsistent)
+        guard (epoch & 1) == 0 else { return false }
+        reservationWalkers.wrappingAdd(1, ordering: .sequentiallyConsistent)
+        if reservationEpoch.load(ordering: .sequentiallyConsistent) == epoch {
+            return true
+        }
+        reservationWalkers.wrappingAdd(UInt64.max, ordering: .sequentiallyConsistent)
+        return false
+    }
+
+    @inline(__always)
+    private func endReservationWalk() {
+        reservationWalkers.wrappingAdd(UInt64.max, ordering: .sequentiallyConsistent)
     }
 
     /// Reserves a producer write without waiting for any reader. Only an overlapping, currently
     /// executing read can limit a write; inactive/lagging readers retain normal overrun recovery.
     private func reserveWrite(at position: UInt64, requestedFrames: Int) -> Int {
+        // A control-plane reader removal is currently unlinking a node. Do not
+        // wait on the real-time thread or inspect a list being edited. Dropping
+        // this one producer block preserves the active reader's safety window.
+        guard beginReservationWalk() else { return 0 }
+        defer { endReservationWalk() }
         let requestedEnd = position &+ UInt64(requestedFrames)
         writeReservationEnd.store(requestedEnd, ordering: .sequentiallyConsistent)
         var allowed = requestedFrames
         var node = reservationHead.load(ordering: .sequentiallyConsistent)
-        while let pointer = node {
-            let reservation = Unmanaged<RingReadReservation>.fromOpaque(pointer).takeUnretainedValue()
-            let first = reservation.firstProtectedFrame.load(ordering: .sequentiallyConsistent)
+        while let reservation = node {
+            let first = reservation.pointee.firstProtectedFrame.load(ordering: .sequentiallyConsistent)
             if first != UInt64.max {
                 let safeEnd = first &+ UInt64(capacityFrames)
                 let remaining = safeEnd > position ? safeEnd - position : 0
                 allowed = min(allowed, Int(min(remaining, UInt64(requestedFrames))))
             }
-            node = reservation.next
+            node = reservation.pointee.next
         }
         if allowed < requestedFrames {
             producerOverruns.wrappingAdd(1, ordering: .relaxed)
@@ -380,7 +492,7 @@ public final class SPSCRingBuffer: @unchecked Sendable {
             // Acquire fence ensures payload loads complete before s2 is loaded (prevents ARM64 reordering).
             atomicMemoryFence(ordering: .acquiring)
             let s2 = timeSeq.load(ordering: .relaxed)
-            if s1 == s2 {
+            if s1 == s2, tb != 0 {
                 return (wp, Double(bitPattern: tb))
             }
         }
@@ -388,13 +500,17 @@ public final class SPSCRingBuffer: @unchecked Sendable {
     }
 
     private func recordWriteTimestamp(newWritePos: UInt64, hostTimeSeconds: Double?) {
-        guard let t = hostTimeSeconds, t.isFinite, t > 0 else { return }
+        // Publish an invalid stamp for untimed writes rather than extrapolating
+        // across a discontinuity. A ring with no clock stamps needs no updates.
         let s = timeSeq.load(ordering: .relaxed)
+        let time = hostTimeSeconds ?? 0
+        let valid = time.isFinite && time > 0
+        if !valid && s == 0 { return }
         timeSeq.store(s &+ 1, ordering: .relaxed) // odd = write in progress
         // Release fence ensures odd state is visible before payload writes become visible.
         atomicMemoryFence(ordering: .releasing)
         stampedWritePos.store(newWritePos, ordering: .relaxed)
-        stampedWriteTimeBits.store(t.bitPattern, ordering: .relaxed)
+        stampedWriteTimeBits.store(valid ? time.bitPattern : 0, ordering: .relaxed)
         timeSeq.store(s &+ 2, ordering: .releasing) // even = consistent
     }
 
@@ -473,6 +589,7 @@ public final class SPSCRingBuffer: @unchecked Sendable {
             memset(right, 0, (count - firstCount) * MemoryLayout<Float>.size)
         }
         writePos.store(w &+ UInt64(frameCount), ordering: .releasing)
+        recordWriteTimestamp(newWritePos: w &+ UInt64(frameCount), hostTimeSeconds: nil)
     }
 
     /// A contiguous destination span needs no per-frame wrap mask. The common
